@@ -68,6 +68,21 @@ export const api = {
   // 公开接口：落地页留资，不需要登录；重复邮箱返回 duplicated 而不是报错
   createLead: (input: { email: string; company?: string; name?: string }) =>
     request<{ ok: boolean; duplicated?: boolean }>('/leads', { method: 'POST', body: JSON.stringify(input) }),
+
+  // 账号生命周期：邮箱验证、密码重置、数据导出与注销
+  verifyEmail: (token: string) =>
+    request<{ ok: boolean }>('/auth/verify-email', { method: 'POST', body: JSON.stringify({ token }) }),
+  resendVerification: () =>
+    request<{ ok: boolean; alreadyVerified?: boolean }>('/me/verification-email', { method: 'POST' }),
+  forgotPassword: (email: string) =>
+    request<{ ok: boolean }>('/auth/forgot-password', { method: 'POST', body: JSON.stringify({ email }) }),
+  resetPassword: (token: string, password: string) =>
+    request<{ ok: boolean }>('/auth/reset-password', { method: 'POST', body: JSON.stringify({ token, password }) }),
+  deleteAccount: (password: string) =>
+    request<{ ok: boolean }>('/me', { method: 'DELETE', body: JSON.stringify({ password }) }),
 };
+
+/** 全量数据导出是浏览器下载，不能走 fetch 解析，直接给浏览器跳转地址。 */
+export const accountExportUrl = '/api/me/export';
 
 export const exportUrl = (bookId: string) => `/api/books/${bookId}/export`;

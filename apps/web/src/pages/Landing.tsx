@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import { MarketingNav } from '../components/marketing/MarketingNav';
 import { HowItWorks } from '../components/marketing/HowItWorks';
 import { QualitySection } from '../components/marketing/QualitySection';
@@ -47,7 +48,11 @@ const FOOTER_LINKS: { title: string; items: FooterItem[] }[] = [
   },
   {
     title: '公司法务',
-    items: [{ label: '用户协议' }, { label: '隐私政策' }, { label: '内容规范' }],
+    items: [
+      { label: '用户协议', href: '/terms' },
+      { label: '隐私政策', href: '/privacy' },
+      { label: '内容规范', href: '/content-policy' },
+    ],
   },
 ];
 
@@ -66,7 +71,7 @@ export default function Landing() {
         <WorkbenchPreview />
         <Pricing />
 
-        <section className="border-t border-ink/8 px-6 py-20">
+        <section id="faq" className="scroll-mt-20 border-t border-ink/8 px-6 py-20">
           <div className="mx-auto max-w-3xl">
             <p className="label">常见问题</p>
             <h2 className="mt-3 font-serif text-[30px] leading-tight tracking-tight">在开始之前，你可能想知道</h2>
@@ -106,9 +111,15 @@ export default function Landing() {
                 {group.items.map((item) => (
                   <li key={item.label}>
                     {item.href ? (
-                      <a href={item.href} className="text-[12px] text-ink-faint transition hover:text-ink">
-                        {item.label}
-                      </a>
+                      item.href.startsWith('#') ? (
+                        <a href={item.href} className="text-[12px] text-ink-faint transition hover:text-ink">
+                          {item.label}
+                        </a>
+                      ) : (
+                        <Link to={item.href} className="text-[12px] text-ink-faint transition hover:text-ink">
+                          {item.label}
+                        </Link>
+                      )
                     ) : (
                       <span className="text-[12px] text-ink-faint">{item.label}</span>
                     )}

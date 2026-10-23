@@ -11,6 +11,7 @@ const items = [
   { href: '#quality', label: '质量门' },
   { href: '#workbench', label: '改稿台' },
   { href: '#pricing', label: '定价' },
+  { href: '#faq', label: '常见问题' },
 ];
 
 export function MarketingNav() {
@@ -38,7 +39,7 @@ export function MarketingNav() {
           <span className="text-[15px] font-semibold tracking-[0.08em]">墨阑</span>
         </Link>
 
-        <nav className="ml-10 hidden items-center gap-7 whitespace-nowrap md:flex">
+        <nav className="ml-10 hidden items-center gap-5 whitespace-nowrap md:flex lg:gap-7">
           {items.map((item) => (
             <a key={item.href} href={item.href} className="text-[13.5px] text-ink-soft transition hover:text-ink">
               {item.label}

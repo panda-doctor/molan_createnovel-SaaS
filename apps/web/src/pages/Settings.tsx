@@ -1,6 +1,10 @@
 import { useState } from 'react';
-import { Check, ExternalLink, KeyRound, Loader2, ShieldCheck, TriangleAlert } from 'lucide-react';
-import { api } from '../lib/api';
+import { useNavigate } from 'react-router-dom';
+import {
+  Check, Download, ExternalLink, KeyRound, Loader2, MailCheck, ShieldCheck, Trash2, TriangleAlert,
+} from 'lucide-react';
+import { Modal } from '../components/ui/Modal';
+import { accountExportUrl, api } from '../lib/api';
 import { useAuth } from '../hooks/useAuth';
 import { formatNumber } from '../lib/format';
 
@@ -8,10 +12,16 @@ const PLAN_LABEL: Record<string, string> = { trial: '试用版', creator: '创�
 
 export default function Settings() {
   const { user, refresh, logout } = useAuth();
+  const navigate = useNavigate();
   const [key, setKey] = useState('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
+  const [mailState, setMailState] = useState('');
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deletePassword, setDeletePassword] = useState('');
+  const [deleteError, setDeleteError] = useState('');
+  const [deleting, setDeleting] = useState(false);
 
   const save = async () => {
     setBusy(true);
@@ -51,6 +61,30 @@ export default function Settings() {
       setMessage('已撤销。撤销后生成将进入演示模式。');
     } finally {
       setBusy(false);
+    }
+  };
+
+  const resendVerification = async () => {
+    setMailState('');
+    try {
+      const result = await api.resendVerification();
+      setMailState(result.alreadyVerified ? '邮箱已验证，无需重复发送。' : '验证邮件已发送，请查收（没收到时看看垃圾箱）。');
+    } catch (caught) {
+      setMailState(String((caught as Error).message));
+    }
+  };
+
+  const removeAccount = async () => {
+    setDeleteError('');
+    setDeleting(true);
+    try {
+      await api.deleteAccount(deletePassword);
+      await logout();
+      navigate('/');
+    } catch (caught) {
+      setDeleteError(String((caught as Error).message));
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -166,10 +200,26 @@ export default function Settings() {
                 </span>
               </dd>
             </div>
+            <div className="flex items-center justify-between">
+              <dt className="text-ink-faint">邮箱验证</dt>
+              <dd>
+                {user?.emailVerified ? (
+                  <span className="chip border-moss/25 bg-moss/10 text-moss"><Check size={11} /> 已验证</span>
+                ) : (
+                  <button
+                    onClick={() => void resendVerification()}
+                    className="inline-flex items-center gap-1 text-[12px] text-teal-700 hover:underline"
+                  >
+                    <MailCheck size={12} /> 未验证，发送邮件
+                  </button>
+                )}
+              </dd>
+            </div>
             <div className="flex justify-between"><dt className="text-ink-faint">在写作品</dt><dd>{user?.bookCount ?? 0} 本</dd></div>
             <div className="flex justify-between"><dt className="text-ink-faint">近 30 天调用</dt><dd>{formatNumber(user?.usage.calls ?? 0)} 次</dd></div>
             <div className="flex justify-between"><dt className="text-ink-faint">输出字符</dt><dd>{formatNumber(user?.usage.outputChars ?? 0)}</dd></div>
           </dl>
+          {mailState ? <p className="mt-2 text-[11.5px] leading-relaxed text-ink-faint">{mailState}</p> : null}
           <button onClick={() => void logout()} className="mt-4 text-[12.5px] text-ink-soft hover:text-brick">退出登录</button>
         </div>
 
@@ -179,10 +229,72 @@ export default function Settings() {
             <li>正文、设定卡与版本记录存放在你自己的数据库实例中。</li>
             <li>导出为标准 TXT，不加水印、不做二次分发。</li>
             <li>删除书籍会级联删除章节与版本，不可恢复。</li>
-            <li>当前为内部预览版，暂未开放账号注销与数据迁移 API。</li>
+            <li>可随时导出全部数据（JSON），或注销账号并删除全部内容。</li>
           </ul>
+          <div className="mt-4 flex flex-wrap gap-2">
+            <a
+              href={accountExportUrl}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-ink/12 bg-white px-2.5 text-[12px] transition hover:border-teal-500/40"
+            >
+              <Download size={12} /> 导出我的数据
+            </a>
+            <button
+              onClick={() => setDeleteOpen(true)}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-brick/20 bg-white px-2.5 text-[12px] text-brick transition hover:bg-brick/5"
+            >
+              <Trash2 size={12} /> 注销账号
+            </button>
+          </div>
         </div>
       </section>
+
+      <Modal
+        open={deleteOpen}
+        onClose={() => setDeleteOpen(false)}
+        title="注销账号"
+        subtitle="此操作不可恢复"
+        width="max-w-md"
+      >
+        <p className="text-[13px] leading-relaxed text-ink-soft">
+          注销会立即删除你的书籍、章节、版本记录、通知与调用记录，并解除 Key 绑定。
+          建议先「导出我的数据」保留备份。
+        </p>
+        <div className="mt-4">
+          <label className="mb-1.5 block text-[12.5px] text-ink-soft" htmlFor="delete-password">
+            输入当前密码确认
+          </label>
+          <input
+            id="delete-password"
+            type="password"
+            className="field"
+            value={deletePassword}
+            onChange={(event) => setDeletePassword(event.target.value)}
+            autoComplete="current-password"
+            placeholder="当前密码"
+          />
+        </div>
+        {deleteError ? (
+          <p role="alert" className="mt-3 rounded-lg border border-brick/20 bg-brick/5 px-3 py-2 text-[12px] text-brick">
+            {deleteError}
+          </p>
+        ) : null}
+        <div className="mt-5 flex justify-end gap-2">
+          <button
+            onClick={() => setDeleteOpen(false)}
+            className="inline-flex h-9 items-center rounded-lg border border-ink/12 bg-white px-3 text-[12.5px]"
+          >
+            取消
+          </button>
+          <button
+            onClick={() => void removeAccount()}
+            disabled={deleting || deletePassword.length === 0}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-brick px-3 text-[12.5px] font-medium text-white transition hover:bg-brick/90 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {deleting ? <Loader2 size={13} className="animate-spin" /> : <Trash2 size={13} />}
+            确认注销
+          </button>
+        </div>
+      </Modal>
     </div>
   );
 }

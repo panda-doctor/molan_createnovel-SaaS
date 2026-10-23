@@ -126,6 +126,14 @@ export default function AuthPage({ mode }: { mode: 'login' | 'register' }) {
               />
             </div>
 
+            {mode === 'login' ? (
+              <p className="text-right">
+                <Link to="/forgot-password" className="text-[12px] text-ink-soft transition hover:text-teal-700">
+                  忘记密码？
+                </Link>
+              </p>
+            ) : null}
+
             {error ? (
               <p className="rounded-lg border border-brick/20 bg-brick/5 px-3 py-2 text-[12.5px] text-brick">{error}</p>
             ) : null}

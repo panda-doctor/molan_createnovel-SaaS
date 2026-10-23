@@ -7,6 +7,7 @@ export interface User {
   name: string;
   plan: 'trial' | 'creator' | 'studio';
   bookCount?: number;
+  emailVerified?: boolean;
   hasKey: boolean;
   keyMasked: string | null;
   keyUpdatedAt: string | null;
