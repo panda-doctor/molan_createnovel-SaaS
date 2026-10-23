@@ -37,4 +37,6 @@ jobs:
     needs: verify
     runs-on: ubuntu-latest
     steps:
-      - run: echo "在服务器上执行: docker compose -f deploy/docker-compose.yml up -d --build"
+      # 整个 run 值用 YAML 单引号包裹：裸标量中出现「冒号+空格」会被解析成映射分隔符，导致 workflow 无效
+      - name: 提示部署命令
+        run: 'echo "在服务器上执行: docker compose -f deploy/docker-compose.yml up -d --build"'
