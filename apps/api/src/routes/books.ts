@@ -6,6 +6,7 @@ import { requireAuth } from '../auth';
 import { apiKeyFor, enqueueVolume } from '../generation';
 import { callLlm, extractJson } from '../llm';
 import { mockCanon } from '../mock';
+import { asyncHandler } from '../http';
 
 export const booksRouter = Router();
 booksRouter.use(requireAuth);
@@ -179,7 +180,7 @@ booksRouter.delete('/:id', (req, res) => {
 });
 
 /** 建立 canon：最长 3 分钟（真实模型），前端以步骤态展示。 */
-booksRouter.post('/:id/plan', async (req, res) => {
+booksRouter.post('/:id/plan', asyncHandler(async (req, res) => {
   const book = ownBook(req.user!.id, req.params.id);
   if (!book) {
     res.status(404).json({ error: 'not_found' });
@@ -228,7 +229,7 @@ booksRouter.post('/:id/plan', async (req, res) => {
   );
   logEvent(req.user!.id, 'canon_ready', { bookId: book.id, mock: result.mock, volumes: totalVolumes });
   res.json({ canon, totalVolumes, mock: result.mock });
-});
+}));
 
 booksRouter.post('/:id/generate', (req, res) => {
   const book = ownBook(req.user!.id, req.params.id);

@@ -39,6 +39,10 @@ services:
       SESSION_SECRET: ${SESSION_SECRET:?set SESSION_SECRET}
       MASTER_KEY: ${MASTER_KEY:?set MASTER_KEY}
       DEEPSEEK_BASE_URL: https://api.deepseek.com
+    volumes:
+      # 书稿数据必须落在宿主机：容器内 /app/.data 是 SQLite 主库位置，
+      # 不挂卷时 `docker compose rm` 或重建镜像会直接丢库（见 R2）。
+      - ./data:/app/.data
     ports:
       - '127.0.0.1:8787:8787'
 

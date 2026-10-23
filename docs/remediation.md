@@ -38,6 +38,10 @@
 | VER-01 | P2 | 验证 | 未接真实 DeepSeek Key，生成质量未验证 | `packages/engine/src` | 接受残留 |
 | VER-02 | P2 | 验证 | 前端仅 7 张截图抽查，无视觉回归基线 | `scripts/shots.mjs` + 新增 `scripts/visual-diff.mjs` | 已完成 |
 | OPS-01 | P2 | 流程 | 依赖审计无脚本化，升级成果易回退 | `scripts/audit-deps.mjs` + npm scripts | 已完成 |
+| OPS-02 | P0 | 运维 | API 容器未挂数据卷，重建即丢整库 | `deploy/docker-compose.yml`、`scripts/db-backup.mjs` | 已完成 |
+| ARCH-01 | P1 | 架构 | 数据访问同步耦合 SQLite，Postgres 无法接入 | `apps/api/src/data/*`、`routes/auth.ts` | 已完成 |
+| BUG-01 | P1 | 缺陷 | async 路由未包 `asyncHandler`，异常会让请求挂起 | `routes/{books,chapters,credentials}.ts` | 已完成 |
+| TEST-01 | P1 | 质量 | 幂等/版本回滚/导出三条链路无自动化用例 | `apps/api/src/app.integration.test.ts` | 已完成 |
 
 排序原则：P0 为「可被外部利用」或「阻塞后续升级」；P1 为「升级连带风险」与「已修缺陷复核」；P2 为「验证补齐」与「流程防回退」。
 
@@ -359,6 +363,16 @@
 | charts chunk | 386.20 kB | 386.20 kB | 不变 |
 | CSS（min） | 38.61 kB / gzip 7.74 | 65.81 kB / gzip 10.71 | v4 输出 `@property` 与 `@layer properties` 兼容层导致，gzip 增量约 3 kB |
 
+### 7.5 第二批执行：R2 / R1 第一步 / 集成测试
+
+| 编号 | 结论 | 证据 |
+| --- | --- | --- |
+| OPS-02 | 已完成 | `deploy/docker-compose.yml` 为 api 增加 `./data:/app/.data`；新增 `scripts/db-backup.mjs`（`VACUUM INTO` 在线快照）。实测备份产出 404 KB 副本，并在临时库上完整走通 `--restore`（旧库自动另存 `.bak`）；`npm run db:backup` / `db:restore` 已挂载 |
+| ARCH-01 | 已完成（第一步） | 新增 `data/types.ts`（`DataStore` 异步接口 + `toPostgresPlaceholders`）、`data/sqlite.ts`、`data/index.ts`、`http.ts`；`routes/auth.ts` 的 9 处数据访问全部改为 `await store.*`；`data/sqlite.test.ts` 7 例覆盖适配器语义；其余模块的迁移顺序见 `docs/postgres-migration.md` |
+| BUG-01 | 已完成 | `books#POST /:id/plan`、`chapters#POST /:id/rewrite`、`credentials#POST /test` 三处 async 路由原本未包错误捕获，Express 4 下异常会让请求挂起；现已统一走 `asyncHandler` |
+| TEST-01 | 已完成 | `app.integration.test.ts` 5 例：注册 → 建书 → 设定卡 → 生成 3 章（3/3 成功）→ 重触发 `total=0` 幂等 → 编辑产生新版本 → 回滚到 v1 内容逐字一致 → 导出含「第1章/第3章」且顺序正确。测试自起随机端口 + 临时 SQLite，不占用 8787 |
+| 回归 | 通过 | `npm run typecheck` 0 error；测试 44 例全绿（engine 26 + 限流 6 + 数据层 7 + 主链路 5） |
+
 ## 八、变更记录
 
 | 日期 | 条目 | 变更 |
@@ -368,3 +382,5 @@
 | 2026-10-23 | DEP-01~03 | vite 8.3.5 / vitest 5.0.5 / plugin-react 6.1.2 / tailwindcss 4.3.3 / react-router-dom 7.18.4；审计 15 → 0 |
 | 2026-10-23 | UI-01 | Tailwind 主题迁入 `@theme`，删除 JS/PostCSS 配置，9 文件 21 处类名迁移 |
 | 2026-10-23 | VER-02 | 新增 `visual-diff.mjs`，`shots.mjs` 支持 `--baseline` 与动画冻结 |
+| 2026-10-23 | OPS-02 | compose 增加 `./data` 卷；新增 `scripts/db-backup.mjs` 与 `db:backup` / `db:restore` 脚本 |
+| 2026-10-23 | ARCH-01 / BUG-01 / TEST-01 | 新增 `apps/api/src/data/*` 与 `http.ts`；`index.ts` 拆出 `app.ts`；auth 模块迁移；三处 async 路由补 `asyncHandler`；新增 `app.integration.test.ts` 与 `docs/postgres-migration.md` |

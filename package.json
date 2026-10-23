@@ -21,6 +21,8 @@
     "audit:strict": "node scripts/audit-deps.mjs --strict",
     "shots": "node scripts/shots.mjs",
     "visual": "node scripts/visual-diff.mjs",
+    "db:backup": "node scripts/db-backup.mjs",
+    "db:restore": "node scripts/db-backup.mjs --restore",
     "seed": "npm run seed -w @novel/api"
   },
   "devDependencies": {

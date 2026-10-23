@@ -25,12 +25,26 @@ npm run dev          # API :8787 + Web :5173
 其他命令：
 
 ```bash
-npm test             # 引擎单测（QC / 审稿判定 / 指标口径）
+npm test             # 单测 + API 集成测试（当前 44 例）
 npm run typecheck    # 三个 workspace 全量类型检查
 npm run build        # 构建 Web，API 会直接托管 dist
 npm run smoke        # 端到端冒烟：登录→保存→版本→回滚→导出→生成→幂等→SSE
+npm run db:backup    # 书稿库在线备份（VACUUM INTO，运行中可执行）
 npx tsx packages/engine/evals/run-eval.ts   # 黄金集回归（真实章节）
 ```
+
+### 数据备份与恢复
+
+书稿存在 `.data/novel.db`（SQLite）。备份用 `VACUUM INTO` 生成一致快照，服务运行中即可执行：
+
+```bash
+npm run db:backup                                                  # → .data/backups/novel-<时间戳>.db，默认保留 14 份
+npm run db:backup -- --keep 30                                     # 调整保留份数
+npm run db:backup -- --list                                        # 查看已有备份
+npm run db:restore -- .data/backups/novel-2026-10-23T09-47-11.db    # 恢复（会先把当前库另存为 .bak）
+```
+
+`deploy/docker-compose.yml` 已把宿主机 `./data` 挂到容器 `/app/.data`，备份文件落在宿主机，容器重建不影响数据。
 
 ---
 

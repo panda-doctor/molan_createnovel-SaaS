@@ -6,6 +6,7 @@ import { requireAuth } from '../auth';
 import { rateLimit } from '../rate-limit';
 import { logger } from '../logger';
 import { config } from '../config';
+import { asyncHandler } from '../http';
 
 export const credentialsRouter = Router();
 credentialsRouter.use(requireAuth);
@@ -43,7 +44,7 @@ credentialsRouter.delete('/', (req, res) => {
 });
 
 /** 连通性测试：发一次 1 token 的最小请求，不落 llm_calls（避免污染用量）。 */
-credentialsRouter.post('/test', rateLimit({ windowMs: 60_000, max: 6 }), async (req, res) => {
+credentialsRouter.post('/test', rateLimit({ windowMs: 60_000, max: 6 }), asyncHandler(async (req, res) => {
   const row = one<{ cipher: string; status: string }>('SELECT cipher, status FROM api_keys WHERE user_id = ?', req.user!.id);
   if (!row || row.status !== 'active') {
     res.status(404).json({ error: 'no_key', message: '尚未绑定 API Key' });
@@ -77,4 +78,4 @@ credentialsRouter.post('/test', rateLimit({ windowMs: 60_000, max: 6 }), async (
   } catch (error) {
     res.status(400).json({ error: 'unreachable', message: `连接失败：${(error as Error).message.slice(0, 120)}` });
   }
-});
+}));

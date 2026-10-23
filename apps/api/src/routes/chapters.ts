@@ -5,6 +5,7 @@ import { exec, logEvent, many, now, one, parseJson, uid } from '../db';
 import { requireAuth } from '../auth';
 import { apiKeyFor } from '../generation';
 import { callLlm } from '../llm';
+import { asyncHandler } from '../http';
 
 export const chaptersRouter = Router();
 chaptersRouter.use(requireAuth);
@@ -145,7 +146,7 @@ chaptersRouter.post('/:id/rollback', (req, res) => {
 });
 
 /** 局部重写：返回预览文本，不直接落库（作者确认后再 PATCH 保存）。 */
-chaptersRouter.post('/:id/rewrite', async (req, res) => {
+chaptersRouter.post('/:id/rewrite', asyncHandler(async (req, res) => {
   const chapter = ownChapter(req.user!.id, req.params.id);
   if (!chapter) {
     res.status(404).json({ error: 'not_found' });
@@ -183,7 +184,7 @@ chaptersRouter.post('/:id/rewrite', async (req, res) => {
 
   logEvent(req.user!.id, 'chapter_local_rewrite', { chapterId: chapter.id, mock: result.mock });
   res.json({ text: result.content.trim(), mock: result.mock });
-});
+}));
 
 chaptersRouter.post('/:id/approve', (req, res) => {
   const chapter = ownChapter(req.user!.id, req.params.id);
