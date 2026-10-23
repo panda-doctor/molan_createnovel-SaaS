@@ -1,0 +1,90 @@
+/** 生成与审稿链路共享的类型定义。字段语义对齐旧流水线 novel-volume-prod.js:612-617。 */
+
+export type Severity = 'P0' | 'P1' | 'P2';
+
+export interface ReviewIssue {
+  severity: Severity;
+  location?: string;
+  problem?: string;
+  suggestion?: string;
+}
+
+export interface ReviewReport {
+  verdict?: string;
+  dimensions?: Record<string, number | string>;
+  issues?: ReviewIssue[];
+  overall?: string;
+}
+
+export type QcDetailType = 'AI词' | '禁意象' | '引号外我';
+
+export interface QcDetail {
+  type: QcDetailType;
+  word: string;
+  count: number;
+  samples: string[];
+}
+
+export interface QcReport {
+  wordCount: number;
+  issues: string[];
+  hard: boolean;
+  details: QcDetail[];
+  aiCount: number;
+  imageCount: number;
+  outsideQuoteCount: number;
+}
+
+/** 单章生成所需的全部上下文，对应旧流水线 组装-材料 节点（:384-408）。 */
+export interface ChapterPromptInput {
+  bookTitle: string;
+  chapterIndex: number;
+  chapterTitle?: string;
+  /** 卷蓝图里本章的任务分工 */
+  chapterTask?: string;
+  volumeTheme?: string;
+  canonText: string;
+  castText: string;
+  prevSummaries: string;
+  outlineText: string;
+  redlineText: string;
+  targetWords: { min: number; max: number };
+  /** 系统流/金手指账本等硬性口径，可从 canon 派生 */
+  ledgerText?: string;
+  /** 平台风格块（番茄/七猫/起点） */
+  platformBlock?: string;
+}
+
+export interface ReviewPromptInput {
+  chapterIndex: number;
+  chapterTitle?: string;
+  content: string;
+  wordCount: number;
+  chapterTask?: string;
+  volumeTheme?: string;
+  volDoneEvents?: string;
+  outlineText: string;
+  canonText: string;
+  castText: string;
+  prevSummaries: string;
+  redlineText: string;
+  roleText: string;
+  structText: string;
+}
+
+export interface GenerationVerdict {
+  pass: boolean;
+  p0Narrative: number;
+  p0Raw: number;
+  p1: number;
+  lowDimensions: string[];
+  reasons: string[];
+}
+
+export interface ChapterOutline {
+  chapter_index: number;
+  chapter_title: string;
+  core_event: string;
+  hook: string;
+  cast_ids?: string[];
+}

@@ -1,0 +1,149 @@
+import { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { ArrowUpRight, BookPlus, Loader2, Plus } from 'lucide-react';
+import { api } from '../lib/api';
+import type { BookSummary } from '../lib/types';
+import { PLATFORM_LABEL, cn, formatWords, percent, timeAgo } from '../lib/format';
+import { ProgressRing } from '../components/ui/ProgressRing';
+import { useAuth } from '../hooks/useAuth';
+
+const GRADIENTS = [
+  'from-[#1B4B5A] via-[#2A6B7C] to-[#3E8C9E]',
+  'from-[#2E3A32] via-[#3F5A47] to-[#6B8A6E]',
+  'from-[#4A3428] via-[#6E4B33] to-[#A9773F]',
+  'from-[#2C2F45] via-[#444A6B] to-[#6E759E]',
+];
+
+export default function Bookshelf() {
+  const { user } = useAuth();
+  const [books, setBooks] = useState<BookSummary[] | null>(null);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    api.books().then(setBooks).catch((caught) => setError(String(caught.message ?? '加载失败')));
+  }, []);
+
+  const summary = useMemo(() => {
+    const items = books ?? [];
+    return {
+      books: items.length,
+      words: items.reduce((sum, book) => sum + book.wordTotal, 0),
+      review: items.reduce((sum, book) => sum + book.needsReview, 0),
+    };
+  }, [books]);
+
+  return (
+    <div className="mx-auto max-w-6xl px-6 py-10">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <p className="label">书架</p>
+          <h1 className="mt-2 font-serif text-[30px] leading-tight tracking-tight">
+            {user?.name ? `${user.name}，` : ''}今天写哪一本？
+          </h1>
+        </div>
+        <Link
+          to="/app/books/new"
+          className="inline-flex h-10 items-center gap-2 rounded-xl bg-teal-600 px-4 text-[13.5px] font-medium text-white transition hover:bg-teal-500"
+        >
+          <Plus size={15} />
+          开新书
+        </Link>
+      </div>
+
+      <div className="mt-7 grid grid-cols-3 divide-x divide-ink/8 rounded-2xl border border-ink/8 bg-white/60">
+        {[
+          { label: '在写作品', value: String(summary.books) },
+          { label: '累计正文', value: `${formatWords(summary.words)} 字` },
+          { label: '待复审章节', value: String(summary.review) },
+        ].map((item) => (
+          <div key={item.label} className="px-5 py-4">
+            <p className="text-[11.5px] text-ink-faint">{item.label}</p>
+            <p className="mt-1 font-serif text-[22px] leading-none">{item.value}</p>
+          </div>
+        ))}
+      </div>
+
+      {error ? <p className="mt-6 rounded-xl border border-brick/20 bg-brick/5 px-4 py-3 text-[13px] text-brick">{error}</p> : null}
+
+      {!books ? (
+        <div className="mt-10 flex items-center gap-3 text-[13px] text-ink-faint">
+          <Loader2 size={15} className="animate-spin" />
+          正在整理书架
+        </div>
+      ) : books.length === 0 ? (
+        <div className="mt-12 rounded-2xl border border-dashed border-ink/15 bg-white/40 px-8 py-16 text-center">
+          <BookPlus size={28} className="mx-auto text-teal-600/60" />
+          <h2 className="mt-4 font-serif text-[22px]">书架还空着</h2>
+          <p className="mx-auto mt-2 max-w-sm text-[13.5px] leading-relaxed text-ink-soft">
+            用一句设定建第一本书：选择题材与平台，生成设定卡，再决定要不要开第一卷。
+          </p>
+          <Link
+            to="/app/books/new"
+            className="mt-6 inline-flex h-10 items-center gap-2 rounded-xl bg-teal-600 px-4 text-[13.5px] font-medium text-white hover:bg-teal-500"
+          >
+            建第一本书
+            <ArrowUpRight size={14} />
+          </Link>
+        </div>
+      ) : (
+        <div className="mt-10 grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
+          {books.map((book, index) => {
+            const done = percent(book.chapterCount, book.totalChapters);
+            return (
+              <Link
+                key={book.id}
+                to={`/app/books/${book.id}`}
+                className="group animate-fade-up rounded-2xl border border-ink/8 bg-white/70 p-4 transition duration-300 hover:-translate-y-1 hover:border-teal-600/25 hover:shadow-paper"
+                style={{ animationDelay: `${index * 60}ms` }}
+              >
+                <div className={cn('relative flex aspect-[4/3] flex-col justify-between overflow-hidden rounded-xl bg-linear-to-br p-5 text-paper', GRADIENTS[index % GRADIENTS.length])}>
+                  <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_80%_0%,rgba(255,255,255,0.28),transparent_55%)]" />
+                  <div className="flex items-start justify-between">
+                    <span className="rounded-full border border-paper/25 px-2 py-0.5 text-[10.5px] tracking-wider">
+                      {PLATFORM_LABEL[book.platform]}
+                    </span>
+                    {book.needsReview > 0 ? (
+                      <span className="rounded-full bg-clay/90 px-2 py-0.5 text-[10.5px] font-medium text-white">
+                        {book.needsReview} 章待复审
+                      </span>
+                    ) : null}
+                  </div>
+                  <div>
+                    <h2 className="font-serif text-[21px] leading-snug tracking-tight text-balance">{book.title}</h2>
+                    <p className="mt-1.5 text-[11.5px] text-paper/65">{book.genre}</p>
+                  </div>
+                </div>
+
+                <div className="mt-4 flex items-center gap-4 px-1">
+                  <div className="relative grid place-items-center">
+                    <ProgressRing value={done} size={46} />
+                    <span className="absolute text-[10.5px] font-medium tabular-nums text-teal-700">{done}%</span>
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[13px] text-ink">
+                      {book.chapterCount} / {book.totalChapters} 章
+                      <span className="mx-1.5 text-ink/20">·</span>
+                      {formatWords(book.wordTotal)} 字
+                    </p>
+                    <p className="mt-0.5 truncate text-[11.5px] text-ink-faint">
+                      每章约 {book.wordsPerChapter} 字 · {timeAgo(book.updatedAt)}更新
+                    </p>
+                  </div>
+                  <ArrowUpRight size={15} className="text-ink-faint transition group-hover:-translate-y-0.5 group-hover:text-teal-700" />
+                </div>
+              </Link>
+            );
+          })}
+
+          <Link
+            to="/app/books/new"
+            className="flex h-full min-h-[260px] flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-ink/15 bg-white/30 text-ink-faint transition hover:border-teal-500/40 hover:bg-white/60 hover:text-teal-700"
+          >
+            <Plus size={24} />
+            <span className="text-[13px]">再开一本</span>
+          </Link>
+        </div>
+      )}
+    </div>
+  );
+}

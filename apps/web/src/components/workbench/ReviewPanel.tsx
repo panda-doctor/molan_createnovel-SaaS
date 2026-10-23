@@ -1,0 +1,220 @@
+import { useMemo, useState } from 'react';
+import { AlertTriangle, Check, ThumbsDown, ThumbsUp, X } from 'lucide-react';
+import type { ChapterDetail, ReviewIssue } from '../../lib/types';
+import { cn } from '../../lib/format';
+import { api } from '../../lib/api';
+
+const SEVERITY_STYLE: Record<string, string> = {
+  P0: 'border-brick/25 bg-brick/[0.07] text-brick',
+  P1: 'border-clay/25 bg-clay/[0.07] text-clay',
+  P2: 'border-ink/12 bg-ink/[0.03] text-ink-soft',
+};
+
+function IssueCard({ issue, onLocate }: { issue: ReviewIssue; onLocate?: () => void }) {
+  return (
+    <button
+      onClick={onLocate}
+      className={cn('w-full rounded-lg border p-2.5 text-left transition hover:shadow-xs', SEVERITY_STYLE[issue.severity] ?? SEVERITY_STYLE.P2)}
+    >
+      <div className="flex items-center gap-1.5">
+        <span className="rounded px-1 py-px text-[10px] font-semibold">{issue.severity}</span>
+        <span className="text-[11px] opacity-70">{issue.location ?? '全章'}</span>
+      </div>
+      <p className="mt-1 text-[12px] leading-relaxed text-ink">{issue.problem}</p>
+      {issue.suggestion ? <p className="mt-1 text-[11px] leading-relaxed text-ink-soft">改法：{issue.suggestion}</p> : null}
+    </button>
+  );
+}
+
+export function ReviewPanel({
+  chapter,
+  onLocate,
+}: {
+  chapter: ChapterDetail;
+  onLocate: (text: string) => void;
+}) {
+  const [tab, setTab] = useState<'review' | 'metrics'>('review');
+  const [feedback, setFeedback] = useState<'useful' | 'useless' | null>(null);
+  const qc = chapter.qc;
+  const review = chapter.review;
+
+  const checks = useMemo(() => [
+    { label: '字数', value: `${qc?.wordCount ?? chapter.wordCount}`, pass: (qc?.wordCount ?? 0) >= 1800 && (qc?.wordCount ?? 0) <= 2800, rule: '1800–2800' },
+    { label: 'AI 套话', value: String(qc?.aiCount ?? 0), pass: (qc?.aiCount ?? 0) <= 3, rule: '≤ 3' },
+    { label: '禁意象', value: String(qc?.imageCount ?? 0), pass: (qc?.imageCount ?? 0) === 0, rule: '= 0' },
+    { label: '引号外我', value: String(qc?.outsideQuoteCount ?? 0), pass: (qc?.outsideQuoteCount ?? 0) === 0, rule: '= 0' },
+  ], [qc, chapter.wordCount]);
+
+  const dimensions = Object.entries(review?.dimensions ?? {});
+
+  return (
+    <aside className="flex w-[380px] shrink-0 flex-col border-l border-ink/8 bg-white/60">
+      <div className="flex items-center gap-1 border-b border-ink/8 px-3 py-2">
+        {[
+          { id: 'review' as const, label: '审稿' },
+          { id: 'metrics' as const, label: '指标' },
+        ].map((item) => (
+          <button
+            key={item.id}
+            onClick={() => setTab(item.id)}
+            className={cn(
+              'rounded-lg px-2.5 py-1.5 text-[12px] transition',
+              tab === item.id ? 'bg-teal-600/8 font-medium text-teal-800' : 'text-ink-faint hover:text-ink',
+            )}
+          >
+            {item.label}
+          </button>
+        ))}
+        <span className="ml-auto text-[11px] text-ink-faint">
+          {chapter.rounds > 1 ? `${chapter.rounds} 轮生成` : '一次成稿'}
+        </span>
+      </div>
+
+      <div className="flex-1 overflow-auto px-4 py-4">
+        {tab === 'review' ? (
+          <>
+            <div className="flex items-center justify-between">
+              <p className="label">质量门</p>
+              <span
+                className={cn(
+                  'chip',
+                  qc?.hard ? 'border-brick/25 bg-brick/[0.07] text-brick' : 'border-moss/25 bg-moss/10 text-moss',
+                )}
+              >
+                {qc?.hard ? <X size={12} /> : <Check size={12} />}
+                {qc?.hard ? '未通过' : '通过'}
+              </span>
+            </div>
+
+            <ul className="mt-3 divide-y divide-ink/6 rounded-xl border border-ink/8 bg-white/70 px-3">
+              {checks.map((check) => (
+                <li key={check.label} className="flex items-center gap-2 py-2">
+                  <span className={cn('grid h-4 w-4 place-items-center rounded-full', check.pass ? 'bg-moss/12 text-moss' : 'bg-brick/12 text-brick')}>
+                    {check.pass ? <Check size={10} /> : <X size={10} />}
+                  </span>
+                  <span className="text-[12px] text-ink-soft">{check.label}</span>
+                  <span className="ml-auto text-[12px] font-medium tabular-nums">{check.value}</span>
+                  <span className="w-16 text-right text-[10.5px] text-ink-faint">{check.rule}</span>
+                </li>
+              ))}
+            </ul>
+
+            {qc?.details?.length ? (
+              <div className="mt-2 space-y-1">
+                {qc.details.slice(0, 4).map((detail) => (
+                  <p key={`${detail.type}-${detail.word}`} className="text-[11px] leading-relaxed text-brick/80">
+                    {detail.type}「{detail.word}」×{detail.count}
+                    {detail.samples[0] ? ` · ${detail.samples[0].slice(0, 28)}…` : ''}
+                  </p>
+                ))}
+              </div>
+            ) : null}
+
+            <div className="mt-5 flex items-center justify-between">
+              <p className="label">审稿结论</p>
+              <span className={cn('text-[11.5px]', review?.verdict === 'pass' ? 'text-moss' : 'text-clay')}>
+                {review?.verdict === 'pass' ? '可交付' : review?.verdict ? '建议重写' : '无报告'}
+              </span>
+            </div>
+            {review?.overall ? (
+              <p className="mt-2 rounded-lg bg-paper-warm/70 px-3 py-2 text-[12px] leading-relaxed text-ink-soft">{review.overall}</p>
+            ) : null}
+
+            <div className="mt-3 space-y-2">
+              {(review?.issues ?? []).map((issue, index) => (
+                <IssueCard key={`${issue.severity}-${index}`} issue={issue} onLocate={() => issue.location && onLocate(issue.location)} />
+              ))}
+              {!review?.issues?.length ? (
+                <p className="rounded-lg border border-dashed border-ink/12 px-3 py-4 text-center text-[11.5px] text-ink-faint">
+                  审稿未提出阻断问题
+                </p>
+              ) : null}
+            </div>
+
+            {dimensions.length ? (
+              <div className="mt-5">
+                <p className="label">维度评分</p>
+                <div className="mt-2.5 space-y-2">
+                  {dimensions.map(([name, value]) => (
+                    <div key={name} className="flex items-center gap-2.5">
+                      <span className="w-14 text-[11.5px] text-ink-soft">{name}</span>
+                      <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-ink/6">
+                        <div className="h-full rounded-full bg-teal-500" style={{ width: `${Number(value) * 10}%` }} />
+                      </div>
+                      <span className="w-4 text-right text-[11px] tabular-nums text-ink-faint">{value}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+
+            <div className="mt-6 border-t border-ink/8 pt-4">
+              <p className="text-[11.5px] text-ink-faint">这一章对你有用吗？</p>
+              <div className="mt-2 flex items-center gap-2">
+                <button
+                  onClick={async () => { setFeedback('useful'); await api.feedback(chapter.id, 'useful'); }}
+                  className={cn(
+                    'inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11.5px] transition',
+                    feedback === 'useful' ? 'border-moss/30 bg-moss/10 text-moss' : 'border-ink/10 text-ink-soft hover:border-ink/20',
+                  )}
+                >
+                  <ThumbsUp size={12} /> 有用
+                </button>
+                <button
+                  onClick={async () => { setFeedback('useless'); await api.feedback(chapter.id, 'useless'); }}
+                  className={cn(
+                    'inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11.5px] transition',
+                    feedback === 'useless' ? 'border-brick/30 bg-brick/10 text-brick' : 'border-ink/10 text-ink-soft hover:border-ink/20',
+                  )}
+                >
+                  <ThumbsDown size={12} /> 需要改
+                </button>
+              </div>
+            </div>
+          </>
+        ) : (
+          <div className="space-y-3">
+            <p className="label">文本指标</p>
+            {chapter.metrics ? (
+              <div className="grid grid-cols-2 gap-2">
+                {[
+                  { label: '字数', value: chapter.metrics.wordCount },
+                  { label: '段落数', value: chapter.metrics.paragraphCount },
+                  { label: '平均段长', value: chapter.metrics.avgParagraphLength },
+                  { label: '平均句长', value: chapter.metrics.avgSentenceLength },
+                  { label: '对话占比', value: `${chapter.metrics.dialogueRatio}%` },
+                  { label: 'AI 词/千字', value: chapter.metrics.aiHitsPerThousand },
+                ].map((item) => (
+                  <div key={item.label} className="rounded-xl border border-ink/8 bg-white/70 px-3 py-2.5">
+                    <p className="text-[10.5px] text-ink-faint">{item.label}</p>
+                    <p className="mt-1 font-serif text-[18px] leading-none">{item.value}</p>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-[12px] text-ink-faint">暂无指标</p>
+            )}
+
+            <div className="rounded-xl border border-ink/8 bg-white/70 p-3">
+              <p className="text-[11px] text-ink-faint">结构信号</p>
+              <ul className="mt-2 space-y-1.5 text-[12px] text-ink-soft">
+                <li className="flex items-center gap-2">
+                  <AlertTriangle size={12} className={chapter.metrics?.openingHook ? 'text-moss' : 'text-clay'} />
+                  开篇钩子：{chapter.metrics?.openingHook ? '有' : '偏弱'}
+                </li>
+                <li className="flex items-center gap-2">
+                  <AlertTriangle size={12} className={chapter.metrics?.endingHook ? 'text-moss' : 'text-clay'} />
+                  章末钩子：{chapter.metrics?.endingHook ? '有' : '偏弱'}
+                </li>
+                <li className="flex items-center gap-2">
+                  <AlertTriangle size={12} className="text-ink-faint" />
+                  内心戏 {chapter.metrics?.innerMonologueHits ?? 0} 处 · 外貌描写 {chapter.metrics?.appearanceHits ?? 0} 段
+                </li>
+              </ul>
+            </div>
+          </div>
+        )}
+      </div>
+    </aside>
+  );
+}

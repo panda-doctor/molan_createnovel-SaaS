@@ -1,0 +1,20 @@
+{
+  "ch01.txt": {
+    "hard": true,
+    "aiCount": 1,
+    "outsideQuoteCount": 18,
+    "wordCount": 1447
+  },
+  "ch05.txt": {
+    "hard": false,
+    "aiCount": 2,
+    "outsideQuoteCount": 0,
+    "wordCount": 1811
+  },
+  "ch08.txt": {
+    "hard": true,
+    "aiCount": 0,
+    "outsideQuoteCount": 0,
+    "wordCount": 1764
+  }
+}

@@ -1,0 +1,335 @@
+import { useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { ArrowLeft, ArrowRight, Check, Loader2, Sparkles } from 'lucide-react';
+import { api, ApiError } from '../lib/api';
+import type { Canon, Platform } from '../lib/types';
+import { cn, formatWords } from '../lib/format';
+import { CanonPreview } from '../components/book/CanonPreview';
+
+const PLATFORMS: Array<{ id: Platform; name: string; hint: string }> = [
+  { id: 'fanqie', name: '番茄小说', hint: '男频 · 快节奏 · 强钩子' },
+  { id: 'qimao', name: '七猫小说', hint: '女频 · 情绪浓度 · CP 线' },
+  { id: 'qidian', name: '起点中文网', hint: '设定自洽 · 长线铺垫' },
+  { id: 'generic', name: '不指定', hint: '通用口径，先跑通再调' },
+];
+
+const PRESETS = [
+  { name: '小样试水', chapters: 20, volumeSize: 5, words: 2000 },
+  { name: '标准连载', chapters: 60, volumeSize: 5, words: 2200 },
+  { name: '长篇冲刺', chapters: 200, volumeSize: 5, words: 2300 },
+];
+
+const STAGES = ['建立世界观与时代规则', '设计主角团与成长弧线', '编写反派动机与弱点', '校验铁律与主线阶段'];
+
+export default function NewBook() {
+  const navigate = useNavigate();
+  const [step, setStep] = useState(1);
+  const [title, setTitle] = useState('');
+  const [genre, setGenre] = useState('都市校园·系统流');
+  const [platform, setPlatform] = useState<Platform>('fanqie');
+  const [topic, setTopic] = useState('');
+  const [coreSetting, setCoreSetting] = useState('');
+  const [chapters, setChapters] = useState(60);
+  const [volumeSize, setVolumeSize] = useState(5);
+  const [words, setWords] = useState(2200);
+  const [bookId, setBookId] = useState('');
+  const [canon, setCanon] = useState<Canon | null>(null);
+  const [stage, setStage] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+
+  const volumes = useMemo(() => Math.ceil(chapters / volumeSize), [chapters, volumeSize]);
+  const totalWords = chapters * words;
+
+  useEffect(() => {
+    if (!loading) return;
+    const timer = setInterval(() => setStage((value) => (value + 1) % STAGES.length), 2600);
+    return () => clearInterval(timer);
+  }, [loading]);
+
+  const canNext = title.trim().length > 0 && topic.trim().length >= 8;
+
+  const buildCanon = async () => {
+    setError('');
+    setLoading(true);
+    setStage(0);
+    try {
+      let id = bookId;
+      if (!id) {
+        const created = await api.createBook({
+          title: title.trim(), genre, platform, topic: topic.trim(), coreSetting: coreSetting.trim(),
+          totalChapters: chapters, volumeSize, wordsPerChapter: words,
+        });
+        id = created.id;
+        setBookId(id);
+      }
+      const result = await api.planBook(id);
+      setCanon(result.canon);
+      setStep(2);
+    } catch (caught) {
+      setError(caught instanceof ApiError ? caught.message : '生成失败，请稍后重试');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const startFirstVolume = async () => {
+    if (!bookId) return;
+    setLoading(true);
+    try {
+      await api.generate(bookId, 1);
+      navigate(`/app/books/${bookId}?job=1`);
+    } catch (caught) {
+      setError(caught instanceof ApiError ? caught.message : '启动失败');
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="mx-auto max-w-6xl px-6 py-10">
+      <button className="inline-flex items-center gap-1.5 text-[13px] text-ink-soft transition hover:text-ink" onClick={() => navigate('/app')}>
+        <ArrowLeft size={14} /> 返回书架
+      </button>
+
+      <div className="mt-5 flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <p className="label">开新书</p>
+          <h1 className="mt-2 font-serif text-[30px] leading-tight tracking-tight">先立设定，再写第一章</h1>
+        </div>
+        <div className="flex items-center gap-2">
+          {[1, 2, 3].map((index) => (
+            <div key={index} className="flex items-center gap-2">
+              <span
+                className={cn(
+                  'grid h-7 w-7 place-items-center rounded-full text-[12px] font-medium transition',
+                  step > index ? 'bg-moss/15 text-moss' : step === index ? 'bg-teal-600 text-white' : 'bg-ink/6 text-ink-faint',
+                )}
+              >
+                {step > index ? <Check size={13} /> : index}
+              </span>
+              {index < 3 ? <span className={cn('h-px w-10', step > index ? 'bg-moss/40' : 'bg-ink/10')} /> : null}
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {error ? <p className="mt-6 rounded-xl border border-brick/20 bg-brick/5 px-4 py-3 text-[13px] text-brick">{error}</p> : null}
+
+      <div className="mt-8 grid gap-8 lg:grid-cols-[1.15fr_0.85fr]">
+        <div className="surface p-6">
+          {step === 1 ? (
+            <div className="space-y-5">
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1.5 block text-[12.5px] text-ink-soft" htmlFor="title">书名</label>
+                  <input id="title" className="field" value={title} onChange={(event) => setTitle(event.target.value)} placeholder="例如：济世积分" />
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-[12.5px] text-ink-soft" htmlFor="genre">题材</label>
+                  <input id="genre" className="field" value={genre} onChange={(event) => setGenre(event.target.value)} placeholder="都市校园·系统流" />
+                </div>
+              </div>
+
+              <div>
+                <p className="mb-2 text-[12.5px] text-ink-soft">目标平台</p>
+                <div className="grid grid-cols-2 gap-2">
+                  {PLATFORMS.map((item) => (
+                    <button
+                      key={item.id}
+                      onClick={() => setPlatform(item.id)}
+                      className={cn(
+                        'rounded-xl border px-3.5 py-3 text-left transition',
+                        platform === item.id
+                          ? 'border-teal-600/40 bg-teal-600/[0.06] shadow-[0_0_0_1px_rgba(42,107,124,0.15)]'
+                          : 'border-ink/10 bg-white/60 hover:border-ink/20',
+                      )}
+                    >
+                      <p className="text-[13px] font-medium">{item.name}</p>
+                      <p className="mt-0.5 text-[11.5px] text-ink-faint">{item.hint}</p>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-[12.5px] text-ink-soft" htmlFor="topic">一句话主题（≥ 8 字）</label>
+                <textarea
+                  id="topic"
+                  rows={3}
+                  className="field resize-none leading-relaxed"
+                  value={topic}
+                  onChange={(event) => setTopic(event.target.value)}
+                  placeholder="江海大学大二学生陈默觉醒济世积分系统：只有真实帮助他人才能获得积分，单类奖励上限三次，透支必须付出不可逆的代价。"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-[12.5px] text-ink-soft" htmlFor="setting">核心设定（可选）</label>
+                <textarea
+                  id="setting"
+                  rows={2}
+                  className="field resize-none leading-relaxed"
+                  value={coreSetting}
+                  onChange={(event) => setCoreSetting(event.target.value)}
+                  placeholder="现代都市校园，无超自然力量；系统仅主角可见，能力有明确代价。"
+                />
+              </div>
+
+              <div>
+                <p className="mb-2 text-[12.5px] text-ink-soft">篇幅</p>
+                <div className="flex flex-wrap gap-2">
+                  {PRESETS.map((preset) => (
+                    <button
+                      key={preset.name}
+                      onClick={() => { setChapters(preset.chapters); setVolumeSize(preset.volumeSize); setWords(preset.words); }}
+                      className={cn(
+                        'rounded-lg border px-3 py-2 text-[12.5px] transition',
+                        chapters === preset.chapters
+                          ? 'border-teal-600/40 bg-teal-600/[0.06] text-teal-800'
+                          : 'border-ink/10 bg-white/60 text-ink-soft hover:border-ink/20',
+                      )}
+                    >
+                      {preset.name} · {preset.chapters} 章
+                    </button>
+                  ))}
+                </div>
+                <div className="mt-3 grid grid-cols-3 gap-3">
+                  <label className="text-[11.5px] text-ink-faint">
+                    总章数
+                    <input type="number" className="field mt-1" value={chapters} min={5} max={600}
+                      onChange={(event) => setChapters(Number(event.target.value) || 1)} />
+                  </label>
+                  <label className="text-[11.5px] text-ink-faint">
+                    每卷章数
+                    <input type="number" className="field mt-1" value={volumeSize} min={3} max={30}
+                      onChange={(event) => setVolumeSize(Number(event.target.value) || 3)} />
+                  </label>
+                  <label className="text-[11.5px] text-ink-faint">
+                    每章字数
+                    <input type="number" className="field mt-1" value={words} min={1800} max={2600} step={50}
+                      onChange={(event) => setWords(Number(event.target.value) || 1800)} />
+                  </label>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between border-t border-ink/8 pt-5">
+                <p className="text-[12px] text-ink-faint">
+                  预计 {volumes} 卷 · 全书约 {formatWords(totalWords)} 字
+                </p>
+                <button
+                  disabled={!canNext || loading}
+                  onClick={() => { setStep(2); if (!canon) void buildCanon(); }}
+                  className="inline-flex h-10 items-center gap-2 rounded-xl bg-teal-600 px-4 text-[13.5px] font-medium text-white transition hover:bg-teal-500 disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  <Sparkles size={15} />
+                  生成设定卡
+                </button>
+              </div>
+            </div>
+          ) : null}
+
+          {step === 2 ? (
+            <div>
+              {loading || !canon ? (
+                <div className="py-10">
+                  <Loader2 size={22} className="animate-spin text-teal-600" />
+                  <p className="mt-5 font-serif text-[20px]">{STAGES[stage]}…</p>
+                  <p className="mt-2 text-[12.5px] text-ink-faint">通常需要 30–90 秒。设定卡只生成一次，之后全书复用。</p>
+                  <div className="mt-6 h-1 w-full overflow-hidden rounded-full bg-ink/6">
+                    <div className="h-full animate-shimmer rounded-full bg-teal-500/60 bg-[length:200%_100%]" style={{ width: '70%' }} />
+                  </div>
+                </div>
+              ) : (
+                <div>
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <p className="label">设定卡已建立</p>
+                      <h2 className="mt-1.5 font-serif text-[22px]">{title}</h2>
+                    </div>
+                    <span className="chip border-moss/25 bg-moss/10 text-moss"><Check size={12} /> 已锁定</span>
+                  </div>
+                  <div className="mt-5 max-h-[520px] overflow-auto pr-1">
+                    <CanonPreview canon={canon} />
+                  </div>
+                  <div className="mt-5 flex items-center justify-between border-t border-ink/8 pt-5">
+                    <p className="max-w-[60%] text-[11.5px] leading-relaxed text-ink-faint">
+                      设定卡会注入每一章的写作与审稿，不建议中途修改。人物与铁律可在后续版本追加。
+                    </p>
+                    <button
+                      onClick={() => setStep(3)}
+                      className="inline-flex h-10 items-center gap-2 rounded-xl bg-teal-600 px-4 text-[13.5px] font-medium text-white hover:bg-teal-500"
+                    >
+                      下一步
+                      <ArrowRight size={15} />
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : null}
+
+          {step === 3 ? (
+            <div>
+              <p className="label">卷结构</p>
+              <h2 className="mt-1.5 font-serif text-[22px]">{volumes} 卷 · 每卷 {volumeSize} 章</h2>
+              <p className="mt-2 text-[13px] leading-relaxed text-ink-soft">
+                卷蓝图只在需要时生成：第一次触发某一卷时，系统会为该卷补写五章分工，并写回设定表。
+              </p>
+              <div className="mt-5 space-y-2">
+                {Array.from({ length: Math.min(volumes, 6) }, (_, index) => (
+                  <div key={index} className="flex items-center gap-3 rounded-xl border border-ink/8 bg-white/60 px-4 py-3">
+                    <span className="grid h-7 w-7 place-items-center rounded-lg bg-teal-600/8 text-[12px] font-medium text-teal-700">
+                      {index + 1}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-[13px]">第 {index + 1} 卷</p>
+                      <p className="mt-0.5 text-[11.5px] text-ink-faint">
+                        第 {index * volumeSize + 1}–{Math.min((index + 1) * volumeSize, chapters)} 章 · 蓝图待生成
+                      </p>
+                    </div>
+                    <span className="chip border-ink/10 bg-paper text-ink-faint">计划中</span>
+                  </div>
+                ))}
+                {volumes > 6 ? <p className="pl-1 text-[11.5px] text-ink-faint">其余 {volumes - 6} 卷将在触发时展开</p> : null}
+              </div>
+              <div className="mt-6 flex flex-wrap items-center gap-3 border-t border-ink/8 pt-5">
+                <button
+                  onClick={startFirstVolume}
+                  disabled={loading}
+                  className="inline-flex h-10 items-center gap-2 rounded-xl bg-teal-600 px-4 text-[13.5px] font-medium text-white hover:bg-teal-500 disabled:opacity-50"
+                >
+                  {loading ? <Loader2 size={15} className="animate-spin" /> : <Sparkles size={15} />}
+                  生成第一卷
+                </button>
+                <button
+                  onClick={() => navigate(`/app/books/${bookId}`)}
+                  className="inline-flex h-10 items-center rounded-xl border border-ink/12 bg-white px-4 text-[13.5px] text-ink hover:border-teal-500/40"
+                >
+                  稍后再说
+                </button>
+              </div>
+            </div>
+          ) : null}
+        </div>
+
+        <aside className="space-y-4">
+          <div className="surface-muted p-5">
+            <p className="label">这一本会得到什么</p>
+            <ul className="mt-3 space-y-2.5 text-[12.5px] leading-relaxed text-ink-soft">
+              <li>一份不可变设定卡：世界观、能力代价、主角团、反派动机、铁律。</li>
+              <li>每卷五章的任务分工，避免同一场戏写三遍。</li>
+              <li>逐章质量门：字数、AI 套话、禁意象、视角红线。</li>
+              <li>一份可 diff、可回滚的版本链。</li>
+            </ul>
+          </div>
+          <div className="rounded-2xl border border-teal-600/20 bg-teal-600/[0.04] p-5">
+            <p className="text-[12.5px] font-medium text-teal-800">关于 Key</p>
+            <p className="mt-2 text-[12px] leading-relaxed text-ink-soft">
+              本工作台不代付模型费用。未绑定 Key 时会进入演示模式，生成结果仅用于体验界面与流程。
+            </p>
+          </div>
+        </aside>
+      </div>
+    </div>
+  );
+}

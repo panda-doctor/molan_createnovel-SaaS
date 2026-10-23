@@ -1,0 +1,158 @@
+@import "tailwindcss";
+
+/*
+ * Tailwind v4 采用 CSS-first 配置：原 tailwind.config.js 的 theme.extend 全部迁到这里。
+ * 非标准透明度刻度（4/6/8/12/35…）无需再声明，v4 原生支持任意数值的 /opacity 修饰符。
+ */
+@theme {
+  --color-paper: #faf9f6;
+  --color-paper-deep: #f1efea;
+  --color-paper-warm: #f6f3ec;
+
+  --color-ink: #1a1a1a;
+  --color-ink-soft: #5c5a55;
+  --color-ink-faint: #8c8880;
+
+  --color-teal-50: #eef5f6;
+  --color-teal-100: #d6e7ea;
+  --color-teal-200: #afcfd5;
+  --color-teal-300: #7fb0ba;
+  --color-teal-400: #4e8d99;
+  --color-teal-500: #2a6b7c;
+  --color-teal-600: #1b4b5a;
+  --color-teal-700: #153c48;
+  --color-teal-800: #102e37;
+  --color-teal-900: #0b2027;
+
+  --color-clay: #b7791f;
+  --color-moss: #2e7d5b;
+  --color-brick: #b4372f;
+
+  --font-sans: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+  --font-serif: "Songti SC", "Source Han Serif SC", "Noto Serif SC", STSong, serif;
+
+  --shadow-paper: 0 1px 2px rgb(26 26 26 / 0.04), 0 12px 32px -12px rgb(26 26 26 / 0.18);
+  --shadow-lift: 0 2px 4px rgb(26 26 26 / 0.05), 0 24px 48px -24px rgb(27 75 90 / 0.35);
+
+  --animate-fade-up: fade-up 0.6s cubic-bezier(0.22, 1, 0.36, 1) both;
+  --animate-ink-in: ink-in 0.5s ease-out both;
+  --animate-drift: drift 7s ease-in-out infinite;
+  --animate-shimmer: shimmer 1.8s linear infinite;
+
+  @keyframes fade-up {
+    0% {
+      opacity: 0;
+      transform: translateY(12px);
+    }
+    100% {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  @keyframes ink-in {
+    0% {
+      opacity: 0;
+      filter: blur(4px);
+    }
+    100% {
+      opacity: 1;
+      filter: blur(0);
+    }
+  }
+
+  @keyframes drift {
+    0%,
+    100% {
+      transform: translateY(0);
+    }
+    50% {
+      transform: translateY(-8px);
+    }
+  }
+
+  @keyframes shimmer {
+    0% {
+      background-position: -200% 0;
+    }
+    100% {
+      background-position: 200% 0;
+    }
+  }
+}
+
+@layer base {
+  :root {
+    color-scheme: light;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    @apply bg-paper text-ink font-sans antialiased;
+    background-image:
+      radial-gradient(1200px 600px at 12% -10%, rgba(42, 107, 124, 0.08), transparent 60%),
+      radial-gradient(900px 500px at 88% 0%, rgba(183, 121, 31, 0.07), transparent 55%);
+    background-attachment: fixed;
+  }
+
+  ::selection {
+    background: rgba(42, 107, 124, 0.18);
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(26, 26, 26, 0.18) transparent;
+  }
+
+  *::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    background: rgba(26, 26, 26, 0.16);
+    border-radius: 999px;
+  }
+
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+}
+
+/* v4 里自定义类不能再被 @apply 引用，focus-ring 需要定义成真正的 utility */
+@utility focus-ring {
+  @apply outline-hidden ring-0 transition focus-visible:ring-2 focus-visible:ring-teal-400/60 focus-visible:ring-offset-2 focus-visible:ring-offset-paper;
+}
+
+@layer components {
+  .surface {
+    @apply rounded-2xl border border-ink/8 bg-white/80 shadow-paper backdrop-blur-xs;
+  }
+
+  .surface-muted {
+    @apply rounded-2xl border border-ink/8 bg-paper-warm/70;
+  }
+
+  .label {
+    @apply text-[11px] font-medium uppercase tracking-[0.18em] text-ink-faint;
+  }
+
+  .field {
+    @apply w-full rounded-xl border border-ink/12 bg-white/80 px-3.5 py-2.5 text-[15px] text-ink placeholder:text-ink-faint/70 focus:border-teal-500/60 focus:outline-hidden focus:ring-2 focus:ring-teal-400/20;
+  }
+
+  /* v3 的裸 border 默认 gray-200，v4 变成 currentColor，这里显式补色避免边框随文字色走 */
+  .chip {
+    @apply inline-flex items-center gap-1.5 rounded-full border border-ink/10 px-2.5 py-1 text-[11px] font-medium;
+  }
+
+  .editor-paper {
+    background-image: linear-gradient(to bottom, rgba(255, 255, 255, 0.9), rgba(255, 255, 255, 0.9)),
+      repeating-linear-gradient(to bottom, transparent 0, transparent 43px, rgba(26, 26, 26, 0.035) 43px, rgba(26, 26, 26, 0.035) 44px);
+  }
+}

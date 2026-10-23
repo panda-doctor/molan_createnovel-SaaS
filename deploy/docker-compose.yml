@@ -1,0 +1,62 @@
+# 生产部署基线（单机）。本地开发不需要它：直接 npm run dev 即可（SQLite）。
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: molan
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: molan
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U molan']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    # Phase 2 起用于 BullMQ 队列与跨实例限流；当前 API 内置进程内队列
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ['redis-server', '--appendonly', 'yes']
+    volumes:
+      - redisdata:/data
+
+  api:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: 8787
+      WEB_ORIGIN: ${WEB_ORIGIN}
+      DATABASE_URL: postgres://molan:${POSTGRES_PASSWORD}@postgres:5432/molan
+      SESSION_SECRET: ${SESSION_SECRET:?set SESSION_SECRET}
+      MASTER_KEY: ${MASTER_KEY:?set MASTER_KEY}
+      DEEPSEEK_BASE_URL: https://api.deepseek.com
+    ports:
+      - '127.0.0.1:8787:8787'
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - '80:80'
+      - '443:443'
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  pgdata:
+  redisdata:
+  caddy_data:
+  caddy_config:

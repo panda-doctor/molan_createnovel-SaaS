@@ -1,0 +1,17 @@
+node_modules/
+dist/
+.data/
+*.log
+.env
+.env.local
+coverage/
+.DS_Store
+apps/web/.vite/
+shots/
+*.out.log
+
+# 升级前锁文件备份：仅本地回滚用，不入库
+package-lock.before-upgrade.json
+
+# 整改过程中产生的临时文件
+.tmp-*

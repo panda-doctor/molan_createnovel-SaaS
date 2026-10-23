@@ -1,0 +1,33 @@
+{
+  "name": "novel-saas",
+  "private": true,
+  "type": "module",
+  "version": "0.1.0",
+  "description": "墨阑 · 长篇网文创作工作台（从 n8n 流水线产品化）",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "concurrently -n api,web -c cyan,magenta \"npm:dev:api\" \"npm:dev:web\"",
+    "dev:api": "npm run dev -w @novel/api",
+    "dev:web": "npm run dev -w @novel/web",
+    "build": "npm run build -w @novel/web",
+    "typecheck": "npm run typecheck -w @novel/engine && npm run typecheck -w @novel/api && npm run typecheck -w @novel/web",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "smoke": "node scripts/smoke.mjs",
+    "audit": "node scripts/audit-deps.mjs",
+    "audit:strict": "node scripts/audit-deps.mjs --strict",
+    "shots": "node scripts/shots.mjs",
+    "visual": "node scripts/visual-diff.mjs",
+    "seed": "npm run seed -w @novel/api"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.0",
+    "playwright": "^1.64.1",
+    "tsx": "^4.19.2",
+    "typescript": "^5.6.3",
+    "vitest": "^5.0.5"
+  }
+}

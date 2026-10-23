@@ -1,0 +1,8 @@
+# 黄金集夹具必须保持 LF：CRLF 会让字数统计与 hook 判定漂移，导致 run-eval 出现假 DRIFT
+packages/engine/evals/fixtures/* text eol=lf
+
+# 图片按二进制处理，避免 Git 尝试做文本规范化
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.ico binary
