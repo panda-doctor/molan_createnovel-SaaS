@@ -5,6 +5,8 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { config } from './config';
+import { one } from './db';
+import { requestIdOf, requestLogger } from './http';
 import { authRouter, meRouter } from './routes/auth';
 import { credentialsRouter } from './routes/credentials';
 import { booksRouter } from './routes/books';
@@ -25,12 +27,27 @@ export function createApp(): express.Express {
   // req.ip 永远是 Caddy 的容器地址，按 IP 的限流（/api/leads）会退化成全站共享配额。
   // 本地直连与测试不启用，避免客户端自带 X-Forwarded-For 绕过限流。
   if (config.isProd) app.set('trust proxy', 1);
+  // 追踪 ID 必须最先挂载：后续任何中间件报错都能带上同一个 requestId
+  app.use(requestLogger());
   app.use(cors({ origin: config.webOrigin, credentials: true }));
   app.use(express.json({ limit: '1mb' }));
   app.use(cookieParser());
 
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, service: 'molan-api', version: '0.1.0', time: new Date().toISOString() });
+    let dbOk = true;
+    try {
+      one('SELECT 1 AS ok');
+    } catch {
+      dbOk = false;
+    }
+    res.status(dbOk ? 200 : 503).json({
+      ok: dbOk,
+      service: 'molan-api',
+      version: '0.1.0',
+      uptimeSeconds: Math.round(process.uptime()),
+      time: new Date().toISOString(),
+      checks: { db: dbOk ? 'ok' : 'error' },
+    });
   });
 
   app.use('/api/auth', authRouter);
@@ -54,15 +71,17 @@ export function createApp(): express.Express {
 
   app.use((error: Error & { status?: number; type?: string }, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
     const status = error.status && error.status >= 400 && error.status < 600 ? error.status : 500;
+    const requestId = requestIdOf(res);
     if (status >= 500) {
-      logger.error('unhandled_error', { message: error.message, stack: error.stack?.slice(0, 400) });
+      logger.error('unhandled_error', { requestId, message: error.message, stack: error.stack?.slice(0, 400) });
     } else {
       // 客户端错误（如 JSON 语法错误）不写 error 级别，避免污染告警
-      logger.warn('bad_request', { status, type: error.type, message: error.message.slice(0, 200) });
+      logger.warn('bad_request', { requestId, status, type: error.type, message: error.message.slice(0, 200) });
     }
     res.status(status).json({
       error: status === 400 ? 'invalid_json' : status === 413 ? 'payload_too_large' : 'internal_error',
       message: status >= 500 ? '服务异常，请稍后重试' : '请求格式不正确',
+      requestId,
     });
   });
 

@@ -8,8 +8,25 @@ import { SESSION_COOKIE, SESSION_TTL_MS, config } from '../config';
 import { currentUser, requireAuth } from '../auth';
 import { rateLimit } from '../rate-limit';
 import { logger } from '../logger';
+import { consumeAuthToken, invalidateAuthTokens, issueAuthToken } from '../auth-tokens';
+import { sendMail } from '../mailer';
 
 export const authRouter = Router();
+
+/** 拼出前端承载令牌的链接，避免邮箱客户端截断过长 query。 */
+function mailLink(path: string, token: string): string {
+  return `${config.webOrigin}${path}?token=${encodeURIComponent(token)}`;
+}
+
+/** 发送验证邮件；失败只记日志，不阻塞注册与重发接口。 */
+async function sendVerificationEmail(userId: string, email: string): Promise<void> {
+  const token = await issueAuthToken(userId, 'verify_email');
+  await sendMail({
+    to: email,
+    subject: '验证你的墨阑邮箱',
+    text: `点击下面的链接完成邮箱验证（24 小时内有效）：\n${mailLink('/verify-email', token)}\n\n如果不是你本人操作，忽略这封邮件即可。`,
+  });
+}
 
 const credentialsSchema = z.object({
   email: z.string().email('邮箱格式不正确'),
@@ -39,7 +56,75 @@ authRouter.post('/register', rateLimit({ windowMs: 60_000, max: 10 }), asyncHand
     httpOnly: true, sameSite: 'lax', secure: config.isProd, maxAge: SESSION_TTL_MS,
   });
   logEvent(id, 'user_registered', { email });
+  // 不阻断注册：邮件通道未配置时（console/未接 SMTP）用户仍可正常使用
+  void sendVerificationEmail(id, email.toLowerCase()).catch((error) => {
+    logger.warn('verify_mail_failed', { userId: id, message: (error as Error).message });
+  });
   res.status(201).json({ id, email: email.toLowerCase(), name, plan: 'trial' });
+}));
+
+/** 邮箱验证：令牌一次性，成功即写入 email_verified_at。 */
+authRouter.post('/verify-email', rateLimit({ windowMs: 60_000, max: 10 }), asyncHandler(async (req, res) => {
+  const parsed = z.object({ token: z.string().min(20) }).safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'invalid_input', message: '验证链接不完整' });
+    return;
+  }
+  const userId = await consumeAuthToken(parsed.data.token, 'verify_email');
+  if (!userId) {
+    res.status(400).json({ error: 'invalid_token', message: '链接无效或已过期，请重新发送验证邮件' });
+    return;
+  }
+  await store.exec('UPDATE users SET email_verified_at = ? WHERE id = ?', now(), userId);
+  logEvent(userId, 'email_verified', {});
+  res.json({ ok: true });
+}));
+
+/**
+ * 忘记密码：无论邮箱是否存在都返回同一响应，避免变成账号枚举接口。
+ * 令牌只通过邮件下发，响应体不含任何可用于判断账号存在与否的字段。
+ */
+authRouter.post('/forgot-password', rateLimit({ windowMs: 60_000, max: 5 }), asyncHandler(async (req, res) => {
+  const parsed = z.object({ email: z.string().email() }).safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'invalid_input', message: '邮箱格式不正确' });
+    return;
+  }
+  const email = parsed.data.email.toLowerCase();
+  const user = await store.one<{ id: string; email: string }>('SELECT id, email FROM users WHERE email = ?', email);
+  if (user) {
+    const token = await issueAuthToken(user.id, 'reset_password');
+    void sendMail({
+      to: user.email,
+      subject: '重置你的墨阑密码',
+      text: `点击下面的链接设置新密码（1 小时内有效）：\n${mailLink('/reset-password', token)}\n\n如果不是你本人操作，忽略这封邮件即可，密码不会被修改。`,
+    }).catch((error) => {
+      logger.warn('reset_mail_failed', { userId: user.id, message: (error as Error).message });
+    });
+  }
+  res.json({ ok: true });
+}));
+
+/** 重置密码：成功后作废该用户其余重置令牌，并清除当前会话。 */
+authRouter.post('/reset-password', rateLimit({ windowMs: 60_000, max: 8 }), asyncHandler(async (req, res) => {
+  const parsed = z.object({
+    token: z.string().min(20),
+    password: z.string().min(8, '密码至少 8 位').max(72),
+  }).safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'invalid_input', message: parsed.error.issues[0].message });
+    return;
+  }
+  const userId = await consumeAuthToken(parsed.data.token, 'reset_password');
+  if (!userId) {
+    res.status(400).json({ error: 'invalid_token', message: '链接无效或已过期，请重新申请' });
+    return;
+  }
+  await store.exec('UPDATE users SET password_hash = ? WHERE id = ?', hashPassword(parsed.data.password), userId);
+  await invalidateAuthTokens(userId, 'reset_password');
+  logEvent(userId, 'password_reset', {});
+  res.clearCookie(SESSION_COOKIE);
+  res.json({ ok: true });
 }));
 
 authRouter.post('/login', rateLimit({ windowMs: 60_000, max: 12 }), asyncHandler(async (req, res) => {
@@ -85,9 +170,13 @@ authRouter.get('/me', asyncHandler(async (req, res) => {
     user.id, new Date(Date.now() - 30 * 86400_000).toISOString(),
   );
   const bookCount = (await store.one<{ n: number }>('SELECT COUNT(*) AS n FROM books WHERE user_id = ?', user.id))?.n ?? 0;
+  const account = await store.one<{ email_verified_at: string | null }>(
+    'SELECT email_verified_at FROM users WHERE id = ?', user.id,
+  );
   res.json({
     ...user,
     bookCount,
+    emailVerified: Boolean(account?.email_verified_at),
     hasKey: Boolean(keyRow && keyRow.status === 'active'),
     keyMasked: keyRow ? `sk-••••••••${keyRow.last4}` : null,
     keyUpdatedAt: keyRow?.updated_at ?? null,
@@ -108,5 +197,105 @@ meRouter.get('/notifications', asyncHandler(async (req, res) => {
 
 meRouter.post('/notifications/read', asyncHandler(async (req, res) => {
   await store.exec('UPDATE notifications SET read = 1 WHERE user_id = ?', req.user!.id);
+  res.json({ ok: true });
+}));
+
+/** 重发验证邮件：需要登录，已验证的账号直接返回状态，不重复发信。 */
+meRouter.post('/verification-email', rateLimit({ windowMs: 60_000, max: 3 }), asyncHandler(async (req, res) => {
+  const row = await store.one<{ email: string; email_verified_at: string | null }>(
+    'SELECT email, email_verified_at FROM users WHERE id = ?', req.user!.id,
+  );
+  if (!row) {
+    res.status(404).json({ error: 'not_found' });
+    return;
+  }
+  if (row.email_verified_at) {
+    res.json({ ok: true, alreadyVerified: true });
+    return;
+  }
+  await sendVerificationEmail(req.user!.id, row.email);
+  res.json({ ok: true });
+}));
+
+/**
+ * 全量数据导出（个人信息可携带权）。
+ * 只导出属于该账号的业务数据：不包含 password_hash、api_keys 密文与其他用户的记录。
+ */
+meRouter.get('/export', asyncHandler(async (req, res) => {
+  const userId = req.user!.id;
+  const user = await store.one<Record<string, unknown>>(
+    'SELECT id, email, name, plan, created_at FROM users WHERE id = ?', userId,
+  );
+  const books = await store.many<Record<string, unknown>>(
+    'SELECT * FROM books WHERE user_id = ? ORDER BY created_at', userId,
+  );
+  const volumes = await store.many<Record<string, unknown>>(
+    'SELECT v.* FROM volumes v JOIN books b ON b.id = v.book_id WHERE b.user_id = ? ORDER BY v.book_id, v.volume_index', userId,
+  );
+  const chapters = await store.many<Record<string, unknown>>(
+    'SELECT c.* FROM chapters c JOIN books b ON b.id = c.book_id WHERE b.user_id = ? ORDER BY c.book_id, c.chapter_index', userId,
+  );
+  const versions = await store.many<Record<string, unknown>>(
+    'SELECT vv.* FROM chapter_versions vv JOIN chapters c ON c.id = vv.chapter_id JOIN books b ON b.id = c.book_id '
+    + 'WHERE b.user_id = ? ORDER BY vv.chapter_id, vv.version_no', userId,
+  );
+  const notifications = await store.many<Record<string, unknown>>(
+    'SELECT id, kind, title, body, read, created_at FROM notifications WHERE user_id = ? ORDER BY created_at', userId,
+  );
+  const llmCalls = await store.many<Record<string, unknown>>(
+    'SELECT id, job_id, chapter_index, model, prompt_chars, completion_chars, latency_ms, ok, created_at '
+    + 'FROM llm_calls WHERE user_id = ? ORDER BY created_at', userId,
+  );
+  const feedback = await store.many<Record<string, unknown>>(
+    'SELECT id, chapter_id, verdict, reason, created_at FROM feedback WHERE user_id = ? ORDER BY created_at', userId,
+  );
+
+  const exportedAt = now();
+  logger.info('account_exported', { requestId: res.locals.requestId, userId, books: books.length, chapters: chapters.length });
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader(
+    'Content-Disposition',
+    `attachment; filename="molan-export-${exportedAt.slice(0, 10)}.json"`,
+  );
+  res.json({
+    exportedAt,
+    schemaVersion: 1,
+    user,
+    books,
+    volumes,
+    chapters,
+    chapterVersions: versions,
+    notifications,
+    llmCalls,
+    feedback,
+  });
+}));
+
+/**
+ * 注销账号：必须再次输入密码，防止会话被劫持后一键删号。
+ * llm_calls / events / feedback 没有外键，需要显式清理；其余表由 ON DELETE CASCADE 兜底。
+ */
+meRouter.delete('/', asyncHandler(async (req, res) => {
+  const parsed = z.object({ password: z.string().min(1, '请输入当前密码') }).safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'invalid_input', message: parsed.error.issues[0].message });
+    return;
+  }
+
+  const userId = req.user!.id;
+  const row = await store.one<{ password_hash: string }>('SELECT password_hash FROM users WHERE id = ?', userId);
+  if (!row || !verifyPassword(parsed.data.password, row.password_hash)) {
+    logger.warn('account_delete_rejected', { requestId: res.locals.requestId, userId });
+    res.status(403).json({ error: 'invalid_password', message: '密码不正确' });
+    return;
+  }
+
+  await store.exec('DELETE FROM llm_calls WHERE user_id = ?', userId);
+  await store.exec('DELETE FROM events WHERE user_id = ?', userId);
+  await store.exec('DELETE FROM feedback WHERE user_id = ?', userId);
+  await store.exec('DELETE FROM users WHERE id = ?', userId);
+
+  res.clearCookie(SESSION_COOKIE);
+  logger.info('account_deleted', { requestId: res.locals.requestId, userId });
   res.json({ ok: true });
 }));

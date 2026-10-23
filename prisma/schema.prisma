@@ -18,6 +18,8 @@ model User {
   name         String
   passwordHash String   @map("password_hash")
   plan         String   @default("trial")
+  /// 邮箱验证时间；NULL 表示尚未验证（不影响登录，只影响找回密码等能力的提示）
+  emailVerifiedAt DateTime? @map("email_verified_at")
   createdAt    DateTime @default(now()) @map("created_at")
 
   books         Book[]
@@ -25,6 +27,7 @@ model User {
   jobs          Job[]
   notifications Notification[]
   feedback      Feedback[]
+  authTokens    AuthToken[]
 
   @@map("users")
 }
@@ -150,6 +153,22 @@ model Job {
   /// 同一卷同一类型只允许一个活跃任务（Postgres 部分唯一索引由 migration 创建）
   @@index([bookId, volumeIndex, status])
   @@map("jobs")
+}
+
+/// 一次性令牌：邮箱验证 / 密码重置。库里只存 sha256(token)，原文仅出现在邮件链接中
+model AuthToken {
+  id        String    @id @default(uuid())
+  userId    String    @map("user_id")
+  kind      String
+  tokenHash String    @unique @map("token_hash")
+  expiresAt DateTime  @map("expires_at")
+  usedAt    DateTime? @map("used_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, kind])
+  @@map("auth_tokens")
 }
 
 model Notification {

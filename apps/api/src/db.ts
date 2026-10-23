@@ -160,11 +160,32 @@ CREATE TABLE IF NOT EXISTS leads (
   source TEXT NOT NULL DEFAULT 'landing',
   created_at TEXT NOT NULL
 );
+
+-- 一次性令牌：邮箱验证与密码重置。库里只存 sha256(token)，原文只在邮件链接中出现
+CREATE TABLE IF NOT EXISTS auth_tokens (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,
+  token_hash TEXT NOT NULL UNIQUE,
+  expires_at TEXT NOT NULL,
+  used_at TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_auth_tokens_user
+  ON auth_tokens(user_id, kind);
 `);
 
 // 轻量迁移：老库补 plan 列（新库建表时已包含）
 try {
   db.exec("ALTER TABLE users ADD COLUMN plan TEXT NOT NULL DEFAULT 'trial'");
+} catch {
+  /* 列已存在 */
+}
+
+// 轻量迁移：老库补邮箱验证时间（NULL 表示未验证）
+try {
+  db.exec('ALTER TABLE users ADD COLUMN email_verified_at TEXT');
 } catch {
   /* 列已存在 */
 }
