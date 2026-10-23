@@ -33,7 +33,7 @@ const plans = [
 
 export function Pricing() {
   return (
-    <section id="pricing" className="border-t border-ink/8 bg-paper-warm/40 px-6 py-20">
+    <section id="pricing" className="scroll-mt-20 border-t border-ink/8 bg-paper-warm/40 px-6 py-20">
       <div className="mx-auto max-w-6xl">
         <div className="mx-auto max-w-2xl text-center">
           <p className="label">定价</p>

@@ -64,6 +64,10 @@ export const api = {
   job: (id: string) => request<Job>(`/jobs/${id}`),
   notifications: () => request<Notification[]>('/me/notifications'),
   readNotifications: () => request<{ ok: boolean }>('/me/notifications/read', { method: 'POST' }),
+
+  // 公开接口：落地页留资，不需要登录；重复邮箱返回 duplicated 而不是报错
+  createLead: (input: { email: string; company?: string; name?: string }) =>
+    request<{ ok: boolean; duplicated?: boolean }>('/leads', { method: 'POST', body: JSON.stringify(input) }),
 };
 
 export const exportUrl = (bookId: string) => `/api/books/${bookId}/export`;

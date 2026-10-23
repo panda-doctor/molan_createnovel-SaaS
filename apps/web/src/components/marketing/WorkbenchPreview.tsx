@@ -9,7 +9,7 @@ const CHAPTERS = [
 
 export function WorkbenchPreview() {
   return (
-    <section className="border-t border-ink/8 px-6 py-20">
+    <section id="workbench" className="scroll-mt-20 border-t border-ink/8 px-6 py-20">
       <div className="mx-auto max-w-6xl">
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div className="max-w-xl">

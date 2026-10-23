@@ -20,7 +20,7 @@ const DIMENSIONS = [
 
 export function QualitySection() {
   return (
-    <section id="quality" className="border-t border-ink/8 bg-paper-warm/40 px-6 py-20">
+    <section id="quality" className="scroll-mt-20 border-t border-ink/8 bg-paper-warm/40 px-6 py-20">
       <div className="mx-auto grid max-w-6xl items-center gap-14 lg:grid-cols-2">
         <div>
           <p className="label">质量门</p>

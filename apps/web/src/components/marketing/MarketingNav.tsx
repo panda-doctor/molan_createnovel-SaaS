@@ -1,11 +1,15 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowUpRight } from 'lucide-react';
+import { ArrowRight } from 'lucide-react';
 import { cn } from '../../lib/format';
 
+// 顺序必须与 Landing 中的区块顺序一致，否则点导航会上下反复跳
 const items = [
+  { href: '#features', label: '功能' },
+  { href: '#integrations', label: '集成' },
   { href: '#how', label: '工作方式' },
   { href: '#quality', label: '质量门' },
+  { href: '#workbench', label: '改稿台' },
   { href: '#pricing', label: '定价' },
 ];
 
@@ -34,7 +38,7 @@ export function MarketingNav() {
           <span className="text-[15px] font-semibold tracking-[0.08em]">墨阑</span>
         </Link>
 
-        <nav className="ml-10 hidden items-center gap-7 md:flex">
+        <nav className="ml-10 hidden items-center gap-7 whitespace-nowrap md:flex">
           {items.map((item) => (
             <a key={item.href} href={item.href} className="text-[13.5px] text-ink-soft transition hover:text-ink">
               {item.label}
@@ -42,17 +46,17 @@ export function MarketingNav() {
           ))}
         </nav>
 
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex shrink-0 items-center gap-2">
           <Link to="/login" className="rounded-lg px-3 py-2 text-[13.5px] text-ink-soft transition hover:bg-ink/5 hover:text-ink">
             登录
           </Link>
-          <Link
-            to="/register"
+          <a
+            href="#trial"
             className="group inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-3.5 py-2 text-[13.5px] font-medium text-white transition hover:bg-teal-500"
           >
-            开始写
-            <ArrowUpRight size={14} className="transition group-hover:-translate-y-0.5 group-hover:translate-x-0.5" />
-          </Link>
+            免费试用
+            <ArrowRight size={14} className="transition group-hover:translate-x-0.5" />
+          </a>
         </div>
       </div>
     </header>

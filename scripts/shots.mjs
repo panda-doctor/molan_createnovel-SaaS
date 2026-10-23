@@ -33,6 +33,13 @@ await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
 await shot('01-landing');
 await shot('01-landing-full', true);
 
+// 移动端首页单独采一张：375×812 是验收口径里的最小视口，用于检查溢出与文字截断
+await page.setViewportSize({ width: 375, height: 812 });
+await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+await shot('01-landing-mobile');
+await shot('01-landing-mobile-full', true);
+await page.setViewportSize({ width: 1440, height: 900 });
+
 await page.goto(`${BASE}/login`, { waitUntil: 'networkidle' });
 await shot('02-login');
 await page.fill('#email', 'demo@molan.app');

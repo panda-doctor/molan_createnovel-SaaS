@@ -26,7 +26,7 @@ const steps = [
 
 export function HowItWorks() {
   return (
-    <section id="how" className="border-t border-ink/8 px-6 py-20">
+    <section id="how" className="scroll-mt-20 border-t border-ink/8 px-6 py-20">
       <div className="mx-auto max-w-6xl">
         <div className="max-w-2xl">
           <p className="label">工作方式</p>
