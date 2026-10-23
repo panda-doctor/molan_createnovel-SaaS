@@ -5,7 +5,7 @@ COPY package.json package-lock.json* ./
 COPY apps/web/package.json apps/web/package.json
 COPY apps/api/package.json apps/api/package.json
 COPY packages/engine/package.json packages/engine/package.json
-RUN npm install --no-audit --no-fund
+RUN npm ci --no-audit --no-fund
 
 COPY . .
 RUN npm run build -w @novel/web

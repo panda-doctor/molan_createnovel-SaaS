@@ -25,11 +25,12 @@ npm run dev          # API :8787 + Web :5173
 其他命令：
 
 ```bash
-npm test             # 单测 + API 集成测试（当前 44 例）
+npm test             # 单测 + API 集成测试（当前 58 例）
 npm run typecheck    # 三个 workspace 全量类型检查
 npm run build        # 构建 Web，API 会直接托管 dist
 npm run smoke        # 端到端冒烟：登录→保存→版本→回滚→导出→生成→幂等→SSE
 npm run db:backup    # 书稿库在线备份（VACUUM INTO，运行中可执行）
+npm run db:verify    # 校验当前库或指定备份的完整性（PRAGMA integrity_check）
 npx tsx packages/engine/evals/run-eval.ts   # 黄金集回归（真实章节）
 ```
 
@@ -46,6 +47,12 @@ npm run db:restore -- .data/backups/novel-2026-10-23T09-47-11.db    # 恢复（�
 
 `deploy/docker-compose.yml` 已把宿主机 `./data` 挂到容器 `/app/.data`，备份文件落在宿主机，容器重建不影响数据。
 
+### 生产部署
+
+单机部署基线见 [`docs/deploy.md`](docs/deploy.md)：Docker Compose 起 `api` + `caddy`（自动 HTTPS），
+书稿库以 SQLite 单文件落在宿主机 `deploy/data/novel.db`，容器日志按 10MB × 3 轮转。
+Postgres 迁移已暂缓，原因与恢复条件见 [`docs/postgres-migration.md`](docs/postgres-migration.md)。
+
 ---
 
 ## 架构
@@ -58,7 +65,7 @@ Nest 之外的轻量 Express API  :8787
    ├── Books / Chapters / Versions（所有权校验）
    ├── Generation（进程内队列 + SSE 进度）
    ├── Credentials（AES-256-GCM 信封加密）
-   └── SQLite(node:sqlite)  ←→  生产：Postgres 16（prisma/schema.prisma）
+   └── SQLite(node:sqlite)  ←→  生产：同款 SQLite（单文件 + 卷持久化；Postgres 迁移已暂缓）
           │
           └── DeepSeek API（用户自带 Key；无 Key 走 mock）
 ```
@@ -86,7 +93,7 @@ novel-saas/
 ├── apps/web           # 落地页 / 书架 / 建书向导 / 三栏工作台 / 看板 / 设置
 ├── apps/api           # Express + node:sqlite，含认证、密钥托管、生成队列、SSE、导出
 ├── packages/engine    # 提示词 + 质量门 + 审稿判定 + 指标（纯函数，有测试）
-├── prisma/schema.prisma  # 生产 Postgres 模型（与 SQLite 表结构一致）
+├── prisma/schema.prisma  # Postgres 模型（迁移暂缓，保留为设计参考，与 SQLite 表结构一致）
 ├── deploy/            # Dockerfile + compose + Caddyfile
 └── .github/workflows  # typecheck → test → 黄金集 → build
 ```
@@ -108,7 +115,7 @@ novel-saas/
 ## 关键取舍
 
 1. **技术栈**：Web 端按交付环境使用 Vite + React 18（非 Next.js）；API 用 Express 而非 NestJS，减少启动与依赖成本，分层仍按 module/route 划分。
-2. **数据库**：本地 `node:sqlite` 零依赖；生产 Postgres，schema 已给出。迁移时只需替换 repository 层。
+2. **数据库**：开发与生产均为 `node:sqlite` 单文件，生产通过卷挂载持久化，备份用 `VACUUM INTO` 在线快照。Postgres 迁移已暂缓（`docs/postgres-migration.md`），schema 与 DataStore 抽象保留，出现多实例/高并发需求时再启用。
 3. **队列**：当前进程内串行队列（一本书同时只跑一卷），接口已按任务模型设计，Phase 2 可平移到 BullMQ + Redis（compose 已预留）。
 4. **幂等**：`ON CONFLICT (book_id, chapter_index) DO NOTHING` + 章号唯一约束，修复了旧流水线"写节点配 retryOnFail + 无 client_token"的双写风险。
 5. **演示模式**：无 Key 时返回固定演示稿并在 UI 明示，避免把假内容当成真实产出。
@@ -123,11 +130,22 @@ novel-saas/
 - 编辑保存：生成新版本，可 diff、可回滚，刷新不丢。
 - 生成失败：单章失败不阻塞整卷，任务记录失败原因，章节可重试。
 
-## 尚未完成（生产化清单）
+## 生产化清单
+
+已完成（2026-10-23）：
+
+- [x] 账号注销与全量数据导出（`DELETE /api/me`、`GET /api/me/export`）
+- [x] 邮箱验证与密码重置接口（一次性令牌 + 限流；真实 SMTP 通道待接）
+- [x] 用户协议 / 隐私政策 / 内容规范页面（`/terms`、`/privacy`、`/content-policy`）
+- [x] 请求级追踪与访问日志（`X-Request-Id`），健康检查包含数据库状态
+- [x] 容器日志轮转、`.dockerignore`、`npm ci`、CI 依赖审计
+- [x] 生产部署手册与备份校验脚本（`docs/deploy.md`、`npm run db:verify`）
+
+待完成：
 
 - [ ] 订阅支付（方案限额已实现，支付渠道未接入）
-- [ ] 邮件通知（站内通知已实现）
+- [ ] 邮件通知与真实 SMTP 通道（站内通知已实现；验证/重置邮件当前为 console 通道）
 - [ ] docx 导出（当前 TXT）
-- [ ] Postgres 迁移脚本与 Prisma Client 接入（schema 已就绪）
-- [ ] Sentry / OpenTelemetry（当前为结构化 JSON 日志 + 请求级脱敏）
+- [ ] Sentry / OpenTelemetry（当前为结构化 JSON 日志 + requestId + 请求级脱敏）
 - [ ] 内容安全审核与 AI 生成内容标识（合规前置条件）
+- [ ] Postgres 迁移（已暂缓，单机 SQLite 满足当前规模，见 `docs/postgres-migration.md`）

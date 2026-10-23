@@ -23,7 +23,11 @@
     "visual": "node scripts/visual-diff.mjs",
     "db:backup": "node scripts/db-backup.mjs",
     "db:restore": "node scripts/db-backup.mjs --restore",
+    "db:verify": "node scripts/db-verify.mjs",
     "seed": "npm run seed -w @novel/api"
+  },
+  "engines": {
+    "node": ">=22"
   },
   "devDependencies": {
     "concurrently": "^9.1.0",

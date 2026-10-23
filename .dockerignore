@@ -1,0 +1,31 @@
+# 构建上下文排除项：避免把本机依赖、书稿库、截图与密钥打进镜像层
+node_modules
+**/node_modules
+
+dist
+**/dist
+
+# 书稿数据库与备份：绝对不能进镜像
+.data
+**/.data
+
+# 视觉基线（仅本地回归用）
+shots
+
+.git
+.github
+coverage
+
+# 日志与本地环境变量
+*.log
+.env
+.env.local
+.env.*.local
+
+# 只本地回滚用的锁文件备份
+package-lock.before-upgrade.json
+.tmp-*
+
+# 文档不参与构建
+docs
+*.md

@@ -3,6 +3,13 @@
 > 目标：把 `apps/api` 的数据访问从 `node:sqlite` 切到 Postgres 16，且业务代码只改一次（异步化已经在本次完成）。
 > 现状：数据访问接口与 SQLite 适配已就绪，`routes/auth.ts` 已迁移作为样板，其余模块仍走 `db.ts` 的同步函数。
 
+> **状态：暂缓（2026-10-23）**
+>
+> 生产基线已定为单机 SQLite（`deploy/data/novel.db`，卷持久化 + `VACUUM INTO` 备份）。
+> 在出现**多实例部署**或**并发写压力**之前不实施本迁移。
+> 当前 `DATABASE_URL` 不生效（`config.ts` 只读 `DATABASE_PATH`），compose 已移除 Postgres 服务。
+> 恢复迁移时，从「三、执行顺序」开始按顺序推进即可，本文其余设计仍然有效。
+
 ## 一、为什么必须先异步化
 
 | 事实 | 影响 |
