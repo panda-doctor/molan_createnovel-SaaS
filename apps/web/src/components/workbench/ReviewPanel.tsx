@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { AlertTriangle, Check, ThumbsDown, ThumbsUp, X } from 'lucide-react';
+import { AlertTriangle, Check, RefreshCw, ThumbsDown, ThumbsUp, X } from 'lucide-react';
 import type { ChapterDetail, ReviewIssue } from '../../lib/types';
 import { cn } from '../../lib/format';
 import { api } from '../../lib/api';
@@ -28,12 +28,16 @@ function IssueCard({ issue, onLocate }: { issue: ReviewIssue; onLocate?: () => v
 
 export function ReviewPanel({
   chapter,
+  summaryRefreshing = false,
+  onRefreshSummary,
   onLocate,
 }: {
   chapter: ChapterDetail;
+  summaryRefreshing?: boolean;
+  onRefreshSummary?: () => void;
   onLocate: (text: string) => void;
 }) {
-  const [tab, setTab] = useState<'review' | 'metrics'>('review');
+  const [tab, setTab] = useState<'review' | 'metrics' | 'memory'>('review');
   const [feedback, setFeedback] = useState<'useful' | 'useless' | null>(null);
   const qc = chapter.qc;
   const review = chapter.review;
@@ -53,6 +57,7 @@ export function ReviewPanel({
         {[
           { id: 'review' as const, label: '审稿' },
           { id: 'metrics' as const, label: '指标' },
+          { id: 'memory' as const, label: '记忆' },
         ].map((item) => (
           <button
             key={item.id}
@@ -172,7 +177,7 @@ export function ReviewPanel({
               </div>
             </div>
           </>
-        ) : (
+        ) : tab === 'metrics' ? (
           <div className="space-y-3">
             <p className="label">文本指标</p>
             {chapter.metrics ? (
@@ -212,6 +217,36 @@ export function ReviewPanel({
                 </li>
               </ul>
             </div>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            <div className="flex items-center justify-between">
+              <p className="label">章节记忆</p>
+              <span
+                className={cn(
+                  'chip',
+                  chapter.summaryStale
+                    ? 'border-clay/25 bg-clay/[0.07] text-clay'
+                    : 'border-moss/25 bg-moss/10 text-moss',
+                )}
+              >
+                {chapter.summaryStale ? '待更新' : '已同步'}
+              </span>
+            </div>
+            <p className="whitespace-pre-wrap rounded-xl border border-ink/8 bg-white/70 px-3 py-3 text-[12px] leading-relaxed text-ink-soft">
+              {chapter.summary || '暂无摘要。首次生成或手动刷新后会写入。'}
+            </p>
+            <p className="text-[11px] leading-relaxed text-ink-faint">
+              这段摘要会注入后续 3 章的提示词。人工改稿后系统自动重算；仍显示待更新时可手动刷新。
+            </p>
+            <button
+              onClick={onRefreshSummary}
+              disabled={summaryRefreshing || !onRefreshSummary}
+              className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-lg border border-ink/12 bg-white/70 text-[12px] text-ink-soft transition hover:border-teal-500/40 disabled:opacity-50"
+            >
+              <RefreshCw size={12} className={summaryRefreshing ? 'animate-spin' : ''} />
+              {summaryRefreshing ? '重算中' : '刷新记忆'}
+            </button>
           </div>
         )}
       </div>

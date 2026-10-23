@@ -1,0 +1,85 @@
+import { exec, now, one, uid } from './db';
+import { limitsFor } from './plans';
+
+/**
+ * 生成额度台账。
+ * 入队时写 reserved 占额；任务成功置 done，失败置 failed 释放额度。
+ * day 统一按东八区自然日切分（数据库仍存 UTC ISO 时间）。
+ */
+export function dayKey(date = new Date()): string {
+  return new Date(date.getTime() + 8 * 3_600_000).toISOString().slice(0, 10);
+}
+
+export interface QuotaState {
+  limit: number | null;
+  used: number;
+  remaining: number | null;
+}
+
+export function generatedToday(userId: string, bookId: string): number {
+  const row = one<{ n: number }>(
+    `SELECT COUNT(*) AS n FROM generation_logs
+     WHERE user_id = ? AND book_id = ? AND day = ? AND kind = 'new' AND status <> 'failed'`,
+    userId, bookId, dayKey(),
+  );
+  return row?.n ?? 0;
+}
+
+export function quotaFor(userId: string, bookId: string, plan: string | null | undefined): QuotaState {
+  const limit = limitsFor(plan).chaptersPerDay;
+  const used = generatedToday(userId, bookId);
+  return { limit, used, remaining: limit == null ? null : Math.max(0, limit - used) };
+}
+
+function insertLog(
+  userId: string, bookId: string, chapterIndex: number | null,
+  kind: 'new' | 'regen', jobId: string,
+): void {
+  exec(
+    `INSERT INTO generation_logs (id, user_id, book_id, chapter_index, kind, day, job_id, status, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 'reserved', ?)`,
+    uid(), userId, bookId, chapterIndex, kind, dayKey(), jobId, now(),
+  );
+}
+
+export function reserveNew(userId: string, bookId: string, chapterIndexes: number[], jobId: string): void {
+  for (const chapterIndex of chapterIndexes) insertLog(userId, bookId, chapterIndex, 'new', jobId);
+}
+
+export function reserveRegen(userId: string, bookId: string, chapterIndex: number, jobId: string): void {
+  insertLog(userId, bookId, chapterIndex, 'regen', jobId);
+}
+
+export function regenUsed(bookId: string, chapterIndex: number): number {
+  const row = one<{ n: number }>(
+    `SELECT COUNT(*) AS n FROM generation_logs
+     WHERE book_id = ? AND chapter_index = ? AND kind = 'regen' AND status <> 'failed'`,
+    bookId, chapterIndex,
+  );
+  return row?.n ?? 0;
+}
+
+/** 免费版：未导出 TXT 且该章重生成次数未用尽。 */
+export function canFreeRegenerate(
+  plan: string | null | undefined,
+  exportedAt: string | null,
+  bookId: string,
+  chapterIndex: number,
+): boolean {
+  const limit = limitsFor(plan).freeRegeneratePerChapter;
+  if (limit == null) return true;
+  if (exportedAt) return false;
+  return regenUsed(bookId, chapterIndex) < limit;
+}
+
+/** 整卷任务结束后兜底：仍处于 reserved 的记录按任务结果收口。 */
+export function markJobLogs(jobId: string, status: 'done' | 'failed'): void {
+  exec("UPDATE generation_logs SET status = ? WHERE job_id = ? AND status = 'reserved'", status, jobId);
+}
+
+export function markChapterLog(jobId: string, chapterIndex: number, status: 'done' | 'failed'): void {
+  exec(
+    "UPDATE generation_logs SET status = ? WHERE job_id = ? AND chapter_index = ? AND status = 'reserved'",
+    status, jobId, chapterIndex,
+  );
+}

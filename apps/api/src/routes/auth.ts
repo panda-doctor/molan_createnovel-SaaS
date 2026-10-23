@@ -10,6 +10,7 @@ import { rateLimit } from '../rate-limit';
 import { logger } from '../logger';
 import { consumeAuthToken, invalidateAuthTokens, issueAuthToken } from '../auth-tokens';
 import { sendMail } from '../mailer';
+import { trialEndsAtFrom, trialState } from '../plans';
 
 export const authRouter = Router();
 
@@ -28,10 +29,17 @@ async function sendVerificationEmail(userId: string, email: string): Promise<voi
   });
 }
 
+/** 手机号只做规范化与格式校验：+86/空格/短横线都归一为 11 位数字。 */
+const phoneSchema = z
+  .string()
+  .transform((value) => value.replace(/[\s-]/g, '').replace(/^\+?86/, ''))
+  .refine((value) => /^1[3-9]\d{9}$/.test(value), '请输入 11 位手机号');
+
 const credentialsSchema = z.object({
   email: z.string().email('邮箱格式不正确'),
   password: z.string().min(8, '密码至少 8 位'),
   name: z.string().min(1).max(24).optional(),
+  phone: phoneSchema,
 });
 
 authRouter.post('/register', rateLimit({ windowMs: 60_000, max: 10 }), asyncHandler(async (req, res) => {
@@ -40,27 +48,59 @@ authRouter.post('/register', rateLimit({ windowMs: 60_000, max: 10 }), asyncHand
     res.status(400).json({ error: 'invalid_input', message: parsed.error.issues[0].message });
     return;
   }
-  const { email, password } = parsed.data;
+  const { email, password, phone } = parsed.data;
   const name = parsed.data.name ?? email.split('@')[0];
   const exists = await store.one<{ id: string }>('SELECT id FROM users WHERE email = ?', email.toLowerCase());
   if (exists) {
     res.status(409).json({ error: 'email_taken', message: '该邮箱已注册' });
     return;
   }
+  // 防滥用：同一手机号只能注册一个账号（仅唯一校验，不做短信验证）
+  const phoneOwner = await store.one<{ id: string }>('SELECT id FROM users WHERE phone = ?', phone);
+  if (phoneOwner) {
+    res.status(409).json({ error: 'phone_taken', message: '该手机号已注册，请直接登录' });
+    return;
+  }
+
   const id = uid();
-  await store.exec(
-    'INSERT INTO users (id, email, name, password_hash, created_at) VALUES (?, ?, ?, ?, ?)',
-    id, email.toLowerCase(), name, hashPassword(password), now(),
-  );
+  const createdAt = now();
+  // 免费试用期从注册时刻起算 14 天
+  const trialEndsAt = trialEndsAtFrom(createdAt);
+  try {
+    await store.exec(
+      'INSERT INTO users (id, email, name, password_hash, phone, trial_ends_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      id, email.toLowerCase(), name, hashPassword(password), phone, trialEndsAt, createdAt,
+    );
+  } catch (error) {
+    // 并发注册时唯一索引兜底，避免把 500 抛给前端
+    const text = String((error as Error).message).toLowerCase();
+    if (text.includes('unique') || text.includes('constraint')) {
+      const phoneConflict = text.includes('phone');
+      res.status(409).json({
+        error: phoneConflict ? 'phone_taken' : 'email_taken',
+        message: phoneConflict ? '该手机号已注册，请直接登录' : '该邮箱已注册',
+      });
+      return;
+    }
+    throw error;
+  }
   res.cookie(SESSION_COOKIE, signSession(id), {
     httpOnly: true, sameSite: 'lax', secure: config.isProd, maxAge: SESSION_TTL_MS,
   });
-  logEvent(id, 'user_registered', { email });
+  logEvent(id, 'user_registered', { email, phone });
   // 不阻断注册：邮件通道未配置时（console/未接 SMTP）用户仍可正常使用
   void sendVerificationEmail(id, email.toLowerCase()).catch((error) => {
     logger.warn('verify_mail_failed', { userId: id, message: (error as Error).message });
   });
-  res.status(201).json({ id, email: email.toLowerCase(), name, plan: 'trial' });
+  res.status(201).json({
+    id,
+    email: email.toLowerCase(),
+    name,
+    plan: 'trial',
+    phone,
+    trialEndsAt,
+    trialDaysLeft: 14,
+  });
 }));
 
 /** 邮箱验证：令牌一次性，成功即写入 email_verified_at。 */
@@ -173,8 +213,16 @@ authRouter.get('/me', asyncHandler(async (req, res) => {
   const account = await store.one<{ email_verified_at: string | null }>(
     'SELECT email_verified_at FROM users WHERE id = ?', user.id,
   );
+  const trial = trialState(user);
   res.json({
-    ...user,
+    id: user.id,
+    email: user.email,
+    name: user.name,
+    plan: user.plan,
+    phone: user.phone,
+    trialEndsAt: trial.endsAt,
+    trialDaysLeft: trial.daysLeft,
+    trialExpired: trial.expired,
     bookCount,
     emailVerified: Boolean(account?.email_verified_at),
     hasKey: Boolean(keyRow && keyRow.status === 'active'),

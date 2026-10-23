@@ -8,6 +8,8 @@ export interface AuthUser {
   email: string;
   name: string;
   plan: string;
+  phone: string | null;
+  trial_ends_at: string | null;
 }
 
 declare global {
@@ -22,7 +24,10 @@ declare global {
 export function currentUser(req: Request): AuthUser | null {
   const payload = verifySession(req.cookies?.[SESSION_COOKIE]);
   if (!payload) return null;
-  const row = one<AuthUser>('SELECT id, email, name, plan FROM users WHERE id = ?', payload.userId);
+  const row = one<AuthUser>(
+    'SELECT id, email, name, plan, phone, trial_ends_at FROM users WHERE id = ?',
+    payload.userId,
+  );
   return row ?? null;
 }
 

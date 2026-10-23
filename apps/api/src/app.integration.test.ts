@@ -18,6 +18,7 @@ process.env.NODE_ENV = 'test';
 // 必须动态 import：db 模块在加载时就会按 DATABASE_PATH 打开库
 const { createApp } = await import('./app');
 const { __resetRateLimit } = await import('./rate-limit');
+const { exec } = await import('./db');
 
 let server: Server;
 let baseUrl = '';
@@ -84,9 +85,11 @@ describe('生成 / 版本 / 导出 主链路', () => {
     const email = `integration-${Date.now()}@molan.test`;
     const registered = await call('/auth/register', {
       method: 'POST',
-      body: JSON.stringify({ email, password: 'test-password-123' }),
+      body: JSON.stringify({ email, password: 'test-password-123', phone: '13900000001' }),
     });
     expect(registered.status).toBe(201);
+    // 主链路用例要验证整卷生成，切到创作者方案（免费版只能逐章）
+    exec("UPDATE users SET plan = 'creator', trial_ends_at = NULL WHERE email = ?", email);
 
     const created = await call('/books', {
       method: 'POST',
@@ -137,12 +140,8 @@ describe('生成 / 版本 / 导出 主链路', () => {
       method: 'POST',
       body: JSON.stringify({ volumeIndex: 1 }),
     });
-    expect(again.status).toBe(202);
-
-    const finished = await waitJob(again.body.jobId);
-    expect(finished.status).toBe('succeeded');
-    expect(finished.total).toBe(0);
-    expect(finished.completed).toBe(0);
+    expect(again.status).toBe(409);
+    expect(again.body.error).toBe('already_generated');
 
     const detail = await call(`/books/${bookId}`);
     expect(detail.body.chapters).toHaveLength(3);

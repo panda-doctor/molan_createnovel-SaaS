@@ -1,0 +1,85 @@
+/**
+ * 方案限额与试用状态：全站唯一口径。
+ * 免费版：1 本书、每天 1 章、未导出 TXT 时每章可重生成 1 次、14 天试用。
+ * 创作者：3 本书、每本每天 6 章、修改/重生成不限。
+ * 工作室：不限。
+ */
+export const TRIAL_DAYS = 14;
+export const MS_PER_DAY = 86_400_000;
+
+export type PlanId = 'trial' | 'creator' | 'studio';
+
+export interface PlanLimits {
+  label: string;
+  books: number;
+  /** null 表示不限 */
+  chaptersPerDay: number | null;
+  /** 建书时允许提交的每卷章数上限 */
+  volumeSize: number;
+  /** 免费版每章可免费重生成次数；null 表示不限 */
+  freeRegeneratePerChapter: number | null;
+}
+
+export const PLAN_LIMITS: Record<PlanId, PlanLimits> = {
+  trial: { label: '试用', books: 1, chaptersPerDay: 1, volumeSize: 3, freeRegeneratePerChapter: 1 },
+  creator: { label: '创作者', books: 3, chaptersPerDay: 6, volumeSize: 30, freeRegeneratePerChapter: null },
+  studio: { label: '工作室', books: 99, chaptersPerDay: null, volumeSize: 30, freeRegeneratePerChapter: null },
+};
+
+export interface PlanUser {
+  plan?: string | null;
+  trial_ends_at?: string | null;
+}
+
+export function planOf(plan: string | null | undefined): PlanId {
+  if (plan === 'creator' || plan === 'studio') return plan;
+  return 'trial';
+}
+
+export function limitsFor(plan: string | null | undefined): PlanLimits {
+  return PLAN_LIMITS[planOf(plan)];
+}
+
+export function trialEndsAtFrom(startIso: string): string {
+  const started = new Date(startIso).getTime();
+  const base = Number.isFinite(started) ? started : Date.now();
+  return new Date(base + TRIAL_DAYS * MS_PER_DAY).toISOString();
+}
+
+export interface TrialState {
+  endsAt: string | null;
+  daysLeft: number | null;
+  expired: boolean;
+}
+
+/** 只有 trial 方案有到期时间；creator/studio 返回 expired=false。 */
+export function trialState(user: PlanUser): TrialState {
+  if (planOf(user.plan) !== 'trial') return { endsAt: null, daysLeft: null, expired: false };
+  const endsAt = user.trial_ends_at ?? null;
+  if (!endsAt) return { endsAt: null, daysLeft: null, expired: false };
+  const diff = new Date(endsAt).getTime() - Date.now();
+  if (!Number.isFinite(diff)) return { endsAt, daysLeft: null, expired: false };
+  return {
+    endsAt,
+    daysLeft: Math.max(0, Math.ceil(diff / MS_PER_DAY)),
+    expired: diff <= 0,
+  };
+}
+
+export function isTrialExpired(user: PlanUser): boolean {
+  return trialState(user).expired;
+}
+
+export interface PlanBlock {
+  error: string;
+  message: string;
+}
+
+/** 试用到期后统一拦截面：新建书籍、生成章节、重生成、canon 与局部重写。 */
+export function trialBlock(user: PlanUser): PlanBlock | null {
+  if (!isTrialExpired(user)) return null;
+  return {
+    error: 'trial_expired',
+    message: '免费试用已结束。已有书籍仍可阅读、改稿、查看审稿报告与导出；继续生成请升级方案。',
+  };
+}

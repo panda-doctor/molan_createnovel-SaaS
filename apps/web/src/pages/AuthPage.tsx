@@ -10,6 +10,7 @@ export default function AuthPage({ mode }: { mode: 'login' | 'register' }) {
   const [email, setEmail] = useState(mode === 'login' ? 'demo@molan.app' : '');
   const [password, setPassword] = useState(mode === 'login' ? 'demo1234' : '');
   const [name, setName] = useState('');
+  const [phone, setPhone] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -19,7 +20,7 @@ export default function AuthPage({ mode }: { mode: 'login' | 'register' }) {
     setLoading(true);
     try {
       if (mode === 'login') await login(email, password);
-      else await register(email, password, name || email.split('@')[0]);
+      else await register(email, password, name || email.split('@')[0], phone);
       navigate('/app');
     } catch (caught) {
       setError(caught instanceof ApiError ? caught.message : '网络异常，请稍后再试');
@@ -94,6 +95,26 @@ export default function AuthPage({ mode }: { mode: 'login' | 'register' }) {
                   placeholder="例如：林舟"
                   autoComplete="nickname"
                 />
+              </div>
+            ) : null}
+
+            {mode === 'register' ? (
+              <div>
+                <label className="mb-1.5 block text-[12.5px] text-ink-soft" htmlFor="phone">手机号</label>
+                <input
+                  id="phone"
+                  type="tel"
+                  inputMode="numeric"
+                  required
+                  maxLength={11}
+                  pattern="1[3-9][0-9]{9}"
+                  className="field"
+                  value={phone}
+                  onChange={(event) => setPhone(event.target.value.replace(/\D/g, ''))}
+                  placeholder="11 位手机号"
+                  autoComplete="tel"
+                />
+                <p className="mt-1.5 text-[11px] text-ink-faint">同一手机号仅可注册一个账号</p>
               </div>
             ) : null}
 

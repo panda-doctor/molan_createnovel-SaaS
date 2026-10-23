@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, BarChart3, ChevronRight, Download, Loader2, Sparkles } from 'lucide-react';
+import { ArrowLeft, BarChart3, ChevronRight, Download, Loader2, Pencil, Sparkles } from 'lucide-react';
 import { api, exportUrl } from '../lib/api';
 import type { BookDetail, Job } from '../lib/types';
 import { PLATFORM_LABEL, cn, formatWords, percent, statusMeta, timeAgo } from '../lib/format';
+import { Modal } from '../components/ui/Modal';
 import { ProgressRing } from '../components/ui/ProgressRing';
 import { StatusChip } from '../components/ui/StatusChip';
 import { useJobStream } from '../hooks/useJobStream';
@@ -16,6 +17,15 @@ export default function BookDetailPage() {
   const [volume, setVolume] = useState(1);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [canonOpen, setCanonOpen] = useState(false);
+  const [canonDraft, setCanonDraft] = useState('');
+  const [canonError, setCanonError] = useState('');
+  const [savingCanon, setSavingCanon] = useState(false);
+  const [volumeEdit, setVolumeEdit] = useState<{
+    index: number; title: string; theme: string; cliffhanger: string; planText: string;
+  } | null>(null);
+  const [volumeError, setVolumeError] = useState('');
+  const [savingVolume, setSavingVolume] = useState(false);
   const job = useJobStream(jobId);
 
   const load = useCallback(async () => {
@@ -54,17 +64,97 @@ export default function BookDetailPage() {
   }, [book]);
 
   const start = async (target?: number) => {
-    const volumeIndex = target ?? volume;
-    setVolume(volumeIndex);
+    if (!book || !book.quota.canGenerate) return;
     setBusy(true);
     setError('');
     try {
-      const result = await api.generate(id, volumeIndex);
-      setJobId(result.jobId);
+      if (book.quota.plan === 'trial') {
+        // 免费版：每次只生成「下一章」，服务端按每日额度兜底
+        const result = await api.generateNext(id);
+        setJobId(result.jobId);
+        setVolume(Math.ceil(result.chapterIndex / book.volumeSize));
+      } else {
+        const volumeIndex = target ?? volume;
+        setVolume(volumeIndex);
+        const result = await api.generate(id, volumeIndex);
+        setJobId(result.jobId);
+        if (result.truncated) {
+          setError(`今日额度只剩 ${result.plannedChapters} 章，本次先生成这些；明天可继续。`);
+        }
+      }
+      await load();
     } catch (caught) {
       setError(String((caught as Error).message));
     } finally {
       setBusy(false);
+    }
+  };
+
+  const openCanonEditor = () => {
+    setCanonError('');
+    setCanonDraft(JSON.stringify(book?.canon ?? {}, null, 2));
+    setCanonOpen(true);
+  };
+
+  const saveCanon = async () => {
+    if (!book) return;
+    let parsed: Record<string, unknown>;
+    try {
+      parsed = JSON.parse(canonDraft) as Record<string, unknown>;
+    } catch {
+      setCanonError('JSON 格式不正确，请检查括号与引号');
+      return;
+    }
+    setSavingCanon(true);
+    setCanonError('');
+    try {
+      await api.updateCanon(book.id, parsed);
+      await load();
+      setCanonOpen(false);
+    } catch (caught) {
+      setCanonError(String((caught as Error).message));
+    } finally {
+      setSavingCanon(false);
+    }
+  };
+
+  const openVolumeEditor = (volumeIndex: number) => {
+    const volume = book?.volumes.find((item) => item.volumeIndex === volumeIndex);
+    if (!volume) return;
+    setVolumeError('');
+    setVolumeEdit({
+      index: volumeIndex,
+      title: volume.title,
+      theme: volume.theme,
+      cliffhanger: volume.cliffhanger ?? '',
+      planText: JSON.stringify(volume.chapterPlan ?? {}, null, 2),
+    });
+  };
+
+  const saveVolume = async () => {
+    if (!book || !volumeEdit) return;
+    let plan: Record<string, string>;
+    try {
+      plan = JSON.parse(volumeEdit.planText) as Record<string, string>;
+    } catch {
+      setVolumeError('蓝图 JSON 格式不正确');
+      return;
+    }
+    setSavingVolume(true);
+    setVolumeError('');
+    try {
+      await api.updateVolumePlan(book.id, volumeEdit.index, {
+        title: volumeEdit.title,
+        theme: volumeEdit.theme,
+        cliffhanger: volumeEdit.cliffhanger,
+        chapterPlan: plan,
+      });
+      await load();
+      setVolumeEdit(null);
+    } catch (caught) {
+      setVolumeError(String((caught as Error).message));
+    } finally {
+      setSavingVolume(false);
     }
   };
 
@@ -79,6 +169,16 @@ export default function BookDetailPage() {
   const done = percent(book.progress.chapters, book.totalChapters);
   const totalVolumes = Math.ceil(book.totalChapters / book.volumeSize);
   const jobRunning = job?.status === 'running' || job?.status === 'queued';
+  const quota = book.quota;
+  const isTrial = quota.plan === 'trial';
+  const generateDisabled = busy || jobRunning || !quota.canGenerate;
+  const generateLabel = quota.trialExpired
+    ? '试用已结束'
+    : jobRunning
+      ? '生成中'
+      : isTrial
+        ? '生成下一章'
+        : '生成本卷';
 
   return (
     <div className="mx-auto max-w-6xl px-6 py-10">
@@ -114,26 +214,45 @@ export default function BookDetailPage() {
             <Download size={14} /> 导出 TXT
           </a>
           <div className="flex items-center gap-1 rounded-xl border border-ink/12 bg-white/70 p-1">
-            <select
-              className="h-7 rounded-lg bg-transparent px-2 text-[12.5px] outline-hidden"
-              value={volume}
-              onChange={(event) => setVolume(Number(event.target.value))}
-            >
-              {Array.from({ length: totalVolumes }, (_, index) => (
-                <option key={index} value={index + 1}>第 {index + 1} 卷</option>
-              ))}
-            </select>
+            {isTrial ? null : (
+              <select
+                className="h-7 rounded-lg bg-transparent px-2 text-[12.5px] outline-hidden"
+                value={volume}
+                onChange={(event) => setVolume(Number(event.target.value))}
+              >
+                {Array.from({ length: totalVolumes }, (_, index) => (
+                  <option key={index} value={index + 1}>第 {index + 1} 卷</option>
+                ))}
+              </select>
+            )}
             <button
               onClick={() => void start()}
-              disabled={busy || jobRunning}
+              disabled={generateDisabled}
+              title={quota.trialExpired ? '试用已结束，仍可阅读、改稿与导出' : undefined}
               className="inline-flex h-7 items-center gap-1.5 rounded-lg bg-teal-600 px-2.5 text-[12.5px] font-medium text-white transition hover:bg-teal-500 disabled:opacity-50"
             >
               {jobRunning ? <Loader2 size={13} className="animate-spin" /> : <Sparkles size={13} />}
-              {jobRunning ? '生成中' : '生成本卷'}
+              {generateLabel}
             </button>
           </div>
         </div>
       </header>
+
+      {quota.trialExpired ? (
+        <p className="mt-4 rounded-xl border border-clay/25 bg-clay/[0.06] px-4 py-2.5 text-[12.5px] text-clay">
+          免费试用已结束：已有书籍仍可阅读、手动改稿、查看审稿报告与导出 TXT；继续生成请升级方案。
+        </p>
+      ) : isTrial ? (
+        <p className="mt-4 rounded-xl border border-teal-600/20 bg-teal-600/[0.05] px-4 py-2.5 text-[12.5px] text-teal-700">
+          免费试用剩余 {quota.trialDaysLeft ?? 0} 天 · 今日还可生成 {quota.remainingToday ?? 0} 章（每天 1 章，逐章生成）
+          {quota.exportedAt ? ' · 已导出 TXT，重生成额度已关闭' : ' · 未导出 TXT 时每章可免费重生成 1 次'}
+        </p>
+      ) : quota.dailyLimit !== null ? (
+        <p className="mt-4 rounded-xl border border-ink/10 bg-white/60 px-4 py-2.5 text-[12.5px] text-ink-soft">
+          今日已生成 {quota.generatedToday} / {quota.dailyLimit} 章
+          {quota.remainingToday === 0 ? ' · 今日额度已用完，明天继续' : ` · 今日还可生成 ${quota.remainingToday} 章`}
+        </p>
+      ) : null}
 
       {error ? <p className="mt-4 rounded-xl border border-brick/20 bg-brick/5 px-4 py-2.5 text-[12.5px] text-brick">{error}</p> : null}
 
@@ -152,12 +271,22 @@ export default function BookDetailPage() {
                 />
               </div>
               {job.error ? <p className="mt-2 text-[11.5px] text-brick">{job.error}</p> : null}
+              {job.failures?.length ? (
+                <div className="mt-2 max-h-28 space-y-1 overflow-auto border-t border-ink/8 pt-2">
+                  {job.failures.slice().reverse().map((failure, index) => (
+                    <p key={`${failure.at}-${index}`} className="text-[11.5px] leading-relaxed text-brick/90">
+                      {failure.chapterIndex ? `第 ${failure.chapterIndex} 章` : '任务'} · {failure.message}
+                    </p>
+                  ))}
+                </div>
+              ) : null}
             </div>
           ) : null}
 
           {Array.from({ length: totalVolumes }, (_, i) => i + 1).map((volumeIndex) => {
             const chapters = grouped.get(volumeIndex) ?? [];
             const generated = chapters.length;
+            const volumeMeta = book.volumes.find((item) => item.volumeIndex === volumeIndex);
             return (
               <section key={volumeIndex} className="overflow-hidden rounded-2xl border border-ink/8 bg-white/65">
                 <div className="flex items-center gap-3 border-b border-ink/8 px-5 py-3">
@@ -171,10 +300,18 @@ export default function BookDetailPage() {
                       {generated === book.volumeSize ? ' · 本卷已完成' : ''}
                     </p>
                   </div>
-                  {generated < book.volumeSize ? (
+                  {volumeMeta ? (
+                    <button
+                      className="inline-flex h-7 items-center gap-1 rounded-lg border border-ink/12 bg-white/70 px-2.5 text-[12px] text-ink-soft transition hover:border-teal-500/40"
+                      onClick={() => openVolumeEditor(volumeIndex)}
+                    >
+                      <Pencil size={12} /> 编辑蓝图
+                    </button>
+                  ) : null}
+                  {!isTrial && generated < book.volumeSize ? (
                     <button
                       className="inline-flex h-7 items-center gap-1 rounded-lg border border-teal-600/25 px-2.5 text-[12px] text-teal-700 transition hover:bg-teal-600/5 disabled:opacity-40"
-                      disabled={busy || jobRunning}
+                      disabled={generateDisabled}
                       onClick={() => void start(volumeIndex)}
                     >
                       生成本卷
@@ -248,6 +385,12 @@ export default function BookDetailPage() {
                 {(book.canon?.invariant_rules ?? []).length} 条铁律
               </span>
             </div>
+            <button
+              onClick={openCanonEditor}
+              className="mt-4 inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-lg border border-ink/12 bg-white/70 text-[12px] text-ink-soft transition hover:border-teal-500/40"
+            >
+              <Pencil size={12} /> 编辑设定卡
+            </button>
           </div>
 
           <div className="rounded-2xl border border-teal-600/20 bg-teal-600/[0.04] p-5">
@@ -258,6 +401,113 @@ export default function BookDetailPage() {
           </div>
         </aside>
       </div>
+
+      <Modal
+        open={canonOpen}
+        onClose={() => setCanonOpen(false)}
+        title="编辑设定卡"
+        subtitle="只影响后续生成，不会改写已生成的章节"
+        width="max-w-3xl"
+      >
+        <div className="space-y-3">
+          <p className="text-[12px] leading-relaxed text-ink-faint">
+            JSON 文本。铁律写在 invariant_rules 数组里，每条一句，越具体越容易被后续章节遵守。
+          </p>
+          <textarea
+            value={canonDraft}
+            onChange={(event) => setCanonDraft(event.target.value)}
+            spellCheck={false}
+            className="h-[46vh] w-full resize-none rounded-xl border border-ink/12 bg-white/80 p-4 font-mono text-[12px] leading-[1.65] outline-hidden transition focus:border-teal-500/50"
+          />
+          {canonError ? (
+            <p className="rounded-lg border border-brick/20 bg-brick/5 px-3 py-2 text-[12px] text-brick">{canonError}</p>
+          ) : null}
+          <div className="flex items-center justify-end gap-2">
+            <button
+              onClick={() => setCanonOpen(false)}
+              className="inline-flex h-9 items-center rounded-xl border border-ink/12 bg-white/70 px-4 text-[13px] text-ink-soft transition hover:border-ink/20"
+            >
+              取消
+            </button>
+            <button
+              onClick={() => void saveCanon()}
+              disabled={savingCanon}
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-teal-600 px-4 text-[13px] font-medium text-white transition hover:bg-teal-500 disabled:opacity-50"
+            >
+              {savingCanon ? <Loader2 size={13} className="animate-spin" /> : null}
+              {savingCanon ? '保存中' : '保存设定卡'}
+            </button>
+          </div>
+        </div>
+      </Modal>
+
+      <Modal
+        open={Boolean(volumeEdit)}
+        onClose={() => setVolumeEdit(null)}
+        title={volumeEdit ? `第 ${volumeEdit.index} 卷 · 编辑蓝图` : '编辑蓝图'}
+        subtitle="改了标题与分工后，重新生成本卷即可生效"
+        width="max-w-3xl"
+      >
+        {volumeEdit ? (
+          <div className="space-y-3">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1.5 block text-[12.5px] text-ink-soft">卷标题</label>
+                <input
+                  value={volumeEdit.title}
+                  onChange={(event) => setVolumeEdit({ ...volumeEdit, title: event.target.value })}
+                  className="field"
+                />
+              </div>
+              <div>
+                <label className="mb-1.5 block text-[12.5px] text-ink-soft">本卷主题</label>
+                <input
+                  value={volumeEdit.theme}
+                  onChange={(event) => setVolumeEdit({ ...volumeEdit, theme: event.target.value })}
+                  className="field"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="mb-1.5 block text-[12.5px] text-ink-soft">卷末钩子</label>
+              <input
+                value={volumeEdit.cliffhanger}
+                onChange={(event) => setVolumeEdit({ ...volumeEdit, cliffhanger: event.target.value })}
+                className="field"
+                placeholder="留在卷末的悬念，留空则沿用原设定"
+              />
+            </div>
+            <div>
+              <label className="mb-1.5 block text-[12.5px] text-ink-soft">章节分工 JSON（章号 → 任务）</label>
+              <textarea
+                value={volumeEdit.planText}
+                onChange={(event) => setVolumeEdit({ ...volumeEdit, planText: event.target.value })}
+                spellCheck={false}
+                className="h-[38vh] w-full resize-none rounded-xl border border-ink/12 bg-white/80 p-4 font-mono text-[12px] leading-[1.65] outline-hidden transition focus:border-teal-500/50"
+              />
+            </div>
+            {volumeError ? (
+              <p className="rounded-lg border border-brick/20 bg-brick/5 px-3 py-2 text-[12px] text-brick">{volumeError}</p>
+            ) : null}
+            <div className="flex items-center justify-end gap-2">
+              <button
+                onClick={() => setVolumeEdit(null)}
+                className="inline-flex h-9 items-center rounded-xl border border-ink/12 bg-white/70 px-4 text-[13px] text-ink-soft transition hover:border-ink/20"
+              >
+                取消
+              </button>
+              <button
+                onClick={() => void saveVolume()}
+                disabled={savingVolume}
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-teal-600 px-4 text-[13px] font-medium text-white transition hover:bg-teal-500 disabled:opacity-50"
+              >
+                {savingVolume ? <Loader2 size={13} className="animate-spin" /> : null}
+                {savingVolume ? '保存中' : '保存蓝图'}
+              </button>
+            </div>
+          </div>
+        ) : null}
+      </Modal>
     </div>
   );
 }

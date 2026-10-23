@@ -17,7 +17,7 @@ export function DiffModal({
   onClose: () => void;
   chapterId: string;
   currentContent: string;
-  onRollback: (content: string) => void;
+  onRollback: (content: string, updatedAt: string) => void;
 }) {
   const [versions, setVersions] = useState<VersionItem[]>([]);
   const [selected, setSelected] = useState<number | null>(null);
@@ -66,7 +66,7 @@ export function DiffModal({
           onClick={async () => {
             if (selected == null) return;
             const result = await api.rollback(chapterId, selected);
-            onRollback(result.content);
+            onRollback(result.content, result.updatedAt);
             onClose();
           }}
         >

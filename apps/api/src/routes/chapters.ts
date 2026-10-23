@@ -1,9 +1,12 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { analyzeProse, buildLocalRewritePrompt, runQc } from '@novel/engine';
-import { exec, logEvent, many, now, one, parseJson, uid } from '../db';
+import { exec, logEvent, many, now, one, parseJson, run, uid } from '../db';
 import { requireAuth } from '../auth';
-import { apiKeyFor } from '../generation';
+import { apiKeyFor, enqueueChapter } from '../generation';
+import { refreshChapterSummary, scheduleSummaryRefresh } from '../memory';
+import { limitsFor, planOf, trialBlock } from '../plans';
+import { regenUsed } from '../quotas';
 import { callLlm } from '../llm';
 import { asyncHandler } from '../http';
 
@@ -14,7 +17,7 @@ interface ChapterRow {
   id: string; book_id: string; volume_index: number; chapter_index: number; title: string;
   content: string; word_count: number; summary: string; status: string;
   qc_json: string | null; review_json: string | null; metrics_json: string | null;
-  rounds: number; human_edited: number; updated_at: string;
+  rounds: number; human_edited: number; summary_stale: number; updated_at: string;
 }
 
 function ownChapter(userId: string, chapterId: string): ChapterRow | undefined {
@@ -51,6 +54,8 @@ chaptersRouter.get('/:id', (req, res) => {
     content: chapter.content,
     wordCount: chapter.word_count,
     summary: chapter.summary,
+    // 正文改过但摘要还没重算完：前端据此显示"记忆待更新"
+    summaryStale: Boolean(chapter.summary_stale),
     status: chapter.status,
     rounds: chapter.rounds,
     humanEdited: Boolean(chapter.human_edited),
@@ -61,14 +66,22 @@ chaptersRouter.get('/:id', (req, res) => {
   });
 });
 
-/** 人工保存：生成新版本，保留完整版本链（可 diff、可回滚）。 */
+/**
+ * 人工保存：生成新版本，保留完整版本链（可 diff、可回滚）。
+ * 并发保护：请求带上读取时的 updatedAt，条件更新失败返回 409（不带则视为强制覆盖）。
+ * 记忆保护：正文变了就把 summary_stale 置 1，并异步重算摘要，避免下一章按旧摘要生成。
+ */
 chaptersRouter.patch('/:id', (req, res) => {
   const chapter = ownChapter(req.user!.id, req.params.id);
   if (!chapter) {
     res.status(404).json({ error: 'not_found' });
     return;
   }
-  const parsed = z.object({ content: z.string().min(1), note: z.string().max(120).optional() }).safeParse(req.body);
+  const parsed = z.object({
+    content: z.string().min(1),
+    note: z.string().max(120).optional(),
+    updatedAt: z.string().min(1).max(40).optional(),
+  }).safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: 'invalid_input', message: '正文不能为空' });
     return;
@@ -76,15 +89,113 @@ chaptersRouter.patch('/:id', (req, res) => {
   const content = parsed.data.content;
   const qc = runQc(content);
   const metrics = analyzeProse(content);
-  exec(
-    `UPDATE chapters SET content = ?, word_count = ?, qc_json = ?, metrics_json = ?, human_edited = 1, updated_at = ?
-     WHERE id = ?`,
-    content, qc.wordCount, JSON.stringify(qc), JSON.stringify(metrics), now(), chapter.id,
-  );
+  const nextUpdatedAt = now();
+  const changes = parsed.data.updatedAt
+    ? run(
+      `UPDATE chapters SET content = ?, word_count = ?, qc_json = ?, metrics_json = ?, human_edited = 1,
+        summary_stale = 1, updated_at = ?
+       WHERE id = ? AND updated_at = ?`,
+      content, qc.wordCount, JSON.stringify(qc), JSON.stringify(metrics), nextUpdatedAt,
+      chapter.id, parsed.data.updatedAt,
+    )
+    : run(
+      `UPDATE chapters SET content = ?, word_count = ?, qc_json = ?, metrics_json = ?, human_edited = 1,
+        summary_stale = 1, updated_at = ?
+       WHERE id = ?`,
+      content, qc.wordCount, JSON.stringify(qc), JSON.stringify(metrics), nextUpdatedAt, chapter.id,
+    );
+
+  if (changes === 0) {
+    const latest = ownChapter(req.user!.id, chapter.id);
+    res.status(409).json({
+      error: 'conflict',
+      message: '章节已在其他窗口被修改，请载入最新版本后再保存',
+      currentUpdatedAt: latest?.updated_at ?? null,
+      currentWordCount: latest?.word_count ?? null,
+    });
+    return;
+  }
+
   addVersion(chapter.id, 'human', content, parsed.data.note ?? '人工保存');
-  logEvent(req.user!.id, 'chapter_saved', { chapterId: chapter.id, wordCount: qc.wordCount });
-  res.json({ ok: true, wordCount: qc.wordCount, qc, metrics });
+  scheduleSummaryRefresh(chapter.id);
+  logEvent(req.user!.id, 'chapter_saved', { chapterId: chapter.id, wordCount: qc.wordCount, summaryStale: true });
+  res.json({ ok: true, wordCount: qc.wordCount, qc, metrics, updatedAt: nextUpdatedAt, summaryStale: true });
 });
+
+/** 手动重算记忆：后台刷新失败（如 Key 失效）时，给作者一个重试入口。 */
+chaptersRouter.post('/:id/summary', asyncHandler(async (req, res) => {
+  const chapter = ownChapter(req.user!.id, req.params.id);
+  if (!chapter) {
+    res.status(404).json({ error: 'not_found', message: '章节不存在' });
+    return;
+  }
+  const summary = await refreshChapterSummary(chapter.id);
+  logEvent(req.user!.id, 'chapter_summary_refreshed', { chapterId: chapter.id, manual: true });
+  res.json({ ok: true, summary, summaryStale: false });
+}));
+
+/**
+ * 删除章节：版本链随外键级联删除；feedback 无外键，需显式清理。
+ * 删除后重跑整卷只会补这一章（生成进度以「章节是否存在」为唯一事实源）。
+ */
+chaptersRouter.delete('/:id', (req, res) => {
+  const chapter = ownChapter(req.user!.id, req.params.id);
+  if (!chapter) {
+    res.status(404).json({ error: 'not_found', message: '章节不存在' });
+    return;
+  }
+  exec('DELETE FROM feedback WHERE chapter_id = ?', chapter.id);
+  exec('DELETE FROM chapters WHERE id = ?', chapter.id);
+  exec('UPDATE books SET updated_at = ? WHERE id = ?', now(), chapter.book_id);
+  logEvent(req.user!.id, 'chapter_deleted', { chapterId: chapter.id, chapterIndex: chapter.chapter_index });
+  res.json({ ok: true, chapterIndex: chapter.chapter_index });
+});
+
+/**
+ * 单章重新生成：异步任务，前端用 SSE 跟踪。
+ * 覆盖正文并追加新版本，历史版本仍可回滚。
+ */
+chaptersRouter.post('/:id/regenerate', asyncHandler(async (req, res) => {
+  const chapter = ownChapter(req.user!.id, req.params.id);
+  if (!chapter) {
+    res.status(404).json({ error: 'not_found', message: '章节不存在' });
+    return;
+  }
+  const blocked = trialBlock(req.user!);
+  if (blocked) {
+    res.status(403).json(blocked);
+    return;
+  }
+
+  // 免费版：导出 TXT 后不再允许重生成；每章仅 1 次免费重生成
+  if (planOf(req.user!.plan) === 'trial') {
+    const book = one<{ exported_at: string | null }>(
+      'SELECT exported_at FROM books WHERE id = ? AND user_id = ?',
+      chapter.book_id, req.user!.id,
+    );
+    if (book?.exported_at) {
+      res.status(403).json({
+        error: 'export_locked',
+        message: '这本书已导出 TXT，免费版不再支持重新生成；如需继续打磨请升级方案',
+      });
+      return;
+    }
+    const limit = limitsFor(req.user!.plan).freeRegeneratePerChapter ?? 0;
+    if (regenUsed(chapter.book_id, chapter.chapter_index) >= limit) {
+      res.status(403).json({
+        error: 'regen_limit',
+        message: '该章已使用过 1 次免费重生成额度',
+      });
+      return;
+    }
+  }
+
+  const jobId = enqueueChapter(req.user!.id, chapter.book_id, chapter.volume_index, chapter.chapter_index, 'regen');
+  logEvent(req.user!.id, 'chapter_regenerate_started', {
+    chapterId: chapter.id, chapterIndex: chapter.chapter_index, jobId,
+  });
+  res.status(202).json({ jobId });
+}));
 
 chaptersRouter.get('/:id/versions', (req, res) => {
   const chapter = ownChapter(req.user!.id, req.params.id);
@@ -136,13 +247,18 @@ chaptersRouter.post('/:id/rollback', (req, res) => {
     return;
   }
   const qc = runQc(version.content);
+  const nextUpdatedAt = now();
   exec(
-    'UPDATE chapters SET content = ?, word_count = ?, qc_json = ?, metrics_json = ?, human_edited = 1, updated_at = ? WHERE id = ?',
-    version.content, qc.wordCount, JSON.stringify(qc), JSON.stringify(analyzeProse(version.content)), now(), chapter.id,
+    `UPDATE chapters SET content = ?, word_count = ?, qc_json = ?, metrics_json = ?, human_edited = 1,
+      summary_stale = 1, updated_at = ?
+     WHERE id = ?`,
+    version.content, qc.wordCount, JSON.stringify(qc), JSON.stringify(analyzeProse(version.content)), nextUpdatedAt,
+    chapter.id,
   );
   addVersion(chapter.id, 'rollback', version.content, `回滚到 v${parsed.data.versionNo}`);
-  logEvent(req.user!.id, 'chapter_rolled_back', { chapterId: chapter.id, versionNo: parsed.data.versionNo });
-  res.json({ ok: true, content: version.content });
+  scheduleSummaryRefresh(chapter.id);
+  logEvent(req.user!.id, 'chapter_rolled_back', { chapterId: chapter.id, versionNo: parsed.data.versionNo, summaryStale: true });
+  res.json({ ok: true, content: version.content, updatedAt: nextUpdatedAt, summaryStale: true });
 });
 
 /** 局部重写：返回预览文本，不直接落库（作者确认后再 PATCH 保存）。 */
@@ -150,6 +266,11 @@ chaptersRouter.post('/:id/rewrite', asyncHandler(async (req, res) => {
   const chapter = ownChapter(req.user!.id, req.params.id);
   if (!chapter) {
     res.status(404).json({ error: 'not_found' });
+    return;
+  }
+  const blocked = trialBlock(req.user!);
+  if (blocked) {
+    res.status(403).json(blocked);
     return;
   }
   const parsed = z.object({

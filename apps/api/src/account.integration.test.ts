@@ -54,7 +54,9 @@ beforeAll(async () => {
 
   const registered = await call('/auth/register', {
     method: 'POST',
-    body: JSON.stringify({ email: 'lifecycle@example.com', password: 'password123', name: '测试作者' }),
+    body: JSON.stringify({
+      email: 'lifecycle@example.com', password: 'password123', name: '测试作者', phone: '13900000003',
+    }),
   });
   expect(registered.status).toBe(201);
   userId = registered.body.id;

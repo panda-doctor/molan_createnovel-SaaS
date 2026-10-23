@@ -23,6 +23,9 @@ export default function Bookshelf() {
     api.books().then(setBooks).catch((caught) => setError(String(caught.message ?? '加载失败')));
   }, []);
 
+  const canCreate = !user?.trialExpired
+    && !(user?.plan === 'trial' && (user?.bookCount ?? 0) >= 1);
+
   const summary = useMemo(() => {
     const items = books ?? [];
     return {
@@ -41,13 +44,23 @@ export default function Bookshelf() {
             {user?.name ? `${user.name}，` : ''}今天写哪一本？
           </h1>
         </div>
-        <Link
-          to="/app/books/new"
-          className="inline-flex h-10 items-center gap-2 rounded-xl bg-teal-600 px-4 text-[13.5px] font-medium text-white transition hover:bg-teal-500"
-        >
-          <Plus size={15} />
-          开新书
-        </Link>
+        {canCreate ? (
+          <Link
+            to="/app/books/new"
+            className="inline-flex h-10 items-center gap-2 rounded-xl bg-teal-600 px-4 text-[13.5px] font-medium text-white transition hover:bg-teal-500"
+          >
+            <Plus size={15} />
+            开新书
+          </Link>
+        ) : (
+          <span
+            title={user?.trialExpired ? '免费试用已结束' : '免费版最多 1 本书，升级后可继续新建'}
+            className="inline-flex h-10 cursor-not-allowed items-center gap-2 rounded-xl bg-teal-600/40 px-4 text-[13.5px] font-medium text-white"
+          >
+            <Plus size={15} />
+            {user?.trialExpired ? '试用已结束' : '已达上限'}
+          </span>
+        )}
       </div>
 
       <div className="mt-7 grid grid-cols-3 divide-x divide-ink/8 rounded-2xl border border-ink/8 bg-white/60">
@@ -135,13 +148,15 @@ export default function Bookshelf() {
             );
           })}
 
-          <Link
-            to="/app/books/new"
-            className="flex h-full min-h-[260px] flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-ink/15 bg-white/30 text-ink-faint transition hover:border-teal-500/40 hover:bg-white/60 hover:text-teal-700"
-          >
-            <Plus size={24} />
-            <span className="text-[13px]">再开一本</span>
-          </Link>
+          {canCreate ? (
+            <Link
+              to="/app/books/new"
+              className="flex h-full min-h-[260px] flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-ink/15 bg-white/30 text-ink-faint transition hover:border-teal-500/40 hover:bg-white/60 hover:text-teal-700"
+            >
+              <Plus size={24} />
+              <span className="text-[13px]">再开一本</span>
+            </Link>
+          ) : null}
         </div>
       )}
     </div>

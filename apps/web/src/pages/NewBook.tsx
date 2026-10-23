@@ -5,6 +5,7 @@ import { api, ApiError } from '../lib/api';
 import type { Canon, Platform } from '../lib/types';
 import { cn, formatWords } from '../lib/format';
 import { CanonPreview } from '../components/book/CanonPreview';
+import { useAuth } from '../hooks/useAuth';
 
 const PLATFORMS: Array<{ id: Platform; name: string; hint: string }> = [
   { id: 'fanqie', name: '番茄小说', hint: '男频 · 快节奏 · 强钩子' },
@@ -23,6 +24,7 @@ const STAGES = ['建立世界观与时代规则', '设计主角团与成长弧�
 
 export default function NewBook() {
   const navigate = useNavigate();
+  const { user, refresh } = useAuth();
   const [step, setStep] = useState(1);
   const [title, setTitle] = useState('');
   const [genre, setGenre] = useState('都市校园·系统流');
@@ -47,7 +49,9 @@ export default function NewBook() {
     return () => clearInterval(timer);
   }, [loading]);
 
-  const canNext = title.trim().length > 0 && topic.trim().length >= 8;
+  const planBlocked = Boolean(user?.trialExpired)
+    || (user?.plan === 'trial' && (user?.bookCount ?? 0) >= 1);
+  const canNext = title.trim().length > 0 && topic.trim().length >= 8 && !planBlocked;
 
   const buildCanon = async () => {
     setError('');
@@ -62,6 +66,8 @@ export default function NewBook() {
         });
         id = created.id;
         setBookId(id);
+        // 同步 bookCount，书架与再次建书时才能正确判断上限
+        await refresh();
       }
       const result = await api.planBook(id);
       setCanon(result.canon);
@@ -77,7 +83,9 @@ export default function NewBook() {
     if (!bookId) return;
     setLoading(true);
     try {
-      await api.generate(bookId, 1);
+      // 免费版只生成下一章；创作者走整卷生成
+      if (user?.plan === 'trial') await api.generateNext(bookId);
+      else await api.generate(bookId, 1);
       navigate(`/app/books/${bookId}?job=1`);
     } catch (caught) {
       setError(caught instanceof ApiError ? caught.message : '启动失败');
@@ -112,6 +120,14 @@ export default function NewBook() {
           ))}
         </div>
       </div>
+
+      {planBlocked ? (
+        <p className="mt-6 rounded-xl border border-clay/25 bg-clay/[0.06] px-4 py-3 text-[13px] text-clay">
+          {user?.trialExpired
+            ? '免费试用已结束：不能新建书籍，但已有书籍仍可阅读、改稿与导出。'
+            : '免费版最多创建 1 本书。继续新建请升级创作者方案。'}
+        </p>
+      ) : null}
 
       {error ? <p className="mt-6 rounded-xl border border-brick/20 bg-brick/5 px-4 py-3 text-[13px] text-brick">{error}</p> : null}
 
@@ -193,6 +209,9 @@ export default function NewBook() {
                     </button>
                   ))}
                 </div>
+                {user?.plan === 'trial' ? (
+                  <p className="mt-2 text-[11.5px] text-ink-faint">免费版每卷最多 3 章，超出会自动收敛；正文每天可生成 1 章。</p>
+                ) : null}
                 <div className="mt-3 grid grid-cols-3 gap-3">
                   <label className="text-[11.5px] text-ink-faint">
                     总章数
@@ -299,7 +318,7 @@ export default function NewBook() {
                   className="inline-flex h-10 items-center gap-2 rounded-xl bg-teal-600 px-4 text-[13.5px] font-medium text-white hover:bg-teal-500 disabled:opacity-50"
                 >
                   {loading ? <Loader2 size={15} className="animate-spin" /> : <Sparkles size={15} />}
-                  生成第一卷
+                  {user?.plan === 'trial' ? '生成第一章' : '生成第一卷'}
                 </button>
                 <button
                   onClick={() => navigate(`/app/books/${bookId}`)}

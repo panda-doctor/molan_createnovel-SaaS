@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ArrowLeft, Check, GitCompare, Loader2, Sparkles } from 'lucide-react';
-import { api } from '../lib/api';
+import { ApiError, api } from '../lib/api';
+import { useAuth } from '../hooks/useAuth';
 import type { BookDetail, ChapterDetail } from '../lib/types';
 import { cn, statusMeta } from '../lib/format';
 import { StatusChip } from '../components/ui/StatusChip';
@@ -12,6 +13,8 @@ import { RewriteModal } from '../components/workbench/RewriteModal';
 
 export default function Workbench() {
   const { id = '' } = useParams();
+  const { user } = useAuth();
+  const aiLocked = Boolean(user?.trialExpired);
   const [chapter, setChapter] = useState<ChapterDetail | null>(null);
   const [book, setBook] = useState<BookDetail | null>(null);
   const [content, setContent] = useState('');
@@ -22,6 +25,8 @@ export default function Workbench() {
   const [showDiff, setShowDiff] = useState(false);
   const [showRewrite, setShowRewrite] = useState(false);
   const [error, setError] = useState('');
+  const [conflict, setConflict] = useState('');
+  const [summaryRefreshing, setSummaryRefreshing] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
@@ -37,25 +42,55 @@ export default function Workbench() {
     return () => { cancelled = true; };
   }, [id]);
 
-  const save = useCallback(async () => {
-    if (!chapter || !dirty) return;
+  /** 后台摘要重算完成后回填，避免"记忆待更新"一直挂着。最多轮询 5 次。 */
+  const pollSummary = useCallback(async (chapterId: string) => {
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 1800));
+      const fresh = await api.chapter(chapterId).catch(() => null);
+      if (!fresh) return;
+      setChapter((prev) => (prev && prev.id === fresh.id
+        ? { ...prev, summary: fresh.summary, summaryStale: fresh.summaryStale }
+        : prev));
+      if (!fresh.summaryStale) return;
+    }
+  }, []);
+
+  /**
+   * 保存正文。force=true 时不带 updatedAt，用于冲突后"保留我的版本"。
+   * 服务端返回 409 说明其他窗口已写入，自动保存必须停下等作者决策。
+   */
+  const save = useCallback(async (force = false): Promise<boolean> => {
+    if (!chapter || !dirty) return true;
     setSaving(true);
     try {
-      await api.saveChapter(chapter.id, content, '工作台自动保存');
+      const result = await api.saveChapter(
+        chapter.id, content, '工作台自动保存', force ? undefined : chapter.updatedAt,
+      );
       setDirty(false);
       setSavedAt(new Date());
+      setConflict('');
+      setChapter((prev) => (prev
+        ? { ...prev, updatedAt: result.updatedAt, wordCount: result.wordCount, summaryStale: result.summaryStale }
+        : prev));
+      if (result.summaryStale) void pollSummary(chapter.id);
+      return true;
     } catch (caught) {
-      setError(String((caught as Error).message));
+      if (caught instanceof ApiError && caught.status === 409) {
+        setConflict(caught.message);
+      } else {
+        setError(String((caught as Error).message));
+      }
+      return false;
     } finally {
       setSaving(false);
     }
-  }, [chapter, content, dirty]);
+  }, [chapter, content, dirty, pollSummary]);
 
   useEffect(() => {
-    if (!dirty) return;
+    if (!dirty || conflict) return;
     const timer = setTimeout(() => { void save(); }, 1600);
     return () => clearTimeout(timer);
-  }, [content, dirty, save]);
+  }, [content, dirty, save, conflict]);
 
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
@@ -87,9 +122,37 @@ export default function Workbench() {
 
   const approve = async () => {
     if (!chapter) return;
-    await save();
+    if (!(await save())) return;
     await api.approve(chapter.id);
-    setChapter({ ...chapter, status: 'approved' });
+    setChapter((prev) => (prev ? { ...prev, status: 'approved' } : prev));
+  };
+
+  const reloadLatest = async () => {
+    if (!chapter) return;
+    try {
+      const fresh = await api.chapter(chapter.id);
+      setChapter(fresh);
+      setContent(fresh.content);
+      setDirty(false);
+      setConflict('');
+      setSavedAt(null);
+      setSelection({ start: 0, end: 0, text: '' });
+    } catch (caught) {
+      setError(String((caught as Error).message));
+    }
+  };
+
+  const refreshSummary = async () => {
+    if (!chapter) return;
+    setSummaryRefreshing(true);
+    try {
+      const result = await api.refreshSummary(chapter.id);
+      setChapter((prev) => (prev ? { ...prev, summary: result.summary, summaryStale: result.summaryStale } : prev));
+    } catch (caught) {
+      setError(String((caught as Error).message));
+    } finally {
+      setSummaryRefreshing(false);
+    }
   };
 
   if (!chapter) {
@@ -121,6 +184,9 @@ export default function Workbench() {
           <span className="ml-auto text-[11.5px] text-ink-faint">
             {saving ? '保存中…' : dirty ? '未保存' : savedAt ? `已保存 ${savedAt.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}` : '已同步'}
           </span>
+          {chapter.summaryStale ? (
+            <span className="chip border-clay/25 bg-clay/[0.07] text-clay">记忆待更新</span>
+          ) : null}
           <StatusChip status={status} />
           <button
             onClick={() => setShowDiff(true)}
@@ -138,16 +204,40 @@ export default function Workbench() {
 
         {error ? <p className="border-b border-brick/20 bg-brick/5 px-5 py-2 text-[12px] text-brick">{error}</p> : null}
 
+        {conflict ? (
+          <div className="flex flex-wrap items-center gap-2 border-b border-clay/25 bg-clay/[0.06] px-5 py-2 text-[12px] text-clay">
+            <span>{conflict}</span>
+            <button
+              onClick={() => void reloadLatest()}
+              className="rounded-lg border border-clay/30 bg-white/70 px-2.5 py-1 text-[11.5px] transition hover:bg-white"
+            >
+              载入最新版本
+            </button>
+            <button
+              onClick={() => void save(true)}
+              className="rounded-lg border border-clay/30 bg-white/70 px-2.5 py-1 text-[11.5px] transition hover:bg-white"
+            >
+              保留我的版本
+            </button>
+          </div>
+        ) : null}
+
         {selection.text ? (
           <div className="flex items-center gap-3 border-b border-teal-600/15 bg-teal-600/[0.05] px-5 py-2 text-[12px] text-teal-800">
             已选 {selection.text.length} 字
-            <button
-              onClick={() => setShowRewrite(true)}
-              className="inline-flex items-center gap-1 rounded-lg bg-teal-600 px-2.5 py-1 text-[11.5px] font-medium text-white hover:bg-teal-500"
-            >
-              <Sparkles size={12} /> 局部重写
-            </button>
-            <span className="text-ink-faint">只改这一段，其余内容保持不变</span>
+            {aiLocked ? (
+              <span className="text-ink-faint">试用已结束：仍可手动改稿，AI 重写需升级方案</span>
+            ) : (
+              <>
+                <button
+                  onClick={() => setShowRewrite(true)}
+                  className="inline-flex items-center gap-1 rounded-lg bg-teal-600 px-2.5 py-1 text-[11.5px] font-medium text-white hover:bg-teal-500"
+                >
+                  <Sparkles size={12} /> 局部重写
+                </button>
+                <span className="text-ink-faint">只改这一段，其余内容保持不变</span>
+              </>
+            )}
           </div>
         ) : null}
 
@@ -173,20 +263,32 @@ export default function Workbench() {
         </div>
       </section>
 
-      <ReviewPanel chapter={chapter} onLocate={(text) => {
-        const index = content.indexOf(text);
-        if (index >= 0) {
-          textareaRef.current?.focus();
-          textareaRef.current?.setSelectionRange(index, index + text.length);
-        }
-      }} />
+      <ReviewPanel
+        chapter={chapter}
+        summaryRefreshing={summaryRefreshing}
+        onRefreshSummary={() => void refreshSummary()}
+        onLocate={(text) => {
+          const index = content.indexOf(text);
+          if (index >= 0) {
+            textareaRef.current?.focus();
+            textareaRef.current?.setSelectionRange(index, index + text.length);
+          }
+        }}
+      />
 
       <DiffModal
         open={showDiff}
         onClose={() => setShowDiff(false)}
         chapterId={chapter.id}
         currentContent={content}
-        onRollback={(text) => { setContent(text); setDirty(true); }}
+        onRollback={(text, updatedAt) => {
+          // 回滚已落库，只需同步本地状态；再标脏会额外生成一条 human 版本
+          setContent(text);
+          setDirty(false);
+          setChapter((prev) => (prev ? { ...prev, updatedAt, summaryStale: true } : prev));
+          setConflict('');
+          void pollSummary(chapter.id);
+        }}
       />
       <RewriteModal
         open={showRewrite}

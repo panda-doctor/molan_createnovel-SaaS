@@ -20,10 +20,15 @@ import {
   type ReviewReport,
 } from '@novel/engine';
 import { exec, many, now, one, parseJson, uid } from './db';
-import { decryptSecret } from './crypto';
+import { apiKeyFor } from './api-key';
+import { refreshStaleWindow } from './memory';
+import { markChapterLog, markJobLogs, reserveNew, reserveRegen } from './quotas';
 import { callLlm, extractJson } from './llm';
 import { logger } from './logger';
 import { composeChapter, mockBlueprint, mockCanon, mockReview, mockSummary } from './mock';
+
+// 保持既有 import 路径可用（chapters.ts 等仍从 generation 取 apiKeyFor）
+export { apiKeyFor } from './api-key';
 
 export const jobEvents = new EventEmitter();
 
@@ -33,17 +38,6 @@ interface BookRow {
   canon_json: string | null; volumes_json: string | null;
 }
 interface VolumeRow { id: string; book_id: string; volume_index: number; title: string; theme: string; cliffhanger: string; chapter_plan: string; }
-
-export function apiKeyFor(userId: string): string | undefined {
-  const row = one<{ cipher: string; status: string }>('SELECT cipher, status FROM api_keys WHERE user_id = ?', userId);
-  if (!row || row.status !== 'active') return undefined;
-  try {
-    return decryptSecret(row.cipher);
-  } catch (error) {
-    logger.error('api_key_decrypt_failed', { userId, message: (error as Error).message });
-    return undefined;
-  }
-}
 
 function canonSlim(canon: Record<string, unknown>): string {
   const worldview = (canon.worldview ?? {}) as Record<string, unknown>;
@@ -130,7 +124,13 @@ export async function ensureVolume(userId: string, book: BookRow, volumeIndex: n
   return one<VolumeRow>('SELECT * FROM volumes WHERE id = ?', id) as VolumeRow;
 }
 
-export function enqueueVolume(userId: string, bookId: string, volumeIndex: number): string {
+/**
+ * 整卷任务：chapterIndexes 由路由按「待生成章节 ∩ 当日剩余额度」算好。
+ * 额度在入队时记账（reserved），任务失败会释放。
+ */
+export function enqueueVolume(
+  userId: string, bookId: string, volumeIndex: number, chapterIndexes: number[],
+): string {
   const active = one<{ id: string }>(
     "SELECT id FROM jobs WHERE book_id = ? AND volume_index = ? AND type = 'volume' AND status IN ('queued','running')",
     bookId, volumeIndex,
@@ -140,13 +140,45 @@ export function enqueueVolume(userId: string, bookId: string, volumeIndex: numbe
   const id = uid();
   exec(
     `INSERT INTO jobs (id, user_id, book_id, type, volume_index, status, total, completed, failed, stage, message, created_at, updated_at)
-     VALUES (?, ?, ?, 'volume', ?, 'queued', 0, 0, 0, '排队中', '', ?, ?)`,
-    id, userId, bookId, volumeIndex, now(), now(),
+     VALUES (?, ?, ?, 'volume', ?, 'queued', ?, 0, 0, '排队中', '', ?, ?)`,
+    id, userId, bookId, volumeIndex, chapterIndexes.length, now(), now(),
   );
+  reserveNew(userId, bookId, chapterIndexes, id);
   setImmediate(() => {
-    void runVolumeJob(id).catch((error) => {
+    void runVolumeJob(id, chapterIndexes).catch((error) => {
       logger.error('job_crashed', { jobId: id, message: (error as Error).message });
       failJob(id, (error as Error).message);
+    });
+  });
+  return id;
+}
+
+/**
+ * 单章任务：kind='new' 生成新章，kind='regen' 重新生成已存在章节。
+ * 与整卷任务分开去重（按 chapter_index），同卷多章可以各自排队。
+ */
+export function enqueueChapter(
+  userId: string, bookId: string, volumeIndex: number, chapterIndex: number, kind: 'new' | 'regen',
+): string {
+  const active = one<{ id: string }>(
+    "SELECT id FROM jobs WHERE book_id = ? AND chapter_index = ? AND type = 'chapter' AND status IN ('queued','running')",
+    bookId, chapterIndex,
+  );
+  if (active) return active.id;
+
+  const id = uid();
+  exec(
+    `INSERT INTO jobs (id, user_id, book_id, type, volume_index, chapter_index, status, total, completed, failed, stage, message, created_at, updated_at)
+     VALUES (?, ?, ?, 'chapter', ?, ?, 'queued', 1, 0, 0, '排队中', '', ?, ?)`,
+    id, userId, bookId, volumeIndex, chapterIndex, now(), now(),
+  );
+  if (kind === 'new') reserveNew(userId, bookId, [chapterIndex], id);
+  else reserveRegen(userId, bookId, chapterIndex, id);
+
+  setImmediate(() => {
+    void runChapterJob(id, kind).catch((error) => {
+      logger.error('chapter_job_crashed', { jobId: id, message: (error as Error).message });
+      failJob(id, (error as Error).message, chapterIndex);
     });
   });
   return id;
@@ -160,11 +192,28 @@ function updateJob(id: string, patch: Record<string, string | number>): void {
   jobEvents.emit(`job:${id}`, row);
 }
 
-function failJob(id: string, message: string): void {
+interface JobFailure {
+  chapterIndex: number | null;
+  message: string;
+  at: string;
+}
+
+/** 失败原因落库：jobs.failed 只是计数，排障需要知道是哪一章、为什么失败。 */
+function appendJobFailure(jobId: string, chapterIndex: number | null, message: string): void {
+  const row = one<{ failures: string | null }>('SELECT failures FROM jobs WHERE id = ?', jobId);
+  const list = parseJson<JobFailure[]>(row?.failures, []);
+  list.push({ chapterIndex, message: message.slice(0, 300), at: now() });
+  exec('UPDATE jobs SET failures = ?, updated_at = ? WHERE id = ?', JSON.stringify(list.slice(-20)), now(), jobId);
+}
+
+function failJob(id: string, message: string, chapterIndex: number | null = null): void {
+  appendJobFailure(id, chapterIndex, message);
+  // 失败即释放额度：reserved 记录不参与后续配额统计
+  markJobLogs(id, 'failed');
   updateJob(id, { status: 'failed', error: message, stage: '失败' });
 }
 
-async function runVolumeJob(jobId: string): Promise<void> {
+async function runVolumeJob(jobId: string, chapterIndexes: number[]): Promise<void> {
   const job = one<{ id: string; user_id: string; book_id: string; volume_index: number }>(
     'SELECT id, user_id, book_id, volume_index FROM jobs WHERE id = ?', jobId,
   );
@@ -176,36 +225,36 @@ async function runVolumeJob(jobId: string): Promise<void> {
     return;
   }
 
-  updateJob(jobId, { status: 'running', stage: '准备卷蓝图' });
+  updateJob(jobId, { status: 'running', total: chapterIndexes.length, stage: '准备卷蓝图' });
   const volume = await ensureVolume(job.user_id, book, job.volume_index);
   const plan = parseJson<Record<string, string>>(volume.chapter_plan, {});
 
-  const start = (job.volume_index - 1) * book.volume_size + 1;
-  const end = Math.min(job.volume_index * book.volume_size, book.total_chapters);
-  const pending: number[] = [];
-  for (let index = start; index <= end; index += 1) {
-    const exists = one<{ id: string }>('SELECT id FROM chapters WHERE book_id = ? AND chapter_index = ?', book.id, index);
-    if (!exists) pending.push(index);
-  }
-
-  updateJob(jobId, { total: pending.length, stage: pending.length ? '开始生成' : '本卷已存在' });
-  if (!pending.length) {
+  if (!chapterIndexes.length) {
+    markJobLogs(jobId, 'done');
     updateJob(jobId, { status: 'succeeded', stage: '完成', message: '本卷章节均已存在，已跳过' });
     return;
   }
 
   let completed = 0;
   let failed = 0;
-  for (const chapterIndex of pending) {
+  for (const chapterIndex of chapterIndexes) {
     updateJob(jobId, { stage: `第 ${chapterIndex} 章 · 生成正文` });
     let saved = false;
+    let failure = '';
     try {
       saved = await generateChapter(job.user_id, book, volume, chapterIndex, plan[String(chapterIndex)] ?? '', jobId);
     } catch (error) {
-      logger.error('chapter_failed', { bookId: book.id, chapterIndex, message: (error as Error).message.slice(0, 160) });
+      failure = (error as Error).message.slice(0, 300);
+      logger.error('chapter_failed', { bookId: book.id, chapterIndex, message: failure.slice(0, 160) });
     }
     completed += 1;
-    if (!saved) failed += 1;
+    if (saved) {
+      markChapterLog(jobId, chapterIndex, 'done');
+    } else {
+      failed += 1;
+      markChapterLog(jobId, chapterIndex, 'failed');
+      appendJobFailure(jobId, chapterIndex, failure || '章节未能落库（可能已被其他任务写入）');
+    }
     updateJob(jobId, {
       completed,
       failed,
@@ -213,23 +262,88 @@ async function runVolumeJob(jobId: string): Promise<void> {
     });
   }
 
-  updateJob(jobId, { status: 'succeeded', stage: '完成', message: `本卷完成：${completed} 章` });
+  markJobLogs(jobId, 'done');
+  updateJob(jobId, {
+    status: 'succeeded',
+    stage: '完成',
+    message: failed ? `本卷完成：${completed} 章，失败 ${failed} 章` : `本卷完成：${completed} 章`,
+  });
   exec(
     'INSERT INTO notifications (id, user_id, kind, title, body, read, created_at) VALUES (?, ?, ?, ?, ?, 0, ?)',
     uid(), job.user_id, 'job', '本卷生成完成', `《${book.title}》第${job.volume_index}卷，共 ${completed} 章`, now(),
   );
 }
 
-/** 单章：细纲 → 正文 → QC → 审稿 → ≤2 轮重写 → 摘要 → 幂等落库。 */
-async function generateChapter(
+async function runChapterJob(jobId: string, kind: 'new' | 'regen'): Promise<void> {
+  const job = one<{ id: string; user_id: string; book_id: string; volume_index: number; chapter_index: number | null }>(
+    'SELECT id, user_id, book_id, volume_index, chapter_index FROM jobs WHERE id = ?', jobId,
+  );
+  if (!job || job.chapter_index === null) return;
+
+  const book = one<BookRow>('SELECT * FROM books WHERE id = ? AND user_id = ?', job.book_id, job.user_id);
+  if (!book) {
+    failJob(jobId, '书籍不存在');
+    return;
+  }
+
+  updateJob(jobId, {
+    status: 'running',
+    stage: `第 ${job.chapter_index} 章 · ${kind === 'new' ? '生成正文' : '准备重生成'}`,
+  });
+  const volume = await ensureVolume(job.user_id, book, job.volume_index);
+  const plan = parseJson<Record<string, string>>(volume.chapter_plan, {});
+  const chapterTask = plan[String(job.chapter_index)] ?? '';
+
+  if (kind === 'new') {
+    const saved = await generateChapter(job.user_id, book, volume, job.chapter_index, chapterTask, jobId);
+    if (!saved) throw new Error('章节已存在，无法重复生成');
+  } else {
+    await regenerateChapter(job.user_id, book, volume, job.chapter_index, chapterTask, jobId);
+  }
+
+  markChapterLog(jobId, job.chapter_index, 'done');
+  updateJob(jobId, {
+    status: 'succeeded', completed: 1, stage: '完成',
+    message: kind === 'new'
+      ? `第 ${job.chapter_index} 章已生成`
+      : `第 ${job.chapter_index} 章已重新生成`,
+  });
+  exec(
+    'INSERT INTO notifications (id, user_id, kind, title, body, read, created_at) VALUES (?, ?, ?, ?, ?, 0, ?)',
+    uid(), job.user_id, 'job',
+    kind === 'new' ? '章节已生成' : '章节已重新生成',
+    `《${book.title}》第 ${job.chapter_index} 章`, now(),
+  );
+}
+
+interface ChapterDraft {
+  text: string;
+  title: string;
+  summary: string;
+  qc: QcReport;
+  review: ReviewReport | null;
+  metrics: ReturnType<typeof analyzeProse>;
+  rounds: number;
+  status: 'generated' | 'needs_review';
+  mock: boolean;
+}
+
+/**
+ * 单章生产：细纲 → 正文 → QC → 审稿 → ≤2 轮重写 → 摘要。
+ * 只负责产出草稿，落库策略由调用方决定（首次生成 / 重新生成）。
+ */
+async function produceChapter(
   userId: string, book: BookRow, volume: VolumeRow, chapterIndex: number, chapterTask: string, jobId: string,
-): Promise<boolean> {
+): Promise<ChapterDraft> {
   const canon = parseJson<Record<string, unknown>>(book.canon_json, {});
   const wordsPerChapter = Math.min(Math.max(book.words_per_chapter, 1800), 2600);
   const targetWords = {
     min: Math.round(wordsPerChapter * 0.9),
     max: Math.round(wordsPerChapter * 1.1),
   };
+
+  // 人工改稿后摘要可能落后于正文：先补齐近 3 章里标记为 stale 的记忆，再拼提示词
+  await refreshStaleWindow(book.id, chapterIndex, jobId);
 
   const prev = many<{ summary: string; chapter_index: number }>(
     'SELECT summary, chapter_index FROM chapters WHERE book_id = ? AND chapter_index < ? ORDER BY chapter_index DESC LIMIT 3',
@@ -308,39 +422,90 @@ async function generateChapter(
   });
 
   const parsedSummary = parseSummary(summaryResult.content, `第${chapterIndex}章`);
-  const status = pass ? 'generated' : 'needs_review';
-  const metrics = analyzeProse(text);
-  const chapterId = uid();
+  return {
+    text,
+    title: `第${chapterIndex}章 ${parsedSummary.title}`,
+    summary: parsedSummary.summary,
+    qc,
+    review: report,
+    metrics: analyzeProse(text),
+    rounds,
+    status: pass ? 'generated' : 'needs_review',
+    mock: Boolean(usedMock[0]),
+  };
+}
+
+/** 首次生成：写入章节与 v1 版本；命中唯一约束说明已存在，保持既有版本链不变。 */
+async function generateChapter(
+  userId: string, book: BookRow, volume: VolumeRow, chapterIndex: number, chapterTask: string, jobId: string,
+): Promise<boolean> {
+  const draft = await produceChapter(userId, book, volume, chapterIndex, chapterTask, jobId);
   exec(
     `INSERT INTO chapters (id, book_id, volume_index, chapter_index, title, content, word_count, summary, status,
       qc_json, review_json, metrics_json, rounds, human_edited, created_at, updated_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
      ON CONFLICT (book_id, chapter_index) DO NOTHING`,
-    chapterId, book.id, volume.volume_index, chapterIndex,
-    `第${chapterIndex}章 ${parsedSummary.title}`,
-    text, qc.wordCount, parsedSummary.summary, status,
-    JSON.stringify(qc), JSON.stringify(report ?? {}), JSON.stringify(metrics), rounds, now(), now(),
+    uid(), book.id, volume.volume_index, chapterIndex,
+    draft.title, draft.text, draft.qc.wordCount, draft.summary, draft.status,
+    JSON.stringify(draft.qc), JSON.stringify(draft.review ?? {}), JSON.stringify(draft.metrics),
+    draft.rounds, now(), now(),
   );
 
-  const saved = one<{ id: string; created_at: string }>('SELECT id, created_at FROM chapters WHERE book_id = ? AND chapter_index = ?', book.id, chapterIndex);
+  const saved = one<{ id: string }>('SELECT id FROM chapters WHERE book_id = ? AND chapter_index = ?', book.id, chapterIndex);
   if (!saved) return false;
 
   // 首次落库才写 v1；重跑命中 ON CONFLICT 时保持既有版本链不变
   if (!one('SELECT id FROM chapter_versions WHERE chapter_id = ?', saved.id)) {
     exec(
       'INSERT INTO chapter_versions (id, chapter_id, version_no, source, content, word_count, note, created_at) VALUES (?, ?, 1, ?, ?, ?, ?, ?)',
-      uid(), saved.id, usedMock[0] ? 'ai_demo' : 'ai', text, qc.wordCount,
-      `AI 初稿 · ${rounds} 轮 · ${status}`, now(),
+      uid(), saved.id, draft.mock ? 'ai_demo' : 'ai', draft.text, draft.qc.wordCount,
+      `AI 初稿 · ${draft.rounds} 轮 · ${draft.status}`, now(),
     );
   }
   return true;
 }
 
+/**
+ * 单章重新生成：覆盖正文相关字段，并把新正文追加为新版本（source='ai_regenerate'）。
+ * 与首次生成的区别是不做 ON CONFLICT 忽略，历史版本链完整保留，可回滚。
+ */
+export async function regenerateChapter(
+  userId: string, book: BookRow, volume: VolumeRow, chapterIndex: number, chapterTask: string, jobId: string,
+): Promise<void> {
+  const existing = one<{ id: string }>(
+    'SELECT id FROM chapters WHERE book_id = ? AND chapter_index = ?', book.id, chapterIndex,
+  );
+  if (!existing) throw new Error('章节不存在，无法重新生成');
+
+  const draft = await produceChapter(userId, book, volume, chapterIndex, chapterTask, jobId);
+  exec(
+    `UPDATE chapters SET title = ?, content = ?, word_count = ?, summary = ?, status = ?,
+      qc_json = ?, review_json = ?, metrics_json = ?, rounds = ?, human_edited = 0,
+      summary_stale = 0, updated_at = ?
+     WHERE id = ?`,
+    draft.title, draft.text, draft.qc.wordCount, draft.summary, draft.status,
+    JSON.stringify(draft.qc), JSON.stringify(draft.review ?? {}), JSON.stringify(draft.metrics),
+    draft.rounds, now(), existing.id,
+  );
+
+  const versionRow = one<{ maxNo: number }>(
+    'SELECT COALESCE(MAX(version_no), 0) AS maxNo FROM chapter_versions WHERE chapter_id = ?', existing.id,
+  );
+  exec(
+    'INSERT INTO chapter_versions (id, chapter_id, version_no, source, content, word_count, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    uid(), existing.id, (versionRow?.maxNo ?? 0) + 1, draft.mock ? 'ai_demo_regenerate' : 'ai_regenerate',
+    draft.text, draft.qc.wordCount, `AI 重生成 · ${draft.rounds} 轮 · ${draft.status}`, now(),
+  );
+}
+
 /** 服务重启后清理"僵尸任务"：章节是否已落库才是唯一进度事实源。 */
 export function recoverStaleJobs(): void {
+  const message = '服务重启中断，可重新触发（已生成章节会自动跳过）';
   const stale = many<{ id: string }>("SELECT id FROM jobs WHERE status = 'running'");
   for (const job of stale) {
-    exec("UPDATE jobs SET status = 'failed', error = ?, updated_at = ? WHERE id = ?", '服务重启中断，可重新触发（已生成章节会自动跳过）', now(), job.id);
+    appendJobFailure(job.id, null, message);
+    markJobLogs(job.id, 'failed');
+    exec('UPDATE jobs SET status = ?, error = ?, updated_at = ? WHERE id = ?', 'failed', message, now(), job.id);
   }
   if (stale.length) logger.warn('stale_jobs_recovered', { count: stale.length });
 }

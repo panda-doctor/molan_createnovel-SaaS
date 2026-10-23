@@ -1,14 +1,21 @@
 import { Router } from 'express';
-import { many, one } from '../db';
+import { many, one, parseJson } from '../db';
 import { requireAuth } from '../auth';
 import { jobEvents } from '../generation';
 
 export const jobsRouter = Router();
 jobsRouter.use(requireAuth);
 
+interface JobFailure {
+  chapterIndex: number | null;
+  message: string;
+  at: string;
+}
+
 interface JobRow {
-  id: string; book_id: string; volume_index: number; status: string; total: number;
-  completed: number; failed: number; stage: string; message: string; error: string | null;
+  id: string; book_id: string; volume_index: number; chapter_index: number | null;
+  status: string; total: number; completed: number; failed: number;
+  stage: string; message: string; error: string | null; failures: string | null;
   created_at: string; updated_at: string;
 }
 
@@ -17,6 +24,7 @@ function shape(job: JobRow) {
     id: job.id,
     bookId: job.book_id,
     volumeIndex: job.volume_index,
+    chapterIndex: job.chapter_index,
     status: job.status,
     total: job.total,
     completed: job.completed,
@@ -24,6 +32,8 @@ function shape(job: JobRow) {
     stage: job.stage,
     message: job.message,
     error: job.error,
+    // 失败章节明细：让前端能直接指出"第 N 章为什么失败"
+    failures: parseJson<JobFailure[]>(job.failures, []),
     createdAt: job.created_at,
     updatedAt: job.updated_at,
   };

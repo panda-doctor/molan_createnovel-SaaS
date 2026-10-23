@@ -6,12 +6,33 @@ export interface User {
   email: string;
   name: string;
   plan: 'trial' | 'creator' | 'studio';
+  phone?: string | null;
+  /** trial 到期时间；creator/studio 为 null */
+  trialEndsAt?: string | null;
+  trialDaysLeft?: number | null;
+  trialExpired?: boolean;
   bookCount?: number;
   emailVerified?: boolean;
   hasKey: boolean;
   keyMasked: string | null;
   keyUpdatedAt: string | null;
   usage: { calls: number; outputChars: number };
+}
+
+/** 书籍维度的当日额度与到期状态，由 GET /books/:id 返回 */
+export interface BookQuota {
+  plan: 'trial' | 'creator' | 'studio';
+  trialEndsAt: string | null;
+  trialDaysLeft: number | null;
+  trialExpired: boolean;
+  /** null 表示不限 */
+  dailyLimit: number | null;
+  generatedToday: number;
+  remainingToday: number | null;
+  exportedAt: string | null;
+  canGenerate: boolean;
+  /** 免费版导出 TXT 后为 false */
+  freeRegenerateAllowed: boolean;
 }
 
 export interface BookSummary {
@@ -59,7 +80,10 @@ export interface VolumeItem {
   volumeIndex: number;
   title: string;
   theme: string;
+  cliffhanger?: string;
   plannedChapters: number;
+  /** 逐章任务，键为章号；后端 GET /books/:id 返回明细供蓝图编辑 */
+  chapterPlan?: Record<string, string>;
   status: string;
 }
 
@@ -89,6 +113,7 @@ export interface BookDetail {
   volumes: VolumeItem[];
   chapters: ChapterItem[];
   progress: { chapters: number; needsReview: number; words: number };
+  quota: BookQuota;
   updatedAt: string;
 }
 
@@ -148,6 +173,8 @@ export interface ChapterDetail {
   content: string;
   wordCount: number;
   summary: string;
+  /** 正文改过但摘要尚未重算完成；true 时后续生成可能读到旧记忆 */
+  summaryStale: boolean;
   status: ChapterStatus;
   rounds: number;
   humanEdited: boolean;
@@ -165,10 +192,17 @@ export interface VersionItem {
   created_at: string;
 }
 
+export interface JobFailure {
+  chapterIndex: number | null;
+  message: string;
+  at: string;
+}
+
 export interface Job {
   id: string;
   bookId: string;
   volumeIndex: number;
+  chapterIndex?: number | null;
   status: 'queued' | 'running' | 'succeeded' | 'failed';
   total: number;
   completed: number;
@@ -176,6 +210,8 @@ export interface Job {
   stage: string;
   message: string;
   error: string | null;
+  /** 失败章节明细：哪一章、什么原因 */
+  failures: JobFailure[];
   createdAt: string;
   updatedAt: string;
 }

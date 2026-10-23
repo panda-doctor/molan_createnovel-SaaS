@@ -29,8 +29,8 @@ export const api = {
   me: () => request<User>('/auth/me'),
   login: (email: string, password: string) =>
     request<User>('/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) }),
-  register: (email: string, password: string, name: string) =>
-    request<User>('/auth/register', { method: 'POST', body: JSON.stringify({ email, password, name }) }),
+  register: (email: string, password: string, name: string, phone: string) =>
+    request<User>('/auth/register', { method: 'POST', body: JSON.stringify({ email, password, name, phone }) }),
   logout: () => request<{ ok: boolean }>('/auth/logout', { method: 'POST' }),
 
   saveKey: (key: string) => request<{ keyMasked: string }>('/credentials', { method: 'PUT', body: JSON.stringify({ key }) }),
@@ -43,18 +43,36 @@ export const api = {
     request<{ id: string }>('/books', { method: 'POST', body: JSON.stringify(input) }),
   planBook: (id: string) => request<{ canon: Canon; totalVolumes: number; mock: boolean }>(`/books/${id}/plan`, { method: 'POST' }),
   generate: (id: string, volumeIndex: number) =>
-    request<{ jobId: string }>(`/books/${id}/generate`, { method: 'POST', body: JSON.stringify({ volumeIndex }) }),
+    request<{ jobId: string; plannedChapters: number; truncated: boolean; remainingToday: number | null }>(
+      `/books/${id}/generate`,
+      { method: 'POST', body: JSON.stringify({ volumeIndex }) },
+    ),
+  // 免费版逐章生成：每次只生成「下一章」，受每日额度约束
+  generateNext: (id: string) =>
+    request<{ jobId: string; chapterIndex: number; remainingToday: number | null }>(
+      `/books/${id}/generate-next`,
+      { method: 'POST' },
+    ),
   deleteBook: (id: string) => request<{ ok: boolean }>(`/books/${id}`, { method: 'DELETE' }),
   metrics: (id: string) => request<MetricsResponse>(`/books/${id}/metrics`),
 
   chapter: (id: string) => request<ChapterDetail>(`/chapters/${id}`),
-  saveChapter: (id: string, content: string, note?: string) =>
-    request<{ ok: boolean; wordCount: number }>(`/chapters/${id}`, { method: 'PATCH', body: JSON.stringify({ content, note }) }),
+  // updatedAt 是乐观锁基线：不传表示强制覆盖，传了但服务端已变化会返回 409
+  saveChapter: (id: string, content: string, note?: string, updatedAt?: string) =>
+    request<{ ok: boolean; wordCount: number; updatedAt: string; summaryStale: boolean }>(`/chapters/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ content, note, updatedAt }),
+    }),
+  refreshSummary: (id: string) =>
+    request<{ ok: boolean; summary: string; summaryStale: boolean }>(`/chapters/${id}/summary`, { method: 'POST' }),
   versions: (id: string) => request<VersionItem[]>(`/chapters/${id}/versions`),
   version: (id: string, no: number) =>
     request<{ version_no: number; content: string }>(`/chapters/${id}/versions/${no}`),
   rollback: (id: string, versionNo: number) =>
-    request<{ ok: boolean; content: string }>(`/chapters/${id}/rollback`, { method: 'POST', body: JSON.stringify({ versionNo }) }),
+    request<{ ok: boolean; content: string; updatedAt: string; summaryStale: boolean }>(`/chapters/${id}/rollback`, {
+      method: 'POST',
+      body: JSON.stringify({ versionNo }),
+    }),
   rewrite: (id: string, selection: string, instruction: string) =>
     request<{ text: string; mock: boolean }>(`/chapters/${id}/rewrite`, { method: 'POST', body: JSON.stringify({ selection, instruction }) }),
   approve: (id: string) => request<{ ok: boolean }>(`/chapters/${id}/approve`, { method: 'POST' }),
@@ -68,6 +86,25 @@ export const api = {
   // 公开接口：落地页留资，不需要登录；重复邮箱返回 duplicated 而不是报错
   createLead: (input: { email: string; company?: string; name?: string }) =>
     request<{ ok: boolean; duplicated?: boolean }>('/leads', { method: 'POST', body: JSON.stringify(input) }),
+
+  // 章节运维：删除与单章重新生成（重新生成是异步任务，用 jobId 轮询或 SSE）
+  deleteChapter: (id: string) => request<{ ok: boolean }>(`/chapters/${id}`, { method: 'DELETE' }),
+  regenerateChapter: (id: string) => request<{ jobId: string }>(`/chapters/${id}/regenerate`, { method: 'POST' }),
+
+  // 设定卡与卷蓝图编辑：只影响后续生成，不回溯改写已生成章节
+  updateCanon: (bookId: string, canon: Record<string, unknown>) =>
+    request<{ ok: boolean; canon: Record<string, unknown> }>(`/books/${bookId}/canon`, {
+      method: 'PATCH',
+      body: JSON.stringify({ canon }),
+    }),
+  updateVolumePlan: (
+    bookId: string,
+    volumeIndex: number,
+    input: { title?: string; theme?: string; cliffhanger?: string; chapterPlan?: Record<string, string> },
+  ) => request<{ ok: boolean }>(`/books/${bookId}/volumes/${volumeIndex}`, {
+    method: 'PATCH',
+    body: JSON.stringify(input),
+  }),
 
   // 账号生命周期：邮箱验证、密码重置、数据导出与注销
   verifyEmail: (token: string) =>

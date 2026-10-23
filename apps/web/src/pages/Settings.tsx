@@ -193,6 +193,10 @@ export default function Settings() {
             <div className="flex justify-between"><dt className="text-ink-faint">笔名</dt><dd>{user?.name}</dd></div>
             <div className="flex justify-between"><dt className="text-ink-faint">邮箱</dt><dd className="font-mono text-[12px]">{user?.email}</dd></div>
             <div className="flex justify-between">
+              <dt className="text-ink-faint">手机号</dt>
+              <dd className="font-mono text-[12px]">{user?.phone || '未绑定'}</dd>
+            </div>
+            <div className="flex justify-between">
               <dt className="text-ink-faint">当前方案</dt>
               <dd>
                 <span className="chip border-teal-600/25 bg-teal-600/[0.06] text-teal-700">
@@ -200,6 +204,18 @@ export default function Settings() {
                 </span>
               </dd>
             </div>
+            {user?.plan === 'trial' ? (
+              <div className="flex justify-between">
+                <dt className="text-ink-faint">试用期</dt>
+                <dd>
+                  {user.trialExpired ? (
+                    <span className="text-brick">已结束（仍可阅读、改稿、导出）</span>
+                  ) : (
+                    <span className="text-moss">剩余 {user.trialDaysLeft ?? 0} 天</span>
+                  )}
+                </dd>
+              </div>
+            ) : null}
             <div className="flex items-center justify-between">
               <dt className="text-ink-faint">邮箱验证</dt>
               <dd>
