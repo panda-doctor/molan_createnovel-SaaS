@@ -151,6 +151,15 @@ CREATE TABLE IF NOT EXISTS feedback (
   reason TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS leads (
+  id TEXT PRIMARY KEY,
+  email TEXT NOT NULL UNIQUE,
+  company TEXT NOT NULL DEFAULT '',
+  name TEXT NOT NULL DEFAULT '',
+  source TEXT NOT NULL DEFAULT 'landing',
+  created_at TEXT NOT NULL
+);
 `);
 
 // 轻量迁移：老库补 plan 列（新库建表时已包含）

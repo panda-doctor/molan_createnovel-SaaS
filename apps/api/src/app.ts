@@ -10,6 +10,7 @@ import { credentialsRouter } from './routes/credentials';
 import { booksRouter } from './routes/books';
 import { chaptersRouter } from './routes/chapters';
 import { jobsRouter } from './routes/jobs';
+import { leadsRouter } from './routes/leads';
 import { logger } from './logger';
 
 /**
@@ -20,6 +21,10 @@ import { logger } from './logger';
 export function createApp(): express.Express {
   const app = express();
   app.disable('x-powered-by');
+  // 生产部署固定位于 Caddy 之后（deploy/Caddyfile）。不信任反向代理转发头时
+  // req.ip 永远是 Caddy 的容器地址，按 IP 的限流（/api/leads）会退化成全站共享配额。
+  // 本地直连与测试不启用，避免客户端自带 X-Forwarded-For 绕过限流。
+  if (config.isProd) app.set('trust proxy', 1);
   app.use(cors({ origin: config.webOrigin, credentials: true }));
   app.use(express.json({ limit: '1mb' }));
   app.use(cookieParser());
@@ -34,6 +39,7 @@ export function createApp(): express.Express {
   app.use('/api/books', booksRouter);
   app.use('/api/chapters', chaptersRouter);
   app.use('/api/jobs', jobsRouter);
+  app.use('/api/leads', leadsRouter);
 
   // 生产：同域托管构建产物，避免额外 CORS/证书成本
   const webDist = fileURLToPath(new URL('../../web/dist', import.meta.url));

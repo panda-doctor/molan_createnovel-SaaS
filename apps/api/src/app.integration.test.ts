@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import type { Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 /**
  * 端到端集成测试：真实起一个 Express 实例（随机端口）+ 独立 SQLite 库，
@@ -17,6 +17,7 @@ process.env.NODE_ENV = 'test';
 
 // 必须动态 import：db 模块在加载时就会按 DATABASE_PATH 打开库
 const { createApp } = await import('./app');
+const { __resetRateLimit } = await import('./rate-limit');
 
 let server: Server;
 let baseUrl = '';
@@ -62,6 +63,11 @@ beforeAll(async () => {
   const address = server.address();
   const port = typeof address === 'object' && address ? address.port : 0;
   baseUrl = `http://127.0.0.1:${port}`;
+});
+
+// 限流桶按 IP 存在进程内，测试之间必须清零，否则用例会互相抢占配额
+beforeEach(() => {
+  __resetRateLimit();
 });
 
 afterAll(async () => {
@@ -169,5 +175,53 @@ describe('生成 / 版本 / 导出 主链路', () => {
     expect(text).toContain('第1章');
     expect(text).toContain('第3章');
     expect(text.indexOf('第1章')).toBeLessThan(text.indexOf('第3章'));
+  });
+});
+
+describe('落地页留资接口', () => {
+  const email = 'crm-lead@example.com';
+
+  it('合法邮箱首次提交返回 201', async () => {
+    const created = await call('/leads', {
+      method: 'POST',
+      body: JSON.stringify({ email, company: '示例科技', name: '王经理' }),
+    });
+    expect(created.status).toBe(201);
+    expect(created.body).toEqual({ ok: true });
+  });
+
+  it('同一邮箱重复提交幂等，返回 200 且不报错', async () => {
+    const again = await call('/leads', {
+      method: 'POST',
+      body: JSON.stringify({ email: email.toUpperCase() }),
+    });
+    expect(again.status).toBe(200);
+    expect(again.body).toEqual({ ok: true, duplicated: true });
+  });
+
+  it('非法邮箱返回 400', async () => {
+    const invalid = await call('/leads', {
+      method: 'POST',
+      body: JSON.stringify({ email: 'not-an-email' }),
+    });
+    expect(invalid.status).toBe(400);
+    expect(invalid.body.error).toBe('invalid_input');
+  });
+
+  it('同一 IP 每分钟超过 5 次后返回 429', async () => {
+    for (let i = 0; i < 5; i += 1) {
+      const accepted = await call('/leads', {
+        method: 'POST',
+        body: JSON.stringify({ email: `burst-${i}@example.com` }),
+      });
+      expect(accepted.status).toBe(201);
+    }
+
+    const blocked = await call('/leads', {
+      method: 'POST',
+      body: JSON.stringify({ email: 'burst-overflow@example.com' }),
+    });
+    expect(blocked.status).toBe(429);
+    expect(blocked.body.error).toBe('rate_limited');
   });
 });

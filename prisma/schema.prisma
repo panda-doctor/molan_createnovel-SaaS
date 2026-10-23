@@ -207,3 +207,16 @@ model Feedback {
   @@index([chapterId])
   @@map("feedback")
 }
+
+/// 落地页留资，公开接口写入，无需登录
+model Lead {
+  id        String   @id @default(uuid())
+  email     String   @unique
+  company   String   @default("")
+  name      String   @default("")
+  source    String   @default("landing")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([createdAt])
+  @@map("leads")
+}
