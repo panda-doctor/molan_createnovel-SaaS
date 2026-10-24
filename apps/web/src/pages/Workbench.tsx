@@ -393,6 +393,11 @@ export default function Workbench() {
               <span className={cn('h-1.5 w-1.5 rounded-full', statusMeta(status).dot)} />
               第 {chapter.chapterIndex} 章 · {wordCount.toLocaleString('zh-CN')} 字
               {chapter.humanEdited ? ' · 已人工修订' : ''}
+              {chapter.aiGenerated ? (
+                <span title={`${chapter.aiLabelVersion ?? '未记录版本'}${chapter.aiModel ? ` · ${chapter.aiModel}` : ''}`}>
+                  · AI {chapter.aiLabelVersion ?? ''}
+                </span>
+              ) : null}
             </p>
           </div>
 
@@ -519,7 +524,7 @@ export default function Workbench() {
                 onKeyUp={captureSelection}
                 onMouseUp={captureSelection}
                 spellCheck={false}
-                className="min-h-[62vh] w-full resize-none border-0 bg-transparent p-0 font-serif text-[16.5px] leading-[2.05] text-ink/90 outline-hidden placeholder:text-ink-faint"
+                className="min-h-[62vh] w-full resize-none border-0 bg-transparent p-0 font-serif text-[16.5px] leading-[2.05] text-ink/90 outline-hidden placeholder:text-ink-faint focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-teal-500/35"
                 placeholder="正文将在这里出现。你也可以直接开始写。"
               />
             </div>

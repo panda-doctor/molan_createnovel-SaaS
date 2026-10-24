@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Loader2, RotateCcw } from 'lucide-react';
 import { Modal } from '../ui/Modal';
 import { api } from '../../lib/api';
@@ -23,23 +23,53 @@ export function DiffModal({
   const [selected, setSelected] = useState<number | null>(null);
   const [content, setContent] = useState('');
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [rollingBack, setRollingBack] = useState(false);
+
+  const loadVersions = useCallback(async () => {
+    setError('');
+    try {
+      const items = await api.versions(chapterId);
+      setVersions(items);
+      if (items.length) setSelected(items[0].version_no);
+    } catch {
+      setVersions([]);
+      setError('版本列表加载失败，请重试');
+    }
+  }, [chapterId]);
 
   useEffect(() => {
     if (!open) return;
-    api.versions(chapterId).then((items) => {
-      setVersions(items);
-      if (items.length) setSelected(items[0].version_no);
-    }).catch(() => setVersions([]));
-  }, [open, chapterId]);
+    void loadVersions();
+  }, [open, loadVersions]);
 
   useEffect(() => {
     if (!open || selected == null) return;
     setLoading(true);
+    setError('');
     api.version(chapterId, selected)
       .then((version) => setContent(version.content))
-      .catch(() => setContent(''))
+      .catch(() => {
+        setContent('');
+        setError('该版本内容加载失败，请换一个版本或重试');
+      })
       .finally(() => setLoading(false));
   }, [open, chapterId, selected]);
+
+  const rollback = async () => {
+    if (selected == null || rollingBack) return;
+    setRollingBack(true);
+    setError('');
+    try {
+      const result = await api.rollback(chapterId, selected);
+      onRollback(result.content, result.updatedAt);
+      onClose();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : '回滚失败，请稍后重试');
+    } finally {
+      setRollingBack(false);
+    }
+  };
 
   const diff = diffParagraphs(content, currentContent);
 
@@ -62,17 +92,22 @@ export function DiffModal({
         </span>
         <button
           className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-ink/12 bg-white px-3 text-[12.5px] transition hover:border-clay/40 hover:text-clay disabled:opacity-40"
-          disabled={selected == null}
-          onClick={async () => {
-            if (selected == null) return;
-            const result = await api.rollback(chapterId, selected);
-            onRollback(result.content, result.updatedAt);
-            onClose();
-          }}
+          disabled={selected == null || rollingBack}
+          onClick={() => void rollback()}
         >
-          <RotateCcw size={13} /> 回滚到该版本
+          {rollingBack ? <Loader2 size={13} className="animate-spin" /> : <RotateCcw size={13} />}
+          {rollingBack ? '回滚中' : '回滚到该版本'}
         </button>
       </div>
+
+      {error ? (
+        <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-brick/20 bg-brick/5 px-3 py-2 text-[12px] text-brick">
+          <span>{error}</span>
+          {versions.length === 0 ? (
+            <button onClick={() => void loadVersions()} className="underline">重试</button>
+          ) : null}
+        </div>
+      ) : null}
 
       {loading ? (
         <div className="flex h-48 items-center justify-center text-[12.5px] text-ink-faint">

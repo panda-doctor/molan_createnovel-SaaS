@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import QRCode from 'qrcode';
 import { Check, Clock, Loader2, QrCode, RefreshCw, ShieldCheck, TriangleAlert } from 'lucide-react';
 import { Modal } from '../ui/Modal';
 import { ApiError, api } from '../../lib/api';
 import { cn } from '../../lib/format';
+import { useAuth } from '../../hooks/useAuth';
 import type { BillingOrder, BillingPlan, PaidPlanId } from '../../lib/types';
 
 const POLL_MS = 2000;
@@ -55,9 +57,12 @@ export function UpgradeDialog({
   const [qrDataUrl, setQrDataUrl] = useState('');
   const [secondsLeft, setSecondsLeft] = useState(0);
   const [succeeded, setSucceeded] = useState(false);
+  const [pollError, setPollError] = useState('');
+  const { user } = useAuth();
 
   // 同一订单只通知一次，避免轮询触发多次 refresh
   const notifiedRef = useRef(false);
+  const pollFailuresRef = useRef(0);
   const upgradedRef = useRef(onUpgraded);
   useEffect(() => {
     upgradedRef.current = onUpgraded;
@@ -113,10 +118,14 @@ export function UpgradeDialog({
     if (orderStatus === 'cancelled' || orderStatus === 'expired') return;
 
     let disposed = false;
+    setPollError('');
+    pollFailuresRef.current = 0;
     const timer = setInterval(async () => {
       try {
         const next = await api.billingOrder(orderId);
         if (disposed) return;
+        pollFailuresRef.current = 0;
+        setPollError('');
         setOrder(next);
         if (next.status === 'fulfilled' || next.status === 'paid') {
           if (notifiedRef.current) return;
@@ -125,7 +134,11 @@ export function UpgradeDialog({
           await upgradedRef.current?.();
         }
       } catch {
-        // 轮询失败静默重试，避免网络抖动弹出错误
+        if (disposed) return;
+        pollFailuresRef.current += 1;
+        if (pollFailuresRef.current >= 3) {
+          setPollError('暂时无法确认支付结果。若已扣款，请勿重复支付，可稍后重新查询或查看订单历史。');
+        }
       }
     }, POLL_MS);
     return () => {
@@ -182,6 +195,29 @@ export function UpgradeDialog({
     }
   };
 
+  const refreshOrder = async () => {
+    if (!order) return;
+    setPaying(true);
+    setError('');
+    try {
+      const next = await api.billingOrder(order.id);
+      setOrder(next);
+      setPollError('');
+      pollFailuresRef.current = 0;
+      if (next.status === 'fulfilled' || next.status === 'paid') {
+        if (!notifiedRef.current) {
+          notifiedRef.current = true;
+          setSucceeded(true);
+          await onUpgraded?.();
+        }
+      }
+    } catch (caught) {
+      setPollError(caught instanceof ApiError ? caught.message : '仍然无法确认支付结果，请稍后再试');
+    } finally {
+      setPaying(false);
+    }
+  };
+
   const mockPay = async () => {
     if (!order) return;
     setPaying(true);
@@ -204,6 +240,7 @@ export function UpgradeDialog({
   const closeAndReset = () => {
     setOrder(null);
     setError('');
+    setPollError('');
     setSucceeded(false);
     setQrDataUrl('');
     onClose();
@@ -226,7 +263,8 @@ export function UpgradeDialog({
           </div>
           <p className="mt-4 text-[14px] font-medium">支付完成，方案已升级</p>
           <p className="mt-1 text-[12.5px] text-ink-soft">
-            书籍数量与每日章节额度已即时生效；收据邮件会发送到已验证邮箱。
+            书籍数量与每日章节额度已即时生效；
+            {user?.emailVerified ? '收据邮件会发送到已验证邮箱。' : '邮箱尚未验证，收据可能无法送达，请尽快在设置中完成验证。'}
           </p>
           <button
             onClick={closeAndReset}
@@ -286,6 +324,22 @@ export function UpgradeDialog({
               <li className="flex gap-2"><RefreshCw size={14} className="mt-0.5 shrink-0 text-teal-700" /> 二维码过期可重新下单，旧订单会自动取消。</li>
             </ul>
 
+            {!user?.emailVerified ? (
+              <div className="mt-4 rounded-lg border border-clay/25 bg-clay/[0.06] px-3 py-2 text-[11.5px] leading-relaxed text-clay">
+                邮箱尚未验证，支付收据可能无法送达。
+                <Link to="/app/settings" onClick={closeAndReset} className="ml-1 underline">去设置验证</Link>
+              </div>
+            ) : null}
+
+            {pollError ? (
+              <div className="mt-4 rounded-lg border border-brick/20 bg-brick/5 px-3 py-2 text-[11.5px] leading-relaxed text-brick">
+                {pollError}
+                <button onClick={() => void refreshOrder()} disabled={paying} className="ml-2 underline disabled:opacity-50">
+                  重新查询
+                </button>
+              </div>
+            ) : null}
+
             {mock ? (
               <button
                 onClick={() => void mockPay()}
@@ -297,7 +351,7 @@ export function UpgradeDialog({
               </button>
             ) : (
               <p className="mt-5 text-[12.5px] leading-relaxed text-ink-soft">
-                请使用微信扫描左侧二维码完成支付。支付成功后本页会自动刷新，无需手动返回。
+                请使用微信扫描左侧二维码完成支付。支付成功后本页会自动刷新；如关闭弹窗，可在设置 → 订单与账单查看结果。
               </p>
             )}
 
@@ -408,6 +462,7 @@ export function UpgradeDialog({
             <button
               onClick={() => void createOrder()}
               disabled={!canBuy || creating || !period}
+              title={!canBuy ? '在线支付未配置，请联系管理员手动开通' : !period ? '请选择购买时长' : undefined}
               className="inline-flex h-10 shrink-0 items-center gap-2 rounded-xl bg-teal-600 px-5 text-[13px] font-medium text-white transition hover:bg-teal-500 disabled:cursor-not-allowed disabled:opacity-45"
             >
               {creating ? <Loader2 size={14} className="animate-spin" /> : null}

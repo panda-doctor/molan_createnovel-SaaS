@@ -1,14 +1,21 @@
 import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { ArrowRight, Loader2 } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
 import { ApiError } from '../lib/api';
 
+const DEMO_EMAIL = 'demo@molan.app';
+const DEMO_PASSWORD = 'demo1234';
+
 export default function AuthPage({ mode }: { mode: 'login' | 'register' }) {
   const { login, register } = useAuth();
   const navigate = useNavigate();
-  const [email, setEmail] = useState(mode === 'login' ? 'demo@molan.app' : '');
-  const [password, setPassword] = useState(mode === 'login' ? 'demo1234' : '');
+  const location = useLocation();
+  const state = location.state as { from?: string } | null;
+  const from = state?.from?.startsWith('/app') ? state.from : '/app';
+  const showDemo = import.meta.env.DEV;
+  const [email, setEmail] = useState(mode === 'login' && showDemo ? DEMO_EMAIL : '');
+  const [password, setPassword] = useState(mode === 'login' && showDemo ? DEMO_PASSWORD : '');
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [agreed, setAgreed] = useState(false);
@@ -22,7 +29,7 @@ export default function AuthPage({ mode }: { mode: 'login' | 'register' }) {
     try {
       if (mode === 'login') await login(email, password);
       else await register(email, password, name || email.split('@')[0], phone);
-      navigate('/app');
+      navigate(from, { replace: true });
     } catch (caught) {
       setError(caught instanceof ApiError ? caught.message : '网络异常，请稍后再试');
     } finally {
@@ -190,16 +197,16 @@ export default function AuthPage({ mode }: { mode: 'login' | 'register' }) {
 
           <p className="mt-5 text-center text-[13px] text-ink-soft">
             {mode === 'login' ? (
-              <>还没有账号？<Link to="/register" className="text-teal-700 hover:underline">现在创建</Link></>
+              <>还没有账号？<Link to="/register" state={{ from }} className="text-teal-700 hover:underline">现在创建</Link></>
             ) : (
-              <>已有账号？<Link to="/login" className="text-teal-700 hover:underline">直接登录</Link></>
+              <>已有账号？<Link to="/login" state={{ from }} className="text-teal-700 hover:underline">直接登录</Link></>
             )}
           </p>
 
-          {mode === 'login' ? (
+          {mode === 'login' && showDemo ? (
             <div className="mt-8 rounded-xl border border-ink/10 bg-white/60 px-4 py-3">
-              <p className="text-[11.5px] text-ink-faint">演示账号</p>
-              <p className="mt-1 font-mono text-[12.5px] text-ink">demo@molan.app / demo1234</p>
+              <p className="text-[11.5px] text-ink-faint">演示账号（仅开发环境）</p>
+              <p className="mt-1 font-mono text-[12.5px] text-ink">{DEMO_EMAIL} / {DEMO_PASSWORD}</p>
             </div>
           ) : null}
         </div>

@@ -2,11 +2,12 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, BarChart3, ChevronRight, Download, Loader2, Pencil, RefreshCw, Sparkles, Trash2 } from 'lucide-react';
 import { ApiError, api, downloadBookExport } from '../lib/api';
-import type { BookDetail, ChapterItem } from '../lib/types';
+import type { BookDetail, Canon, ChapterItem } from '../lib/types';
 import { PLATFORM_LABEL, cn, formatWords, percent, statusMeta, timeAgo } from '../lib/format';
 import { useAuth } from '../hooks/useAuth';
 import { Modal } from '../components/ui/Modal';
 import { PageError, PageLoading } from '../components/ui/PageState';
+import { CanonPreview } from '../components/book/CanonPreview';
 import { UpgradeDialog } from '../components/billing/UpgradeDialog';
 import { ProgressRing } from '../components/ui/ProgressRing';
 import { StatusChip } from '../components/ui/StatusChip';
@@ -33,6 +34,7 @@ export default function BookDetailPage() {
   const [error, setError] = useState('');
   const [canonOpen, setCanonOpen] = useState(false);
   const [canonDraft, setCanonDraft] = useState('');
+  const [canonTab, setCanonTab] = useState<'fields' | 'json'>('fields');
   const [canonError, setCanonError] = useState('');
   const [savingCanon, setSavingCanon] = useState(false);
   const [volumeEdit, setVolumeEdit] = useState<{
@@ -54,8 +56,24 @@ export default function BookDetailPage() {
   const [exportConfirm, setExportConfirm] = useState<'txt' | 'docx' | null>(null);
   const [exportError, setExportError] = useState('');
   const [exportNotice, setExportNotice] = useState('');
+  const [openVolumes, setOpenVolumes] = useState<Set<number>>(new Set());
   const job = useJobStream(jobId);
   const chapterJob = useJobStream(chapterJobId);
+
+  useEffect(() => {
+    if (!book) return;
+    const first = book.chapters[0]?.volumeIndex ?? book.volumes[0]?.volumeIndex ?? 1;
+    setOpenVolumes(new Set([first]));
+  }, [book?.id]);
+
+  const toggleVolume = (index: number) => {
+    setOpenVolumes((previous) => {
+      const next = new Set(previous);
+      if (next.has(index)) next.delete(index);
+      else next.add(index);
+      return next;
+    });
+  };
 
   const load = useCallback(async () => {
     const detail = await api.book(id);
@@ -194,6 +212,19 @@ export default function BookDetailPage() {
     return map;
   }, [book]);
 
+  const canonParsed = useMemo<Canon | null>(() => {
+    try {
+      return JSON.parse(canonDraft) as Canon;
+    } catch {
+      return null;
+    }
+  }, [canonDraft]);
+
+  const patchCanon = (updater: (canon: Canon) => Canon) => {
+    if (!canonParsed) return;
+    setCanonDraft(JSON.stringify(updater(canonParsed), null, 2));
+  };
+
   const start = async (target?: number) => {
     if (!book || !book.quota.canGenerate) return;
     setBusy(true);
@@ -223,6 +254,7 @@ export default function BookDetailPage() {
 
   const openCanonEditor = () => {
     setCanonError('');
+    setCanonTab('fields');
     setCanonDraft(JSON.stringify(book?.canon ?? {}, null, 2));
     setCanonOpen(true);
   };
@@ -251,14 +283,13 @@ export default function BookDetailPage() {
 
   const openVolumeEditor = (volumeIndex: number) => {
     const volume = book?.volumes.find((item) => item.volumeIndex === volumeIndex);
-    if (!volume) return;
     setVolumeError('');
     setVolumeEdit({
       index: volumeIndex,
-      title: volume.title,
-      theme: volume.theme,
-      cliffhanger: volume.cliffhanger ?? '',
-      planText: JSON.stringify(volume.chapterPlan ?? {}, null, 2),
+      title: volume?.title ?? `第 ${volumeIndex} 卷`,
+      theme: volume?.theme ?? '',
+      cliffhanger: volume?.cliffhanger ?? '',
+      planText: JSON.stringify(volume?.chapterPlan ?? {}, null, 2),
     });
   };
 
@@ -378,7 +409,13 @@ export default function BookDetailPage() {
             <button
               onClick={() => void start()}
               disabled={generateDisabled}
-              title={quota.trialExpired ? '试用已结束，仍可阅读、改稿与导出' : undefined}
+              title={quota.trialExpired
+                ? '试用已结束，仍可阅读、改稿与导出'
+                : jobRunning
+                  ? '当前已有生成任务，完成后再试'
+                  : !quota.canGenerate
+                    ? '今日生成额度已用完，或当前方案不允许继续生成'
+                    : '按当前卷生成正文'}
               className="inline-flex h-7 items-center gap-1.5 rounded-lg bg-teal-600 px-2.5 text-[12.5px] font-medium text-white transition hover:bg-teal-500 disabled:opacity-50"
             >
               {jobRunning ? <Loader2 size={13} className="animate-spin" /> : <Sparkles size={13} />}
@@ -453,9 +490,18 @@ export default function BookDetailPage() {
             const chapters = grouped.get(volumeIndex) ?? [];
             const generated = chapters.length;
             const volumeMeta = book.volumes.find((item) => item.volumeIndex === volumeIndex);
+            const isOpen = openVolumes.has(volumeIndex);
             return (
               <section key={volumeIndex} className="overflow-hidden rounded-2xl border border-ink/8 bg-white/65">
                 <div className="flex items-center gap-3 border-b border-ink/8 px-5 py-3">
+                  <button
+                    onClick={() => toggleVolume(volumeIndex)}
+                    aria-expanded={isOpen}
+                    aria-label={isOpen ? `收起第 ${volumeIndex} 卷` : `展开第 ${volumeIndex} 卷`}
+                    className="rounded-md p-1 text-ink-faint transition hover:bg-ink/5 hover:text-ink"
+                  >
+                    <ChevronRight size={14} className={isOpen ? 'rotate-90 transition' : 'transition'} />
+                  </button>
                   <span className="grid h-7 w-7 place-items-center rounded-lg bg-teal-600/8 text-[12px] font-medium text-teal-700">
                     {volumeIndex}
                   </span>
@@ -466,14 +512,13 @@ export default function BookDetailPage() {
                       {generated === book.volumeSize ? ' · 本卷已完成' : ''}
                     </p>
                   </div>
-                  {volumeMeta ? (
-                    <button
-                      className="inline-flex h-7 items-center gap-1 rounded-lg border border-ink/12 bg-white/70 px-2.5 text-[12px] text-ink-soft transition hover:border-teal-500/40"
-                      onClick={() => openVolumeEditor(volumeIndex)}
-                    >
-                      <Pencil size={12} /> 编辑蓝图
-                    </button>
-                  ) : null}
+                  <button
+                    className="inline-flex h-7 items-center gap-1 rounded-lg border border-ink/12 bg-white/70 px-2.5 text-[12px] text-ink-soft transition hover:border-teal-500/40"
+                    onClick={() => openVolumeEditor(volumeIndex)}
+                    title={volumeMeta ? '编辑本卷蓝图' : '先生成空蓝图，再补充章节分工'}
+                  >
+                    <Pencil size={12} /> {volumeMeta ? '编辑蓝图' : '创建蓝图'}
+                  </button>
                   {!isTrial && generated < book.volumeSize ? (
                     <button
                       className="inline-flex h-7 items-center gap-1 rounded-lg border border-teal-600/25 px-2.5 text-[12px] text-teal-700 transition hover:bg-teal-600/5 disabled:opacity-40"
@@ -485,9 +530,13 @@ export default function BookDetailPage() {
                   ) : null}
                 </div>
 
-                {chapters.length === 0 ? (
+                {!isOpen ? (
+                  <p className="px-5 py-3 text-[11.5px] text-ink-faint">
+                    {generated} / {book.volumeSize} 章已生成，点击卷头展开
+                  </p>
+                ) : chapters.length === 0 ? (
                   <p className="px-5 py-6 text-[12.5px] text-ink-faint">
-                    尚未生成。蓝图会在首次触发时自动补齐 {book.volumeSize} 章分工。
+                    尚未生成。可以先「创建蓝图」补章节分工；直接触发生成时也会自动补齐 {book.volumeSize} 章。
                   </p>
                 ) : (
                   <ul className="divide-y divide-ink/6">
@@ -504,6 +553,14 @@ export default function BookDetailPage() {
                           <span className="hidden w-14 text-right text-[11.5px] text-ink-faint md:block">
                             {chapter.rounds > 1 ? `${chapter.rounds} 轮` : '一次过'}
                           </span>
+                          {chapter.aiGenerated ? (
+                            <span
+                              className="chip border-ink/10 bg-paper text-[10px] text-ink-faint"
+                              title={`AI 标识 ${chapter.aiLabelVersion ?? '未记录'}${chapter.aiModel ? ` · ${chapter.aiModel}` : ''}`}
+                            >
+                              AI
+                            </span>
+                          ) : null}
                           <StatusChip status={chapter.status} />
                           <ChevronRight size={14} className="text-ink-faint transition group-hover:translate-x-0.5 group-hover:text-teal-700" />
                         </Link>
@@ -616,15 +673,75 @@ export default function BookDetailPage() {
         width="max-w-3xl"
       >
         <div className="space-y-3">
-          <p className="text-[12px] leading-relaxed text-ink-faint">
-            JSON 文本。铁律写在 invariant_rules 数组里，每条一句，越具体越容易被后续章节遵守。
-          </p>
-          <textarea
-            value={canonDraft}
-            onChange={(event) => setCanonDraft(event.target.value)}
-            spellCheck={false}
-            className="h-[46vh] w-full resize-none rounded-xl border border-ink/12 bg-white/80 p-4 font-mono text-[12px] leading-[1.65] outline-hidden transition focus:border-teal-500/50"
-          />
+          <div className="flex gap-1 rounded-lg bg-ink/[0.04] p-1">
+            {[
+              { id: 'fields' as const, label: '常用字段' },
+              { id: 'json' as const, label: 'JSON 高级' },
+            ].map((tab) => (
+              <button
+                key={tab.id}
+                onClick={() => setCanonTab(tab.id)}
+                className={
+                  canonTab === tab.id
+                    ? 'rounded-md bg-white px-3 py-1.5 text-[12px] font-medium text-teal-700 shadow-xs'
+                    : 'rounded-md px-3 py-1.5 text-[12px] text-ink-faint transition hover:text-ink'
+                }
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          {canonTab === 'fields' ? (
+            canonParsed ? (
+              <div className="space-y-4">
+                <div className="max-h-[34vh] overflow-auto pr-1">
+                  <CanonPreview canon={canonParsed} />
+                </div>
+                <label className="block text-[12px] text-ink-soft">
+                  主线目标
+                  <textarea
+                    value={canonParsed.main_line?.overall_goal ?? ''}
+                    onChange={(event) => patchCanon((canon) => ({
+                      ...canon,
+                      main_line: { ...(canon.main_line ?? {}), overall_goal: event.target.value },
+                    }))}
+                    className="mt-1.5 h-20 w-full resize-none rounded-xl border border-ink/12 bg-white/80 p-3 text-[12.5px] leading-relaxed outline-hidden transition focus:border-teal-500/50"
+                  />
+                </label>
+                <label className="block text-[12px] text-ink-soft">
+                  铁律（每行一条）
+                  <textarea
+                    value={(canonParsed.invariant_rules ?? []).join('\n')}
+                    onChange={(event) => patchCanon((canon) => ({
+                      ...canon,
+                      invariant_rules: event.target.value.split('\n').map((line) => line.trim()).filter(Boolean),
+                    }))}
+                    className="mt-1.5 h-24 w-full resize-none rounded-xl border border-ink/12 bg-white/80 p-3 text-[12.5px] leading-relaxed outline-hidden transition focus:border-teal-500/50"
+                  />
+                </label>
+                <p className="text-[11.5px] leading-relaxed text-ink-faint">
+                  角色、世界观与反派等完整结构可在「JSON 高级」中编辑；保存后只影响后续生成。
+                </p>
+              </div>
+            ) : (
+              <div className="rounded-xl border border-clay/25 bg-clay/[0.06] px-3 py-3 text-[12.5px] text-clay">
+                当前 JSON 格式不正确，无法使用常用字段编辑。请切换到「JSON 高级」修复后再回来。
+              </div>
+            )
+          ) : (
+            <>
+              <p className="text-[12px] leading-relaxed text-ink-faint">
+                JSON 文本。铁律写在 invariant_rules 数组里，每条一句，越具体越容易被后续章节遵守。
+              </p>
+              <textarea
+                value={canonDraft}
+                onChange={(event) => setCanonDraft(event.target.value)}
+                spellCheck={false}
+                className="h-[46vh] w-full resize-none rounded-xl border border-ink/12 bg-white/80 p-4 font-mono text-[12px] leading-[1.65] outline-hidden transition focus:border-teal-500/50"
+              />
+            </>
+          )}
           {canonError ? (
             <p className="rounded-lg border border-brick/20 bg-brick/5 px-3 py-2 text-[12px] text-brick">{canonError}</p>
           ) : null}

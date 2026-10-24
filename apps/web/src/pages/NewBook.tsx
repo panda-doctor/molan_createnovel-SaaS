@@ -14,6 +14,8 @@ import {
   totalVolumes, validateBookForm, type BookForm, type BookFormErrors,
 } from '../lib/newBookValidation';
 import { clearDraft, loadDraft, newClientToken, saveDraft } from '../lib/newBookDraft';
+import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
+import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 
 const PLATFORMS: Array<{ id: Platform; name: string; hint: string }> = [
   { id: 'fanqie', name: '番茄小说', hint: '男频 · 快节奏 · 强钩子' },
@@ -27,8 +29,6 @@ const PRESETS = [
   { name: '标准连载', chapters: 600, volumeSize: 20, words: 2200 },
   { name: '长篇连载', chapters: 1000, volumeSize: 25, words: 2300 },
 ];
-
-const STAGES = ['建立世界观与时代规则', '设计主角团与成长弧线', '编写反派动机与弱点', '校验铁律与主线阶段'];
 
 /** 失败码 → 作者能直接执行的下一步，避免把上游报文原样丢给用户。 */
 const FAILURE_HINT: Record<string, string> = {
@@ -79,11 +79,22 @@ export default function NewBook() {
   const [failure, setFailure] = useState<{ code: string | null; message: string } | null>(null);
   const [error, setError] = useState('');
   const [deleting, setDeleting] = useState(false);
-  const [animStage, setAnimStage] = useState(0);
+  const [confirmAction, setConfirmAction] = useState<'leave' | 'delete' | null>(null);
 
   const job = useJobStream(jobId);
   const restored = useRef(false);
   const submitting = useRef(false);
+
+  const formDirty = form.title.trim() !== ''
+    || form.topic.trim() !== ''
+    || form.coreSetting.trim() !== ''
+    || form.genre !== DEFAULT_BOOK_FORM.genre
+    || form.platform !== DEFAULT_BOOK_FORM.platform
+    || form.totalChapters !== DEFAULT_BOOK_FORM.totalChapters
+    || form.volumeSize !== DEFAULT_BOOK_FORM.volumeSize
+    || form.wordsPerChapter !== DEFAULT_BOOK_FORM.wordsPerChapter;
+  const guardEnabled = step > 1 || Boolean(bookId) || formDirty;
+  const { pendingHref, cancel: cancelLeave } = useUnsavedGuard(guardEnabled);
 
   const planVolumeLimit = user?.limits?.volumeSize ?? BOOK_LIMITS.volumeSize.max;
   const volumeSize = effectiveVolumeSize(form.volumeSize, planVolumeLimit);
@@ -187,31 +198,6 @@ export default function NewBook() {
     }
   }, [job?.id, job?.status, bookId, syncBook]);
 
-  useEffect(() => {
-    if (phase !== 'canonRunning' && phase !== 'creating') return;
-    const timer = setInterval(() => setAnimStage((value) => (value + 1) % STAGES.length), 2600);
-    return () => clearInterval(timer);
-  }, [phase]);
-
-  // 刷新/关闭页面保护：草稿会保留，但仍在「有内容」时提示一次避免误关
-  useEffect(() => {
-    const formDirty = form.title.trim() !== ''
-      || form.topic.trim() !== ''
-      || form.coreSetting.trim() !== ''
-      || form.genre !== DEFAULT_BOOK_FORM.genre
-      || form.platform !== DEFAULT_BOOK_FORM.platform
-      || form.totalChapters !== DEFAULT_BOOK_FORM.totalChapters
-      || form.volumeSize !== DEFAULT_BOOK_FORM.volumeSize
-      || form.wordsPerChapter !== DEFAULT_BOOK_FORM.wordsPerChapter;
-    if (!(step > 1 || bookId || formDirty)) return;
-    const handler = (event: BeforeUnloadEvent) => {
-      event.preventDefault();
-      event.returnValue = '';
-    };
-    window.addEventListener('beforeunload', handler);
-    return () => window.removeEventListener('beforeunload', handler);
-  }, [step, bookId, form]);
-
   const update = (patch: Partial<BookForm>) => {
     setForm((previous) => ({ ...previous, ...patch }));
   };
@@ -238,7 +224,15 @@ export default function NewBook() {
     if (submitting.current) return;
     const nextErrors = validateBookForm(form);
     setErrors(nextErrors);
-    if (hasBookFormErrors(nextErrors) || planBlocked) return;
+    if (hasBookFormErrors(nextErrors)) {
+      window.setTimeout(() => {
+        const first = document.querySelector<HTMLElement>('[aria-invalid="true"]');
+        first?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        first?.focus();
+      }, 0);
+      return;
+    }
+    if (planBlocked) return;
 
     // canon 已生成：只允许改书名，保存后回到预览
     if (canon && bookId) {
@@ -328,12 +322,16 @@ export default function NewBook() {
     setError('');
   };
 
-  const removeBook = async () => {
+  const requestDelete = () => {
     if (!bookId) {
       resetAll();
       return;
     }
-    if (!window.confirm('删除后这本书的草稿与设定无法恢复，确定删除？')) return;
+    setConfirmAction('delete');
+  };
+
+  const deleteBookDraft = async () => {
+    if (!bookId) return;
     setDeleting(true);
     setError('');
     try {
@@ -345,11 +343,15 @@ export default function NewBook() {
       setError(messageOf(caught, '删除失败，请稍后重试'));
     } finally {
       setDeleting(false);
+      setConfirmAction(null);
     }
   };
 
   const leavePage = () => {
-    if ((bookId || step > 1) && !window.confirm('草稿会保留在书架，确定离开新建页？')) return;
+    if (guardEnabled) {
+      setConfirmAction('leave');
+      return;
+    }
     navigate('/app');
   };
 
@@ -456,10 +458,12 @@ export default function NewBook() {
                     className="field"
                     value={form.title}
                     maxLength={BOOK_LIMITS.title.max}
+                    aria-invalid={Boolean(errors.title)}
+                    aria-describedby={errors.title ? 'title-error' : undefined}
                     onChange={(event) => update({ title: event.target.value })}
                     placeholder="例如：济世积分"
                   />
-                  {errors.title ? <p className="mt-1 text-[11.5px] text-brick">{errors.title}</p> : null}
+                  {errors.title ? <p id="title-error" className="mt-1 text-[11.5px] text-brick">{errors.title}</p> : null}
                 </div>
                 <div>
                   <label className="mb-1.5 block text-[12.5px] text-ink-soft" htmlFor="genre">题材</label>
@@ -469,10 +473,12 @@ export default function NewBook() {
                     value={form.genre}
                     maxLength={BOOK_LIMITS.genre.max}
                     disabled={hasCanon}
+                    aria-invalid={Boolean(errors.genre)}
+                    aria-describedby={errors.genre ? 'genre-error' : undefined}
                     onChange={(event) => update({ genre: event.target.value })}
                     placeholder="都市校园·系统流"
                   />
-                  {errors.genre ? <p className="mt-1 text-[11.5px] text-brick">{errors.genre}</p> : null}
+                  {errors.genre ? <p id="genre-error" className="mt-1 text-[11.5px] text-brick">{errors.genre}</p> : null}
                 </div>
               </div>
 
@@ -507,12 +513,14 @@ export default function NewBook() {
                   value={form.topic}
                   maxLength={BOOK_LIMITS.topic.max}
                   disabled={hasCanon}
+                  aria-invalid={Boolean(errors.topic)}
+                  aria-describedby={errors.topic ? 'topic-error' : undefined}
                   onChange={(event) => update({ topic: event.target.value })}
                   placeholder="江海大学大二学生陈默觉醒济世积分系统：只有真实帮助他人才能获得积分，单类奖励上限三次，透支必须付出不可逆的代价。"
                 />
                 <div className="mt-1 flex items-center justify-between">
                   {errors.topic
-                    ? <p className="text-[11.5px] text-brick">{errors.topic}</p>
+                    ? <p id="topic-error" className="text-[11.5px] text-brick">{errors.topic}</p>
                     : <span />}
                   <span className="text-[11px] text-ink-faint">{form.topic.trim().length}/{BOOK_LIMITS.topic.max}</span>
                 </div>
@@ -573,10 +581,12 @@ export default function NewBook() {
                       min={BOOK_LIMITS.totalChapters.min}
                       max={BOOK_LIMITS.totalChapters.max}
                       disabled={hasCanon}
+                      aria-invalid={Boolean(errors.totalChapters)}
+                      aria-describedby={errors.totalChapters ? 'total-chapters-error' : undefined}
                       onChange={(event) => update({ totalChapters: Number(event.target.value) })}
                       onBlur={() => clampField('totalChapters')}
                     />
-                    {errors.totalChapters ? <span className="mt-1 block text-brick">{errors.totalChapters}</span> : null}
+                    {errors.totalChapters ? <span id="total-chapters-error" className="mt-1 block text-brick">{errors.totalChapters}</span> : null}
                   </label>
                   <label className="text-[11.5px] text-ink-faint">
                     每卷章数
@@ -587,10 +597,12 @@ export default function NewBook() {
                       min={BOOK_LIMITS.volumeSize.min}
                       max={BOOK_LIMITS.volumeSize.max}
                       disabled={hasCanon}
+                      aria-invalid={Boolean(errors.volumeSize)}
+                      aria-describedby={errors.volumeSize ? 'volume-size-error' : undefined}
                       onChange={(event) => update({ volumeSize: Number(event.target.value) })}
                       onBlur={() => clampField('volumeSize')}
                     />
-                    {errors.volumeSize ? <span className="mt-1 block text-brick">{errors.volumeSize}</span> : null}
+                    {errors.volumeSize ? <span id="volume-size-error" className="mt-1 block text-brick">{errors.volumeSize}</span> : null}
                   </label>
                   <label className="text-[11.5px] text-ink-faint">
                     每章字数
@@ -602,10 +614,12 @@ export default function NewBook() {
                       max={BOOK_LIMITS.wordsPerChapter.max}
                       step={50}
                       disabled={hasCanon}
+                      aria-invalid={Boolean(errors.wordsPerChapter)}
+                      aria-describedby={errors.wordsPerChapter ? 'words-error' : undefined}
                       onChange={(event) => update({ wordsPerChapter: Number(event.target.value) })}
                       onBlur={() => clampField('wordsPerChapter')}
                     />
-                    {errors.wordsPerChapter ? <span className="mt-1 block text-brick">{errors.wordsPerChapter}</span> : null}
+                    {errors.wordsPerChapter ? <span id="words-error" className="mt-1 block text-brick">{errors.wordsPerChapter}</span> : null}
                   </label>
                 </div>
               </div>
@@ -636,9 +650,9 @@ export default function NewBook() {
                     通常需要 30–90 秒。可以刷新或关闭页面，回来后会继续显示真实进度。
                   </p>
                   <div className="mt-6 h-1 w-full overflow-hidden rounded-full bg-ink/6">
-                    <div className="h-full animate-shimmer rounded-full bg-teal-500/60 bg-[length:200%_100%]" style={{ width: '70%' }} />
+                    <div className="h-full w-full animate-shimmer rounded-full bg-teal-500/50 bg-[length:200%_100%]" />
                   </div>
-                  <p className="mt-4 text-[11.5px] text-ink-faint">当前阶段：{STAGES[animStage]}</p>
+                  <p className="mt-3 text-[11.5px] text-ink-faint">进度来自服务端任务阶段，不以固定百分比估算。</p>
                 </div>
               ) : null}
 
@@ -673,7 +687,7 @@ export default function NewBook() {
                       返回修改
                     </button>
                     <button
-                      onClick={() => { void removeBook(); }}
+                      onClick={requestDelete}
                       disabled={deleting}
                       className="inline-flex h-10 items-center gap-2 rounded-xl border border-brick/25 bg-white px-4 text-[13.5px] text-brick hover:bg-brick/[0.04] disabled:opacity-50"
                     >
@@ -788,6 +802,36 @@ export default function NewBook() {
           </div>
         </aside>
       </div>
+
+      <ConfirmDialog
+        open={confirmAction === 'delete'}
+        title="删除这本书的草稿？"
+        description="草稿、设定卡与已填内容会一起删除，无法恢复；方案额度会立即释放。"
+        confirmLabel="删除草稿"
+        tone="danger"
+        busy={deleting}
+        onConfirm={() => void deleteBookDraft()}
+        onClose={() => {
+          if (!deleting) setConfirmAction(null);
+        }}
+      />
+
+      <ConfirmDialog
+        open={confirmAction === 'leave' || Boolean(pendingHref)}
+        title="离开新建页？"
+        description="已填内容会保存在本地草稿与书架中，下次回来可以继续；正在生成的设定卡不会中断。"
+        confirmLabel="离开"
+        onConfirm={() => {
+          const target = pendingHref ?? '/app';
+          cancelLeave();
+          setConfirmAction(null);
+          navigate(target);
+        }}
+        onClose={() => {
+          cancelLeave();
+          setConfirmAction(null);
+        }}
+      />
     </div>
   );
 }

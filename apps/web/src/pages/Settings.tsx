@@ -59,10 +59,14 @@ export default function Settings() {
 
   const revoke = async () => {
     setBusy(true);
+    setError('');
+    setMessage('');
     try {
       await api.revokeKey();
       await refresh();
       setMessage('已撤销。撤销后生成将进入演示模式。');
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : '撤销失败，请稍后重试');
     } finally {
       setBusy(false);
     }
@@ -191,6 +195,7 @@ export default function Settings() {
             <button
               onClick={save}
               disabled={busy || key.trim().length < 20}
+              title={key.trim().length < 20 ? 'Key 至少需要 20 个字符' : '保存并加密存储'}
               className="inline-flex h-10 items-center gap-2 rounded-xl bg-teal-600 px-4 text-[13px] font-medium text-white transition hover:bg-teal-500 disabled:cursor-not-allowed disabled:opacity-45"
             >
               {busy ? <Loader2 size={14} className="animate-spin" /> : null}
@@ -282,6 +287,9 @@ export default function Settings() {
             <div className="flex justify-between"><dt className="text-ink-faint">近 30 天调用</dt><dd>{formatNumber(user?.usage.calls ?? 0)} 次</dd></div>
             <div className="flex justify-between"><dt className="text-ink-faint">输出字符</dt><dd>{formatNumber(user?.usage.outputChars ?? 0)}</dd></div>
           </dl>
+          <p className="mt-2 text-[11px] leading-relaxed text-ink-faint">
+            用量口径：近 30 天调用为生成/改写成功请求数；输出字符按模型返回内容计，不含失败重试。
+          </p>
           {mailState ? <p className="mt-2 text-[11.5px] leading-relaxed text-ink-faint">{mailState}</p> : null}
           <button onClick={() => void logout()} className="mt-4 text-[12.5px] text-ink-soft hover:text-brick">退出登录</button>
         </div>
@@ -293,6 +301,7 @@ export default function Settings() {
             <li>导出为标准 TXT，不加水印、不做二次分发。</li>
             <li>删除书籍会级联删除章节与版本，不可恢复。</li>
             <li>可随时导出全部数据（JSON），或注销账号并删除全部内容。</li>
+            <li>发票：支付后可在下方「订单与账单」查看订单号；如需发票，请凭订单号后 8 位联系平台运营。</li>
           </ul>
           <div className="mt-4 flex flex-wrap gap-2">
             <a

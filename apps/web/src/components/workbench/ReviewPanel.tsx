@@ -39,6 +39,7 @@ export function ReviewPanel({
 }) {
   const [tab, setTab] = useState<'review' | 'metrics' | 'memory'>('review');
   const [feedback, setFeedback] = useState<'useful' | 'useless' | null>(null);
+  const [feedbackError, setFeedbackError] = useState('');
   const qc = chapter.qc;
   const review = chapter.review;
 
@@ -50,6 +51,16 @@ export function ReviewPanel({
   ], [qc, chapter.wordCount]);
 
   const dimensions = Object.entries(review?.dimensions ?? {});
+
+  const sendFeedback = async (value: 'useful' | 'useless') => {
+    setFeedbackError('');
+    try {
+      await api.feedback(chapter.id, value);
+      setFeedback(value);
+    } catch {
+      setFeedbackError('反馈提交失败，请稍后重试');
+    }
+  };
 
   return (
     <aside className="flex h-full w-full shrink-0 flex-col border-l border-ink/8 bg-white/60 lg:w-[380px]">
@@ -164,7 +175,7 @@ export function ReviewPanel({
               <p className="text-[11.5px] text-ink-faint">这一章对你有用吗？</p>
               <div className="mt-2 flex items-center gap-2">
                 <button
-                  onClick={async () => { setFeedback('useful'); await api.feedback(chapter.id, 'useful'); }}
+                  onClick={() => void sendFeedback('useful')}
                   className={cn(
                     'inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11.5px] transition',
                     feedback === 'useful' ? 'border-moss/30 bg-moss/10 text-moss' : 'border-ink/10 text-ink-soft hover:border-ink/20',
@@ -173,7 +184,7 @@ export function ReviewPanel({
                   <ThumbsUp size={12} /> 有用
                 </button>
                 <button
-                  onClick={async () => { setFeedback('useless'); await api.feedback(chapter.id, 'useless'); }}
+                  onClick={() => void sendFeedback('useless')}
                   className={cn(
                     'inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11.5px] transition',
                     feedback === 'useless' ? 'border-brick/30 bg-brick/10 text-brick' : 'border-ink/10 text-ink-soft hover:border-ink/20',
@@ -182,6 +193,7 @@ export function ReviewPanel({
                   <ThumbsDown size={12} /> 需要改
                 </button>
               </div>
+              {feedbackError ? <p className="mt-2 text-[11px] text-brick">{feedbackError}</p> : null}
             </div>
           </>
         ) : tab === 'metrics' ? (

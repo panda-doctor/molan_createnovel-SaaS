@@ -1,5 +1,6 @@
-import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
-import { BookOpen, LogOut, PenLine, Settings as SettingsIcon } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { BookOpen, LogOut, Menu, PenLine, Settings as SettingsIcon, X } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
 import { cn } from '../lib/format';
 import { EmailVerificationBanner } from './EmailVerificationBanner';
@@ -14,6 +15,12 @@ const links = [
 export function AppShell() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
+  const [menuOpen, setMenuOpen] = useState(false);
+
+  useEffect(() => {
+    setMenuOpen(false);
+  }, [location.pathname]);
 
   return (
     <div className="min-h-screen">
@@ -26,7 +33,16 @@ export function AppShell() {
             <span className="text-[15px] font-semibold tracking-[0.08em]">墨阑</span>
           </Link>
 
-          <nav className="flex items-center gap-1">
+          <button
+            onClick={() => setMenuOpen((value) => !value)}
+            aria-label={menuOpen ? '关闭菜单' : '打开菜单'}
+            aria-expanded={menuOpen}
+            className="rounded-lg p-2 text-ink-soft transition hover:bg-ink/5 hover:text-ink md:hidden"
+          >
+            {menuOpen ? <X size={18} /> : <Menu size={18} />}
+          </button>
+
+          <nav className="hidden items-center gap-1 md:flex">
             {links.map(({ to, label, icon: Icon, end }) => (
               <NavLink
                 key={to}
@@ -66,6 +82,38 @@ export function AppShell() {
             </div>
           </div>
         </div>
+
+        {menuOpen ? (
+          <div className="absolute inset-x-0 top-16 border-b border-ink/8 bg-paper/95 px-4 py-3 shadow-lift backdrop-blur-md md:hidden">
+            <nav className="flex flex-col gap-1">
+              {links.map(({ to, label, icon: Icon, end }) => (
+                <NavLink
+                  key={to}
+                  to={to}
+                  end={end}
+                  onClick={() => setMenuOpen(false)}
+                  className={({ isActive }) => cn(
+                    'flex items-center gap-2 rounded-lg px-3 py-2.5 text-[13.5px] transition',
+                    isActive ? 'bg-teal-600/8 text-teal-700' : 'text-ink-soft hover:bg-ink/5 hover:text-ink',
+                  )}
+                >
+                  <Icon size={15} />
+                  {label}
+                </NavLink>
+              ))}
+              <button
+                onClick={async () => {
+                  setMenuOpen(false);
+                  await logout();
+                  navigate('/login');
+                }}
+                className="flex items-center gap-2 rounded-lg px-3 py-2.5 text-left text-[13.5px] text-ink-soft transition hover:bg-ink/5 hover:text-ink"
+              >
+                <LogOut size={15} /> 退出登录
+              </button>
+            </nav>
+          </div>
+        ) : null}
       </header>
 
       <main className="pt-16">

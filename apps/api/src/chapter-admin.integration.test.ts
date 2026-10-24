@@ -179,12 +179,14 @@ describe('卷蓝图编辑', () => {
     expect(res.body.error).toBe('invalid_input');
   });
 
-  it('未生成的卷返回 404', async () => {
+  it('未生成的卷会创建空蓝图', async () => {
     const res = await call(`/books/${bookId}/volumes/9`, {
       method: 'PATCH',
-      body: JSON.stringify({ theme: '不存在的卷' }),
+      body: JSON.stringify({ theme: '预创建的卷' }),
     });
-    expect(res.status).toBe(404);
+    expect(res.status).toBe(200);
+    expect(res.body.volume.volumeIndex).toBe(9);
+    expect(res.body.volume.theme).toBe('预创建的卷');
   });
 });
 

@@ -1,4 +1,6 @@
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { ChevronRight } from 'lucide-react';
 import type { BookDetail } from '../../lib/types';
 import { cn, statusMeta } from '../../lib/format';
 
@@ -11,9 +13,26 @@ export function ChapterTree({
   currentId: string;
   onNavigate?: () => void;
 }) {
+  const [openVolumes, setOpenVolumes] = useState<Set<number>>(new Set());
+
+  useEffect(() => {
+    const current = book?.chapters.find((chapter) => chapter.id === currentId);
+    const first = current?.volumeIndex ?? book?.chapters[0]?.volumeIndex;
+    setOpenVolumes(first ? new Set([first]) : new Set());
+  }, [book?.id, currentId]);
+
   if (!book) {
     return <aside className="h-full w-full shrink-0 border-r border-ink/8 bg-paper/70 lg:w-[268px]" />;
   }
+
+  const toggleVolume = (volumeIndex: number) => {
+    setOpenVolumes((previous) => {
+      const next = new Set(previous);
+      if (next.has(volumeIndex)) next.delete(volumeIndex);
+      else next.add(volumeIndex);
+      return next;
+    });
+  };
 
   const groups = new Map<number, BookDetail['chapters']>();
   for (const chapter of book.chapters) {
@@ -34,12 +53,20 @@ export function ChapterTree({
       </div>
 
       <div className="flex-1 overflow-auto px-2 py-3">
-        {Array.from(groups.entries()).map(([volumeIndex, chapters]) => (
+        {Array.from(groups.entries()).map(([volumeIndex, chapters]) => {
+          const isOpen = openVolumes.has(volumeIndex);
+          return (
           <div key={volumeIndex} className="mb-3">
-            <p className="px-2 pb-1.5 text-[10.5px] uppercase tracking-[0.18em] text-ink-faint">
+            <button
+              onClick={() => toggleVolume(volumeIndex)}
+              aria-expanded={isOpen}
+              className="flex w-full items-center gap-1 px-2 pb-1.5 text-left text-[10.5px] uppercase tracking-[0.18em] text-ink-faint transition hover:text-ink-soft"
+            >
+              <ChevronRight size={11} className={isOpen ? 'rotate-90 transition' : 'transition'} />
               第 {volumeIndex} 卷
-            </p>
-            {chapters.map((chapter) => {
+              <span className="ml-auto normal-case tracking-normal">{chapters.length} 章</span>
+            </button>
+            {isOpen ? chapters.map((chapter) => {
               const active = chapter.id === currentId;
               const meta = statusMeta(chapter.status);
               return (
@@ -58,9 +85,10 @@ export function ChapterTree({
                   {chapter.status === 'needs_review' ? <span className="text-[10px] text-clay">待审</span> : null}
                 </Link>
               );
-            })}
+            }) : null}
           </div>
-        ))}
+          );
+        })}
       </div>
     </aside>
   );

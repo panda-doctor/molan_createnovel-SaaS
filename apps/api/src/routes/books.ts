@@ -410,12 +410,9 @@ booksRouter.patch('/:id/volumes/:volumeIndex', asyncHandler(async (req, res) => 
     return;
   }
 
-  const volume = one<{ id: string; title: string; theme: string; cliffhanger: string; chapter_plan: string }>(
-    'SELECT id, title, theme, cliffhanger, chapter_plan FROM volumes WHERE book_id = ? AND volume_index = ?',
-    book.id, volumeIndex,
-  );
-  if (!volume) {
-    res.status(404).json({ error: 'not_found', message: '该卷尚无蓝图，请先生成该卷' });
+  const totalVolumes = Math.ceil(book.total_chapters / book.volume_size);
+  if (volumeIndex > totalVolumes) {
+    res.status(400).json({ error: 'invalid_input', message: `卷号超出范围（共 ${totalVolumes} 卷）` });
     return;
   }
 
@@ -428,6 +425,26 @@ booksRouter.patch('/:id/volumes/:volumeIndex', asyncHandler(async (req, res) => 
   if (!parsed.success) {
     res.status(400).json({ error: 'invalid_input', message: parsed.error.issues[0].message });
     return;
+  }
+
+  // 允许在首次生成前创建空蓝图，避免只能先生成正文再校对结构
+  let volume = one<{ id: string; title: string; theme: string; cliffhanger: string; chapter_plan: string }>(
+    'SELECT id, title, theme, cliffhanger, chapter_plan FROM volumes WHERE book_id = ? AND volume_index = ?',
+    book.id, volumeIndex,
+  );
+  if (!volume) {
+    exec(
+      `INSERT INTO volumes (id, book_id, volume_index, title, theme, cliffhanger, chapter_plan, status)
+       VALUES (?, ?, ?, ?, ?, ?, '{}', 'planned')`,
+      uid(), book.id, volumeIndex,
+      parsed.data.title ?? `第 ${volumeIndex} 卷`,
+      parsed.data.theme ?? '',
+      parsed.data.cliffhanger ?? '',
+    );
+    volume = one<{ id: string; title: string; theme: string; cliffhanger: string; chapter_plan: string }>(
+      'SELECT id, title, theme, cliffhanger, chapter_plan FROM volumes WHERE book_id = ? AND volume_index = ?',
+      book.id, volumeIndex,
+    )!;
   }
 
   const start = (volumeIndex - 1) * book.volume_size + 1;

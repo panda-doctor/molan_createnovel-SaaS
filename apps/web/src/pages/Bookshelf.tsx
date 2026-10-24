@@ -6,6 +6,7 @@ import type { BookSummary } from '../lib/types';
 import { PLATFORM_LABEL, cn, formatWords, percent, timeAgo } from '../lib/format';
 import { ProgressRing } from '../components/ui/ProgressRing';
 import { PageError, PageLoading } from '../components/ui/PageState';
+import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { UpgradeDialog } from '../components/billing/UpgradeDialog';
 import { useAuth } from '../hooks/useAuth';
 
@@ -23,6 +24,8 @@ export default function Bookshelf() {
   const [loadError, setLoadError] = useState('');
   const [error, setError] = useState('');
   const [upgradeOpen, setUpgradeOpen] = useState(false);
+  const [draftToDelete, setDraftToDelete] = useState<BookSummary | null>(null);
+  const [deletingDraft, setDeletingDraft] = useState(false);
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<'updated' | 'progress' | 'review'>('updated');
 
@@ -44,14 +47,19 @@ export default function Bookshelf() {
   }, [loadBooks]);
 
   /** 删除未完成草稿：立即释放方案额度，书架与 user.bookCount 同步刷新。 */
-  const removeDraft = async (id: string, title: string) => {
-    if (!window.confirm(`删除《${title}》的草稿？删除后无法恢复。`)) return;
+  const removeDraft = async (book: BookSummary) => {
+    setDeletingDraft(true);
+    setError('');
     try {
-      await api.deleteBook(id);
-      setBooks((previous) => (previous ?? []).filter((book) => book.id !== id));
+      await api.deleteBook(book.id);
+      setBooks((previous) => (previous ?? []).filter((item) => item.id !== book.id));
+      setDraftToDelete(null);
       await refresh();
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : '删除失败，请稍后重试');
+      setDraftToDelete(null);
+    } finally {
+      setDeletingDraft(false);
     }
   };
 
@@ -261,7 +269,7 @@ export default function Bookshelf() {
                       继续设定
                     </Link>
                     <button
-                      onClick={() => { void removeDraft(book.id, book.title); }}
+                      onClick={() => setDraftToDelete(book)}
                       className="inline-flex h-8 items-center rounded-lg border border-ink/12 bg-white px-3 text-[12.5px] text-ink-soft transition hover:border-brick/30 hover:text-brick"
                     >
                       删除草稿
@@ -294,6 +302,19 @@ export default function Bookshelf() {
           ) : null}
         </div>
       )}
+
+      <ConfirmDialog
+        open={Boolean(draftToDelete)}
+        title={draftToDelete ? `删除《${draftToDelete.title}》草稿？` : '删除草稿'}
+        description="删除后这本书的设定与已填内容无法恢复，方案额度会立即释放。"
+        confirmLabel="删除草稿"
+        tone="danger"
+        busy={deletingDraft}
+        onConfirm={() => {
+          if (draftToDelete) void removeDraft(draftToDelete);
+        }}
+        onClose={() => setDraftToDelete(null)}
+      />
 
       <UpgradeDialog
         open={upgradeOpen}
