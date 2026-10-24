@@ -3,19 +3,12 @@ import { Link } from 'react-router-dom';
 import { ArrowUpRight, BookPlus, Plus, Search } from 'lucide-react';
 import { ApiError, api } from '../lib/api';
 import type { BookSummary } from '../lib/types';
-import { PLATFORM_LABEL, cn, formatWords, percent, timeAgo } from '../lib/format';
+import { PLATFORM_LABEL, cn, coverGradient, formatWords, percent, timeAgo } from '../lib/format';
 import { ProgressRing } from '../components/ui/ProgressRing';
 import { PageError, PageLoading } from '../components/ui/PageState';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { UpgradeDialog } from '../components/billing/UpgradeDialog';
 import { useAuth } from '../hooks/useAuth';
-
-const GRADIENTS = [
-  'from-[#1B4B5A] via-[#2A6B7C] to-[#3E8C9E]',
-  'from-[#2E3A32] via-[#3F5A47] to-[#6B8A6E]',
-  'from-[#4A3428] via-[#6E4B33] to-[#A9773F]',
-  'from-[#2C2F45] via-[#444A6B] to-[#6E759E]',
-];
 
 export default function Bookshelf() {
   const { user, refresh } = useAuth();
@@ -63,8 +56,13 @@ export default function Bookshelf() {
     }
   };
 
-  const bookLimit = user?.limits?.books ?? (user?.plan === 'trial' ? 1 : 99);
+  // 限额的唯一事实源在服务端（apps/api/src/plans.ts）；前端不复制常量，
+  // 拿不到 limits 时不猜数字，交给服务端在建书时裁决。
+  const bookLimit = user?.limits?.books ?? Number.POSITIVE_INFINITY;
   const canCreate = !user?.trialExpired && (user?.bookCount ?? 0) < bookLimit;
+  const limitHint = Number.isFinite(bookLimit)
+    ? `当前方案最多 ${bookLimit} 本书，升级或删除旧书后可继续新建`
+    : '升级或删除旧书后可继续新建';
 
   const summary = useMemo(() => {
     const items = books ?? [];
@@ -112,7 +110,7 @@ export default function Bookshelf() {
         ) : (
           <button
             onClick={() => setUpgradeOpen(true)}
-            title={user?.trialExpired ? '免费试用已结束' : `当前方案最多 ${bookLimit} 本书，升级或删除旧书后可继续新建`}
+            title={user?.trialExpired ? '免费试用已结束' : limitHint}
             className="inline-flex h-10 items-center gap-2 rounded-xl bg-teal-600 px-4 text-[13.5px] font-medium text-white transition hover:bg-teal-500"
           >
             <Plus size={15} />
@@ -207,7 +205,7 @@ export default function Bookshelf() {
 
             const cover = (
               <>
-                <div className={cn('relative flex aspect-[4/3] flex-col justify-between overflow-hidden rounded-xl bg-linear-to-br p-5 text-paper', GRADIENTS[index % GRADIENTS.length])}>
+                <div className={cn('relative flex aspect-[4/3] flex-col justify-between overflow-hidden rounded-xl bg-linear-to-br p-5 text-paper', coverGradient(book.id))}>
                   <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_80%_0%,rgba(255,255,255,0.28),transparent_55%)]" />
                   <div className="flex items-start justify-between">
                     <span className="rounded-full border border-paper/25 px-2 py-0.5 text-[10.5px] tracking-wider">

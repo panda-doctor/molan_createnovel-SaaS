@@ -641,6 +641,23 @@ export default function BookDetailPage() {
             </button>
           </div>
 
+          <div className="surface p-5">
+            <p className="label">记忆总览</p>
+            <p className="mt-2.5 text-[12.5px] leading-relaxed text-ink-soft">
+              逐章查看摘要与「待更新」状态。摘要会注入后续 3 章的提示词，发现某章漂了可直接跳去修正。
+            </p>
+            {book.progress.chapters > 0 ? (
+              <Link
+                to={`/app/books/${book.id}/memory`}
+                className="mt-4 flex h-8 w-full items-center justify-center gap-1.5 rounded-lg border border-ink/12 bg-white/70 text-[12px] text-ink-soft transition hover:border-teal-500/40"
+              >
+                查看全书摘要 <ChevronRight size={13} />
+              </Link>
+            ) : (
+              <p className="mt-3 text-[11.5px] text-ink-faint">还没有章节；生成第一章后这里会汇总全书记忆。</p>
+            )}
+          </div>
+
           <div className="rounded-2xl border border-teal-600/20 bg-teal-600/[0.04] p-5">
             <p className="text-[12.5px] font-medium text-teal-800">触发提示</p>
             <p className="mt-2 text-[12px] leading-relaxed text-ink-soft">

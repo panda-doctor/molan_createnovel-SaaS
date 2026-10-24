@@ -66,3 +66,19 @@ export function percent(value: number, total: number): number {
   if (!total) return 0;
   return Math.min(100, Math.round((value / total) * 100));
 }
+
+/** 书架封面配色。按书 id 稳定取色：切换排序/搜索时同一本书不会变色。 */
+const COVER_GRADIENTS = [
+  'from-[#1B4B5A] via-[#2A6B7C] to-[#3E8C9E]',
+  'from-[#2E3A32] via-[#3F5A47] to-[#6B8A6E]',
+  'from-[#4A3428] via-[#6E4B33] to-[#A9773F]',
+  'from-[#2C2F45] via-[#444A6B] to-[#6E759E]',
+] as const;
+
+export function coverGradient(seed: string): string {
+  let hash = 0;
+  for (let index = 0; index < seed.length; index += 1) {
+    hash = (hash * 31 + seed.charCodeAt(index)) >>> 0;
+  }
+  return COVER_GRADIENTS[hash % COVER_GRADIENTS.length];
+}

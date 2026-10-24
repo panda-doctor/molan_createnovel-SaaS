@@ -356,3 +356,23 @@ export interface Notification {
   read: number;
   created_at: string;
 }
+
+/** 全书记忆总览（GET /books/:id/memory）：只含摘要相关字段，不含正文。 */
+export interface BookMemoryChapter {
+  id: string;
+  chapterIndex: number;
+  volumeIndex: number;
+  title: string;
+  summary: string;
+  summaryStale: boolean;
+  updatedAt: string;
+}
+
+export interface BookMemory {
+  bookId: string;
+  title: string;
+  totalChapters: number;
+  volumeSize: number;
+  totals: { chapters: number; stale: number; empty: number };
+  chapters: BookMemoryChapter[];
+}

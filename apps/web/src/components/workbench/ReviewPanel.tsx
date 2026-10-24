@@ -1,8 +1,11 @@
-import { useMemo, useState } from 'react';
-import { AlertTriangle, Check, RefreshCw, ThumbsDown, ThumbsUp, X } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { AlertTriangle, Check, Pencil, RefreshCw, ThumbsDown, ThumbsUp, X } from 'lucide-react';
 import type { ChapterDetail, ReviewIssue } from '../../lib/types';
 import { cn } from '../../lib/format';
-import { api } from '../../lib/api';
+import { api, errorText } from '../../lib/api';
+
+/** 与服务端 zod 校验保持一致：摘要 1–600 字。 */
+const SUMMARY_MAX = 600;
 
 const SEVERITY_STYLE: Record<string, string> = {
   P0: 'border-brick/25 bg-brick/[0.07] text-brick',
@@ -30,18 +33,55 @@ export function ReviewPanel({
   chapter,
   summaryRefreshing = false,
   onRefreshSummary,
+  onSaveSummary,
   onLocate,
 }: {
   chapter: ChapterDetail;
   summaryRefreshing?: boolean;
   onRefreshSummary?: () => void;
+  /** 人工编辑摘要；返回是否保存成功（失败时父组件已给出提示）。 */
+  onSaveSummary?: (summary: string) => Promise<boolean>;
   onLocate: (text: string) => void;
 }) {
   const [tab, setTab] = useState<'review' | 'metrics' | 'memory'>('review');
   const [feedback, setFeedback] = useState<'useful' | 'useless' | null>(null);
   const [feedbackError, setFeedbackError] = useState('');
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState('');
+  const [savingSummary, setSavingSummary] = useState(false);
+  const [editError, setEditError] = useState('');
   const qc = chapter.qc;
   const review = chapter.review;
+
+  // 切换章节时丢弃未保存的摘要编辑，避免把上一章的措辞写到下一章
+  useEffect(() => {
+    setEditing(false);
+    setDraft('');
+    setEditError('');
+  }, [chapter.id]);
+
+  const startEdit = () => {
+    setDraft(chapter.summary);
+    setEditError('');
+    setEditing(true);
+  };
+
+  const submitSummary = async () => {
+    const value = draft.trim();
+    if (!value) { setEditError('摘要不能为空'); return; }
+    if (value.length > SUMMARY_MAX) { setEditError(`摘要不超过 ${SUMMARY_MAX} 字`); return; }
+    if (!onSaveSummary) return;
+    setSavingSummary(true);
+    setEditError('');
+    const saved = await onSaveSummary(value);
+    setSavingSummary(false);
+    if (saved) {
+      setEditing(false);
+      setDraft('');
+    } else {
+      setEditError('保存失败，请稍后重试；若提示冲突请先载入最新版本');
+    }
+  };
 
   const checks = useMemo(() => [
     { label: '字数', value: `${qc?.wordCount ?? chapter.wordCount}`, pass: (qc?.wordCount ?? 0) >= 1800 && (qc?.wordCount ?? 0) <= 2800, rule: '1800–2800' },
@@ -57,8 +97,8 @@ export function ReviewPanel({
     try {
       await api.feedback(chapter.id, value);
       setFeedback(value);
-    } catch {
-      setFeedbackError('反馈提交失败，请稍后重试');
+    } catch (caught) {
+      setFeedbackError(errorText(caught, '反馈提交失败，请稍后重试'));
     }
   };
 
@@ -256,16 +296,60 @@ export function ReviewPanel({
               {chapter.summary || '暂无摘要。首次生成或手动刷新后会写入。'}
             </p>
             <p className="text-[11px] leading-relaxed text-ink-faint">
-              这段摘要会注入后续 3 章的提示词。人工改稿后系统自动重算；仍显示待更新时可手动刷新。
+              这段摘要会注入后续 3 章的提示词。人工改稿后系统自动重算；措辞不对可直接编辑。
             </p>
-            <button
-              onClick={onRefreshSummary}
-              disabled={summaryRefreshing || !onRefreshSummary}
-              className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-lg border border-ink/12 bg-white/70 text-[12px] text-ink-soft transition hover:border-teal-500/40 disabled:opacity-50"
-            >
-              <RefreshCw size={12} className={summaryRefreshing ? 'animate-spin' : ''} />
-              {summaryRefreshing ? '重算中' : '刷新记忆'}
-            </button>
+
+            {editing ? (
+              <>
+                <textarea
+                  value={draft}
+                  onChange={(event) => { setDraft(event.target.value); setEditError(''); }}
+                  aria-label="编辑章节摘要"
+                  className="min-h-[160px] w-full resize-y rounded-xl border border-teal-600/30 bg-white px-3 py-3 text-[12px] leading-relaxed text-ink outline-hidden focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-500/35"
+                />
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className={cn('tabular-nums', draft.trim().length > SUMMARY_MAX ? 'text-brick' : 'text-ink-faint')}>
+                    {draft.trim().length} / {SUMMARY_MAX}
+                  </span>
+                  <span className="text-ink-faint">保存后立即用于后续章节</span>
+                </div>
+                {editError ? <p className="text-[11px] text-brick">{editError}</p> : null}
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => void submitSummary()}
+                    disabled={savingSummary || !draft.trim() || draft.trim().length > SUMMARY_MAX}
+                    className="inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-lg bg-teal-600 text-[12px] font-medium text-white transition hover:bg-teal-500 disabled:opacity-50"
+                  >
+                    {savingSummary ? '保存中' : '保存摘要'}
+                  </button>
+                  <button
+                    onClick={() => { setEditing(false); setDraft(''); setEditError(''); }}
+                    disabled={savingSummary}
+                    className="inline-flex h-8 items-center justify-center rounded-lg border border-ink/12 bg-white/70 px-3 text-[12px] text-ink-soft transition hover:border-ink/20 disabled:opacity-50"
+                  >
+                    取消
+                  </button>
+                </div>
+              </>
+            ) : (
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={startEdit}
+                  disabled={!onSaveSummary}
+                  className="inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-lg border border-ink/12 bg-white/70 text-[12px] text-ink-soft transition hover:border-teal-500/40 disabled:opacity-50"
+                >
+                  <Pencil size={12} /> 编辑摘要
+                </button>
+                <button
+                  onClick={onRefreshSummary}
+                  disabled={summaryRefreshing || !onRefreshSummary}
+                  className="inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-lg border border-ink/12 bg-white/70 text-[12px] text-ink-soft transition hover:border-teal-500/40 disabled:opacity-50"
+                >
+                  <RefreshCw size={12} className={summaryRefreshing ? 'animate-spin' : ''} />
+                  {summaryRefreshing ? '重算中' : '刷新记忆'}
+                </button>
+              </div>
+            )}
           </div>
         )}
       </div>

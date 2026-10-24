@@ -21,10 +21,11 @@ export default defineConfig({
     sourcemap: false,
     rollupOptions: {
       output: {
-        // Vite 8（Rolldown 内核）不再支持对象形式的 manualChunks，只能用函数按模块路径分包
+        // Vite 8（Rolldown 内核）不再支持对象形式的 manualChunks，只能用函数按模块路径分包。
+        // 图表库不做手动分包：recharts 只被懒加载的 MetricsPage 引用，
+        // 强制拆成 charts chunk 反而会被入口 modulepreload，首屏白下 377 KB。
         manualChunks(id: string) {
           if (!id.includes('node_modules')) return undefined;
-          if (/[\\/]node_modules[\\/](recharts|d3-[^\\/]+|victory-vendor)[\\/]/.test(id)) return 'charts';
           if (/[\\/]node_modules[\\/](react|react-dom|react-router|react-router-dom|scheduler)[\\/]/.test(id)) return 'react';
           return undefined;
         },

@@ -1,13 +1,11 @@
+import { Suspense, lazy, type ReactNode } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './hooks/useAuth';
 import { AppShell } from './components/AppShell';
+import { PageLoading } from './components/ui/PageState';
 import Landing from './pages/Landing';
 import AuthPage from './pages/AuthPage';
 import Bookshelf from './pages/Bookshelf';
-import NewBook from './pages/NewBook';
-import BookDetailPage from './pages/BookDetailPage';
-import Workbench from './pages/Workbench';
-import MetricsPage from './pages/MetricsPage';
 import Settings from './pages/Settings';
 import CompliancePage from './pages/CompliancePage';
 import ForgotPassword from './pages/ForgotPassword';
@@ -16,7 +14,14 @@ import VerifyEmail from './pages/VerifyEmail';
 import NotFound from './pages/NotFound';
 import { LegalPage } from './pages/LegalPage';
 
-function Protected({ children }: { children: React.ReactNode }) {
+// 重页面按路由懒加载：书架首屏不必再下载建书向导 / 工作台 / 图表库的代码
+const NewBook = lazy(() => import('./pages/NewBook'));
+const BookDetailPage = lazy(() => import('./pages/BookDetailPage'));
+const Workbench = lazy(() => import('./pages/Workbench'));
+const MetricsPage = lazy(() => import('./pages/MetricsPage'));
+const MemoryPage = lazy(() => import('./pages/MemoryPage'));
+
+function Protected({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth();
   const location = useLocation();
   if (loading) {
@@ -44,6 +49,7 @@ function Protected({ children }: { children: React.ReactNode }) {
 export default function App() {
   return (
     <AuthProvider>
+      <Suspense fallback={<div className="mx-auto max-w-6xl px-6 py-10"><PageLoading label="正在打开页面" /></div>}>
       <Routes>
         <Route path="/" element={<Landing />} />
         <Route path="/login" element={<AuthPage mode="login" />} />
@@ -66,6 +72,7 @@ export default function App() {
           <Route path="books/new" element={<NewBook />} />
           <Route path="books/:id" element={<BookDetailPage />} />
           <Route path="books/:id/metrics" element={<MetricsPage />} />
+          <Route path="books/:id/memory" element={<MemoryPage />} />
           <Route path="chapters/:id" element={<Workbench />} />
           <Route path="settings" element={<Settings />} />
           <Route path="compliance" element={<CompliancePage />} />
@@ -73,6 +80,7 @@ export default function App() {
         </Route>
         <Route path="*" element={<NotFound />} />
       </Routes>
+      </Suspense>
     </AuthProvider>
   );
 }

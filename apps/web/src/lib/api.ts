@@ -1,6 +1,6 @@
 import type {
-  BillingOrder, BillingPlansResponse, BookDetail, BookSummary, ChapterDetail, CreateBookResult, Job, MetricsResponse,
-  Notification, PaidPlanId, PlanBookResult, User, VersionItem,
+  BillingOrder, BillingPlansResponse, BookDetail, BookMemory, BookSummary, ChapterDetail, CreateBookResult, Job,
+  MetricsResponse, Notification, PaidPlanId, PlanBookResult, User, VersionItem,
 } from './types';
 
 export class ApiError extends Error {
@@ -18,12 +18,36 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * 统一的错误文案：HTTP 错误用服务端 message，其余（网络/未知）用中文兜底。
+ * 避免把 "Failed to fetch" 这类英文原文直接渲染给作者。
+ */
+export function errorText(caught: unknown, fallback: string): string {
+  if (caught instanceof ApiError && caught.message) return caught.message;
+  return fallback;
+}
+
+/** 请求超时：断网或休眠唤醒后不让页面无限停在加载态。 */
+const REQUEST_TIMEOUT_MS = 20_000;
+
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const response = await fetch(`/api${path}`, {
-    credentials: 'include',
-    headers: { 'Content-Type': 'application/json', ...(options.headers ?? {}) },
-    ...options,
-  });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  let response: Response;
+  try {
+    response = await fetch(`/api${path}`, {
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json', ...(options.headers ?? {}) },
+      ...options,
+      signal: options.signal ?? controller.signal,
+    });
+  } catch (caught) {
+    // 网络层失败统一成 ApiError(status=0)，调用方的三态与文案不用各自特判
+    const aborted = (caught as Error)?.name === 'AbortError';
+    throw new ApiError(0, aborted ? '请求超时，请检查网络后重试' : '网络连接失败，请检查网络后重试');
+  } finally {
+    clearTimeout(timer);
+  }
   const isJson = response.headers.get('content-type')?.includes('application/json');
   const payload = isJson ? await response.json() : await response.text();
   if (!response.ok) {
@@ -80,6 +104,7 @@ export const api = {
     ),
   deleteBook: (id: string) => request<{ ok: boolean }>(`/books/${id}`, { method: 'DELETE' }),
   metrics: (id: string) => request<MetricsResponse>(`/books/${id}/metrics`),
+  bookMemory: (id: string) => request<BookMemory>(`/books/${id}/memory`),
 
   chapter: (id: string) => request<ChapterDetail>(`/chapters/${id}`),
   // updatedAt 是乐观锁基线：不传表示强制覆盖，传了但服务端已变化会返回 409
@@ -97,6 +122,12 @@ export const api = {
     }),
   refreshSummary: (id: string) =>
     request<{ ok: boolean; summary: string; summaryStale: boolean }>(`/chapters/${id}/summary`, { method: 'POST' }),
+  /** 人工编辑摘要：带 updatedAt 基线做乐观锁，冲突返回 409。 */
+  updateSummary: (id: string, summary: string, updatedAt?: string) =>
+    request<{ ok: boolean; summary: string; summaryStale: boolean; updatedAt: string }>(`/chapters/${id}/summary`, {
+      method: 'PATCH',
+      body: JSON.stringify({ summary, ...(updatedAt ? { updatedAt } : {}) }),
+    }),
   versions: (id: string) => request<VersionItem[]>(`/chapters/${id}/versions`),
   version: (id: string, no: number) =>
     request<{ version_no: number; content: string }>(`/chapters/${id}/versions/${no}`),

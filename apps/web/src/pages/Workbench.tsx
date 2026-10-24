@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, Check, GitCompare, ListTree, MessageSquareText, RefreshCw, Save, Sparkles, Undo2, X } from 'lucide-react';
-import { ApiError, api } from '../lib/api';
+import { ApiError, api, errorText } from '../lib/api';
 import { useAuth } from '../hooks/useAuth';
 import type { BookDetail, ChapterDetail } from '../lib/types';
 import { cn, statusMeta } from '../lib/format';
@@ -193,7 +193,7 @@ export default function Workbench() {
       if (caught instanceof ApiError && caught.status === 409) {
         setConflict(caught.message);
       } else {
-        setError(String((caught as Error).message));
+        setError(errorText(caught, '保存失败，请稍后重试'));
       }
       return false;
     } finally {
@@ -316,7 +316,7 @@ export default function Workbench() {
       setSavedAt(null);
       setSelection({ start: 0, end: 0, text: '' });
     } catch (caught) {
-      setError(String((caught as Error).message));
+      setError(errorText(caught, '载入最新版本失败，请稍后重试'));
     }
   };
 
@@ -327,9 +327,32 @@ export default function Workbench() {
       const result = await api.refreshSummary(chapter.id);
       setChapter((prev) => (prev ? { ...prev, summary: result.summary, summaryStale: result.summaryStale } : prev));
     } catch (caught) {
-      setError(String((caught as Error).message));
+      setError(errorText(caught, '摘要重算失败，请稍后重试'));
     } finally {
       setSummaryRefreshing(false);
+    }
+  };
+
+  /**
+   * 人工编辑摘要：与正文保存同一套乐观锁（带 updatedAt 基线）。
+   * 成功后直接回填并清 stale —— 后端已把 summary_stale 置 0，无需再走后台重算轮询。
+   */
+  const saveSummary = async (next: string): Promise<boolean> => {
+    if (!chapter) return false;
+    try {
+      const result = await api.updateSummary(chapter.id, next, chapter.updatedAt);
+      setChapter((prev) => (prev
+        ? { ...prev, summary: result.summary, summaryStale: result.summaryStale, updatedAt: result.updatedAt }
+        : prev));
+      setError('');
+      return true;
+    } catch (caught) {
+      if (caught instanceof ApiError && caught.status === 409) {
+        setConflict(caught.message);
+        return false;
+      }
+      setError(errorText(caught, '摘要保存失败，请稍后重试'));
+      return false;
     }
   };
 
@@ -548,6 +571,7 @@ export default function Workbench() {
           chapter={chapter}
           summaryRefreshing={summaryRefreshing}
           onRefreshSummary={() => void refreshSummary()}
+          onSaveSummary={saveSummary}
           onLocate={(text) => {
             const index = content.indexOf(text);
             if (index >= 0) {
@@ -610,6 +634,7 @@ export default function Workbench() {
                 chapter={chapter}
                 summaryRefreshing={summaryRefreshing}
                 onRefreshSummary={() => void refreshSummary()}
+                onSaveSummary={saveSummary}
                 onLocate={(text) => {
                   const index = content.indexOf(text);
                   if (index >= 0) {
