@@ -1,10 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
-import { ArrowLeft, Check, GitCompare, Loader2, Sparkles } from 'lucide-react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { ArrowLeft, Check, GitCompare, Save, Sparkles } from 'lucide-react';
 import { ApiError, api } from '../lib/api';
 import { useAuth } from '../hooks/useAuth';
 import type { BookDetail, ChapterDetail } from '../lib/types';
 import { cn, statusMeta } from '../lib/format';
+import { clearChapterDraft, loadChapterDraft, saveChapterDraft, type ChapterDraft } from '../lib/chapterDraft';
+import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
+import { Modal } from '../components/ui/Modal';
+import { PageError, PageLoading } from '../components/ui/PageState';
 import { StatusChip } from '../components/ui/StatusChip';
 import { ChapterTree } from '../components/workbench/ChapterTree';
 import { ReviewPanel } from '../components/workbench/ReviewPanel';
@@ -13,6 +17,7 @@ import { RewriteModal } from '../components/workbench/RewriteModal';
 
 export default function Workbench() {
   const { id = '' } = useParams();
+  const navigate = useNavigate();
   const { user } = useAuth();
   const aiLocked = Boolean(user?.trialExpired);
   const [chapter, setChapter] = useState<ChapterDetail | null>(null);
@@ -26,21 +31,108 @@ export default function Workbench() {
   const [showRewrite, setShowRewrite] = useState(false);
   const [error, setError] = useState('');
   const [conflict, setConflict] = useState('');
+  const [chapterLoading, setChapterLoading] = useState(true);
+  const [localDraft, setLocalDraft] = useState<ChapterDraft | null>(null);
+  const [draftNotice, setDraftNotice] = useState<'restored' | 'stale' | null>(null);
   const [summaryRefreshing, setSummaryRefreshing] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const loadSeq = useRef(0);
+  const skipDraftFlushRef = useRef(false);
+  const latestRef = useRef({ chapterId: '', content: '', baseUpdatedAt: '', dirty: false });
+
+  const { pendingHref, cancel: cancelLeave } = useUnsavedGuard(dirty || Boolean(conflict));
 
   useEffect(() => {
-    let cancelled = false;
-    api.chapter(id).then(async (detail) => {
-      if (cancelled) return;
-      setChapter(detail);
-      setContent(detail.content);
-      setDirty(false);
+    latestRef.current = {
+      chapterId: chapter?.id ?? '',
+      content,
+      baseUpdatedAt: chapter?.updatedAt ?? '',
+      dirty,
+    };
+  }, [chapter, content, dirty]);
+
+  /** 把服务端章节与本地草稿合并：base 一致才自动恢复，落后时交给作者选择。 */
+  const hydrate = useCallback((detail: ChapterDetail) => {
+    setChapter(detail);
+    const draft = loadChapterDraft(detail.id);
+    if (draft && draft.content !== detail.content) {
+      setLocalDraft(draft);
+      if (draft.baseUpdatedAt === detail.updatedAt) {
+        setContent(draft.content);
+        setDirty(true);
+        setDraftNotice('restored');
+      } else {
+        setContent(detail.content);
+        setDirty(false);
+        setDraftNotice('stale');
+      }
+      return;
+    }
+    if (draft) clearChapterDraft(detail.id);
+    setContent(detail.content);
+    setDirty(false);
+    setLocalDraft(null);
+    setDraftNotice(null);
+  }, []);
+
+  const loadChapter = useCallback(async () => {
+    const seq = ++loadSeq.current;
+    setChapterLoading(true);
+    setError('');
+    setConflict('');
+    setDraftNotice(null);
+    setLocalDraft(null);
+    setSavedAt(null);
+    setSelection({ start: 0, end: 0, text: '' });
+    try {
+      const detail = await api.chapter(id);
+      if (seq !== loadSeq.current) return;
+      hydrate(detail);
+      setChapterLoading(false);
       const detailBook = await api.book(detail.bookId).catch(() => null);
-      if (!cancelled) setBook(detailBook);
-    }).catch((caught) => setError(String(caught.message ?? '加载失败')));
-    return () => { cancelled = true; };
-  }, [id]);
+      if (seq === loadSeq.current) setBook(detailBook);
+    } catch (caught) {
+      if (seq !== loadSeq.current) return;
+      setError(caught instanceof ApiError ? caught.message : '章节加载失败，请稍后重试');
+      setChapterLoading(false);
+    }
+  }, [id, hydrate]);
+
+  useEffect(() => {
+    // 切到另一章前先把上一章的未保存内容落盘，避免快速点击时丢掉最后一段
+    const previous = latestRef.current;
+    if (previous.chapterId && previous.chapterId !== id && previous.dirty) {
+      saveChapterDraft(previous.chapterId, {
+        content: previous.content,
+        baseUpdatedAt: previous.baseUpdatedAt,
+      });
+    }
+    skipDraftFlushRef.current = false;
+    setChapter(null);
+    setContent('');
+    setDirty(false);
+    void loadChapter();
+    return () => { loadSeq.current += 1; };
+  }, [id, loadChapter]);
+
+  // 内容变化后写本地草稿；服务端保存成功后会被清理
+  useEffect(() => {
+    if (!chapter || !dirty) return;
+    const timer = setTimeout(() => {
+      saveChapterDraft(chapter.id, { content, baseUpdatedAt: chapter.updatedAt });
+    }, 600);
+    return () => clearTimeout(timer);
+  }, [chapter, content, dirty]);
+
+  // 组件卸载时 flush 一次，覆盖浏览器后退等无法拦截的路径
+  useEffect(() => () => {
+    const latest = latestRef.current;
+    if (!latest.chapterId || !latest.dirty || skipDraftFlushRef.current) return;
+    saveChapterDraft(latest.chapterId, {
+      content: latest.content,
+      baseUpdatedAt: latest.baseUpdatedAt,
+    });
+  }, []);
 
   /** 后台摘要重算完成后回填，避免"记忆待更新"一直挂着。最多轮询 5 次。 */
   const pollSummary = useCallback(async (chapterId: string) => {
@@ -69,6 +161,9 @@ export default function Workbench() {
       setDirty(false);
       setSavedAt(new Date());
       setConflict('');
+      clearChapterDraft(chapter.id);
+      setLocalDraft(null);
+      setDraftNotice(null);
       setChapter((prev) => (prev
         ? { ...prev, updatedAt: result.updatedAt, wordCount: result.wordCount, summaryStale: result.summaryStale }
         : prev));
@@ -131,10 +226,13 @@ export default function Workbench() {
     if (!chapter) return;
     try {
       const fresh = await api.chapter(chapter.id);
+      clearChapterDraft(chapter.id);
       setChapter(fresh);
       setContent(fresh.content);
       setDirty(false);
       setConflict('');
+      setLocalDraft(null);
+      setDraftNotice(null);
       setSavedAt(null);
       setSelection({ start: 0, end: 0, text: '' });
     } catch (caught) {
@@ -155,11 +253,43 @@ export default function Workbench() {
     }
   };
 
+  const discardLocalDraft = () => {
+    if (!chapter) return;
+    clearChapterDraft(chapter.id);
+    setLocalDraft(null);
+    setDraftNotice(null);
+    setContent(chapter.content);
+    setDirty(false);
+  };
+
+  const acceptStaleDraft = () => {
+    if (!localDraft) return;
+    setContent(localDraft.content);
+    setDirty(true);
+    setDraftNotice('restored');
+  };
+
+  const leaveWithoutSaving = () => {
+    if (!pendingHref) return;
+    if (chapter) clearChapterDraft(chapter.id);
+    skipDraftFlushRef.current = true;
+    setDirty(false);
+    setLocalDraft(null);
+    setDraftNotice(null);
+    cancelLeave();
+    navigate(pendingHref);
+  };
+
   if (!chapter) {
+    if (chapterLoading) return <PageLoading label="正在打开章节" />;
     return (
-      <div className="flex min-h-[70vh] items-center justify-center text-[13px] text-ink-faint">
-        {error ? <span className="text-brick">{error}</span> : <><Loader2 size={16} className="mr-2 animate-spin" /> 正在打开章节</>}
-      </div>
+      <PageError
+        title="无法打开章节"
+        message={error || '章节不存在或已被删除'}
+        onRetry={() => void loadChapter()}
+        backTo="/app"
+        backLabel="返回书架"
+      />
     );
   }
 
@@ -206,7 +336,7 @@ export default function Workbench() {
 
         {conflict ? (
           <div className="flex flex-wrap items-center gap-2 border-b border-clay/25 bg-clay/[0.06] px-5 py-2 text-[12px] text-clay">
-            <span>{conflict}</span>
+            <span>{conflict}（本地草稿已保存，离开前会提示）</span>
             <button
               onClick={() => void reloadLatest()}
               className="rounded-lg border border-clay/30 bg-white/70 px-2.5 py-1 text-[11.5px] transition hover:bg-white"
@@ -218,6 +348,33 @@ export default function Workbench() {
               className="rounded-lg border border-clay/30 bg-white/70 px-2.5 py-1 text-[11.5px] transition hover:bg-white"
             >
               保留我的版本
+            </button>
+          </div>
+        ) : null}
+
+        {localDraft && draftNotice ? (
+          <div className="flex flex-wrap items-center gap-2 border-b border-teal-600/20 bg-teal-600/[0.05] px-5 py-2 text-[12px] text-teal-800">
+            <Save size={13} />
+            <span>
+              {draftNotice === 'restored'
+                ? `已恢复 ${new Date(localDraft.savedAt).toLocaleString('zh-CN', {
+                  month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
+                })} 的本地草稿`
+                : '本地草稿基于较早版本，可能覆盖他人修改'}
+            </span>
+            {draftNotice === 'stale' ? (
+              <button
+                onClick={acceptStaleDraft}
+                className="rounded-lg border border-teal-600/30 bg-white/70 px-2.5 py-1 text-[11.5px] transition hover:bg-white"
+              >
+                用本地草稿覆盖
+              </button>
+            ) : null}
+            <button
+              onClick={discardLocalDraft}
+              className="rounded-lg border border-teal-600/30 bg-white/70 px-2.5 py-1 text-[11.5px] transition hover:bg-white"
+            >
+              丢弃本地草稿
             </button>
           </div>
         ) : null}
@@ -283,8 +440,11 @@ export default function Workbench() {
         currentContent={content}
         onRollback={(text, updatedAt) => {
           // 回滚已落库，只需同步本地状态；再标脏会额外生成一条 human 版本
+          clearChapterDraft(chapter.id);
           setContent(text);
           setDirty(false);
+          setLocalDraft(null);
+          setDraftNotice(null);
           setChapter((prev) => (prev ? { ...prev, updatedAt, summaryStale: true } : prev));
           setConflict('');
           void pollSummary(chapter.id);
@@ -297,6 +457,33 @@ export default function Workbench() {
         selection={selection.text}
         onApply={applyRewrite}
       />
+      <Modal
+        open={Boolean(pendingHref)}
+        onClose={cancelLeave}
+        title="有未保存的修改"
+        subtitle="离开后本次修改将从本地草稿中移除"
+        width="max-w-md"
+      >
+        <div className="space-y-4">
+          <p className="text-[13px] leading-relaxed text-ink-soft">
+            当前章节还有未保存内容。可以留在本页继续编辑，或放弃本次修改并离开。
+          </p>
+          <div className="flex items-center justify-end gap-2">
+            <button
+              onClick={cancelLeave}
+              className="inline-flex h-9 items-center rounded-xl border border-ink/12 bg-white/70 px-4 text-[13px] text-ink-soft transition hover:border-ink/20"
+            >
+              留在本页
+            </button>
+            <button
+              onClick={leaveWithoutSaving}
+              className="inline-flex h-9 items-center rounded-xl bg-brick px-4 text-[13px] font-medium text-white transition hover:bg-brick/90"
+            >
+              放弃修改并离开
+            </button>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 }

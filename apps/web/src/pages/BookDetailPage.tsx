@@ -1,19 +1,33 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link, useParams, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, BarChart3, ChevronRight, Download, Loader2, Pencil, Sparkles } from 'lucide-react';
-import { api, exportUrl } from '../lib/api';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { ArrowLeft, BarChart3, ChevronRight, Download, Loader2, Pencil, Sparkles, Trash2 } from 'lucide-react';
+import { ApiError, api, exportUrl } from '../lib/api';
 import type { BookDetail, Job } from '../lib/types';
 import { PLATFORM_LABEL, cn, formatWords, percent, statusMeta, timeAgo } from '../lib/format';
+import { useAuth } from '../hooks/useAuth';
 import { Modal } from '../components/ui/Modal';
+import { PageError, PageLoading } from '../components/ui/PageState';
 import { UpgradeDialog } from '../components/billing/UpgradeDialog';
 import { ProgressRing } from '../components/ui/ProgressRing';
 import { StatusChip } from '../components/ui/StatusChip';
 import { useJobStream } from '../hooks/useJobStream';
 
+function loadErrorMessage(caught: unknown): string {
+  if (caught instanceof ApiError) {
+    if (caught.status === 404) return '这本书不存在或已被删除';
+    if (caught.status === 403) return '无权访问这本书';
+    return caught.message;
+  }
+  return '网络异常，请稍后重试';
+}
+
 export default function BookDetailPage() {
   const { id = '' } = useParams();
   const [params] = useSearchParams();
+  const navigate = useNavigate();
+  const { refresh } = useAuth();
   const [book, setBook] = useState<BookDetail | null>(null);
+  const [loading, setLoading] = useState(true);
   const [jobId, setJobId] = useState<string | null>(null);
   const [volume, setVolume] = useState(1);
   const [busy, setBusy] = useState(false);
@@ -28,17 +42,54 @@ export default function BookDetailPage() {
   const [volumeError, setVolumeError] = useState('');
   const [savingVolume, setSavingVolume] = useState(false);
   const [upgradeOpen, setUpgradeOpen] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteConfirm, setDeleteConfirm] = useState('');
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
   const job = useJobStream(jobId);
 
   const load = useCallback(async () => {
     const detail = await api.book(id);
     setBook(detail);
+    setError('');
     return detail;
   }, [id]);
 
   useEffect(() => {
-    load().catch((caught) => setError(String(caught.message ?? '加载失败')));
+    let cancelled = false;
+    setLoading(true);
+    load()
+      .catch((caught) => {
+        if (!cancelled) setError(loadErrorMessage(caught));
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => { cancelled = true; };
   }, [load]);
+
+  const retryLoad = () => {
+    setLoading(true);
+    setError('');
+    void load()
+      .catch((caught) => setError(loadErrorMessage(caught)))
+      .finally(() => setLoading(false));
+  };
+
+  const removeBook = async () => {
+    if (!book || deleteConfirm.trim() !== book.title) return;
+    setDeleting(true);
+    setDeleteError('');
+    try {
+      await api.deleteBook(book.id);
+      await refresh();
+      navigate('/app', { replace: true });
+    } catch (caught) {
+      setDeleteError(caught instanceof ApiError ? caught.message : '删除失败，请稍后重试');
+    } finally {
+      setDeleting(false);
+    }
+  };
 
   useEffect(() => {
     if (params.get('job') !== '1') return;
@@ -52,7 +103,9 @@ export default function BookDetailPage() {
   }, [params, id]);
 
   useEffect(() => {
-    if (job?.status === 'succeeded' || job?.status === 'failed') void load();
+    if (job?.status === 'succeeded' || job?.status === 'failed') {
+      void load().catch((caught) => setError(loadErrorMessage(caught)));
+    }
   }, [job?.status, load]);
 
   const grouped = useMemo(() => {
@@ -161,10 +214,15 @@ export default function BookDetailPage() {
   };
 
   if (!book) {
+    if (loading) return <PageLoading label="正在打开书籍" />;
     return (
-      <div className="flex min-h-[60vh] items-center justify-center text-[13px] text-ink-faint">
-        <Loader2 size={16} className="mr-2 animate-spin" /> 正在打开
-      </div>
+      <PageError
+        title="无法打开这本书"
+        message={error || '加载失败，请稍后重试'}
+        onRetry={retryLoad}
+        backTo="/app"
+        backLabel="返回书架"
+      />
     );
   }
 
@@ -419,6 +477,23 @@ export default function BookDetailPage() {
               一次触发只生成一卷。已存在的章节会自动跳过，可以放心重复触发。
             </p>
           </div>
+
+          <div className="rounded-2xl border border-brick/20 bg-brick/[0.03] p-5">
+            <p className="text-[12.5px] font-medium text-brick">危险操作</p>
+            <p className="mt-2 text-[12px] leading-relaxed text-ink-soft">
+              删除后书籍、章节、版本与任务记录不可恢复，并立即释放方案额度。
+            </p>
+            <button
+              onClick={() => {
+                setDeleteOpen(true);
+                setDeleteConfirm('');
+                setDeleteError('');
+              }}
+              className="mt-4 inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-lg border border-brick/30 bg-white/70 text-[12px] text-brick transition hover:bg-brick/5"
+            >
+              <Trash2 size={12} /> 删除这本书
+            </button>
+          </div>
         </aside>
       </div>
 
@@ -527,6 +602,51 @@ export default function BookDetailPage() {
             </div>
           </div>
         ) : null}
+      </Modal>
+
+      <Modal
+        open={deleteOpen}
+        onClose={() => {
+          if (!deleting) setDeleteOpen(false);
+        }}
+        title={`删除《${book.title}》`}
+        subtitle="此操作不可撤销"
+        width="max-w-md"
+      >
+        <div className="space-y-3">
+          <p className="text-[13px] leading-relaxed text-ink-soft">
+            删除后书籍、章节、版本与任务记录都会消失，并立即释放方案额度。请输入书名
+            <span className="mx-1 font-medium text-ink">{book.title}</span>
+            确认。
+          </p>
+          <input
+            value={deleteConfirm}
+            onChange={(event) => setDeleteConfirm(event.target.value)}
+            placeholder={book.title}
+            autoFocus
+            className="h-10 w-full rounded-xl border border-ink/12 bg-white/80 px-3 text-[13px] outline-hidden transition focus:border-brick/40"
+          />
+          {deleteError ? (
+            <p className="rounded-lg border border-brick/20 bg-brick/5 px-3 py-2 text-[12px] text-brick">{deleteError}</p>
+          ) : null}
+          <div className="flex items-center justify-end gap-2 pt-1">
+            <button
+              onClick={() => setDeleteOpen(false)}
+              disabled={deleting}
+              className="inline-flex h-9 items-center rounded-xl border border-ink/12 bg-white/70 px-4 text-[13px] text-ink-soft transition hover:border-ink/20 disabled:opacity-50"
+            >
+              取消
+            </button>
+            <button
+              onClick={() => void removeBook()}
+              disabled={deleting || deleteConfirm.trim() !== book.title}
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-brick px-4 text-[13px] font-medium text-white transition hover:bg-brick/90 disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              {deleting ? <Loader2 size={13} className="animate-spin" /> : <Trash2 size={13} />}
+              {deleting ? '删除中' : '确认删除'}
+            </button>
+          </div>
+        </div>
       </Modal>
 
       <UpgradeDialog

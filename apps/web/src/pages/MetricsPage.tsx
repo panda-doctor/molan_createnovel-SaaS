@@ -1,12 +1,13 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
   Bar, BarChart, CartesianGrid, Cell, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from 'recharts';
-import { ArrowLeft, Loader2 } from 'lucide-react';
-import { api } from '../lib/api';
+import { ArrowLeft } from 'lucide-react';
+import { ApiError, api } from '../lib/api';
 import type { MetricsResponse } from '../lib/types';
 import { formatNumber } from '../lib/format';
+import { PageEmpty, PageError, PageLoading } from '../components/ui/PageState';
 
 const CARD_STYLE = 'rounded-2xl border border-ink/8 bg-white/70 px-5 py-4';
 
@@ -14,21 +15,55 @@ export default function MetricsPage() {
   const { id = '' } = useParams();
   const [data, setData] = useState<MetricsResponse | null>(null);
   const [title, setTitle] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
 
-  useEffect(() => {
-    api.metrics(id).then(setData).catch(() => setData(null));
-    api.book(id).then((book) => setTitle(book.title)).catch(() => setTitle(''));
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const metrics = await api.metrics(id);
+      setData(metrics);
+      // 标题失败不影响指标展示
+      api.book(id).then((book) => setTitle(book.title)).catch(() => setTitle(''));
+    } catch (caught) {
+      setData(null);
+      setError(caught instanceof ApiError ? caught.message : '统计失败，请稍后重试');
+    } finally {
+      setLoading(false);
+    }
   }, [id]);
 
-  if (!data) {
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  if (loading) return <PageLoading label="正在统计" />;
+
+  if (error || !data) {
     return (
-      <div className="flex min-h-[60vh] items-center justify-center text-[13px] text-ink-faint">
-        <Loader2 size={16} className="mr-2 animate-spin" /> 正在统计
-      </div>
+      <PageError
+        title="统计加载失败"
+        message={error || '统计失败，请稍后重试'}
+        onRetry={() => void load()}
+        backTo={`/app/books/${id}`}
+        backLabel="返回书籍"
+      />
     );
   }
 
   const { summary, chapters } = data;
+
+  if (chapters.length === 0) {
+    return (
+      <PageEmpty
+        title="还没有可统计的章节"
+        description="先生成章节，质量看板会自动汇总字数、句长、对话占比与 AI 套话。"
+        backTo={`/app/books/${id}`}
+        backLabel="返回书籍"
+      />
+    );
+  }
   const cards = [
     { label: '平均字数', value: formatNumber(summary.avgWordCount), unit: '字 / 章' },
     { label: '平均段长', value: String(summary.avgParagraphLength), unit: '字' },

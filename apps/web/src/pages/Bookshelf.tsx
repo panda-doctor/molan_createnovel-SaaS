@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowUpRight, BookPlus, Loader2, Plus } from 'lucide-react';
-import { api } from '../lib/api';
+import { ArrowUpRight, BookPlus, Plus } from 'lucide-react';
+import { ApiError, api } from '../lib/api';
 import type { BookSummary } from '../lib/types';
 import { PLATFORM_LABEL, cn, formatWords, percent, timeAgo } from '../lib/format';
 import { ProgressRing } from '../components/ui/ProgressRing';
+import { PageError, PageLoading } from '../components/ui/PageState';
 import { UpgradeDialog } from '../components/billing/UpgradeDialog';
 import { useAuth } from '../hooks/useAuth';
 
@@ -18,12 +19,27 @@ const GRADIENTS = [
 export default function Bookshelf() {
   const { user, refresh } = useAuth();
   const [books, setBooks] = useState<BookSummary[] | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [error, setError] = useState('');
   const [upgradeOpen, setUpgradeOpen] = useState(false);
 
-  useEffect(() => {
-    api.books().then(setBooks).catch((caught) => setError(String(caught.message ?? '加载失败')));
+  const loadBooks = useCallback(async () => {
+    setLoading(true);
+    setLoadError('');
+    try {
+      setBooks(await api.books());
+    } catch (caught) {
+      setBooks(null);
+      setLoadError(caught instanceof ApiError ? caught.message : '书架加载失败，请稍后重试');
+    } finally {
+      setLoading(false);
+    }
   }, []);
+
+  useEffect(() => {
+    void loadBooks();
+  }, [loadBooks]);
 
   /** 删除未完成草稿：立即释放方案额度，书架与 user.bookCount 同步刷新。 */
   const removeDraft = async (id: string, title: string) => {
@@ -93,12 +109,17 @@ export default function Bookshelf() {
 
       {error ? <p className="mt-6 rounded-xl border border-brick/20 bg-brick/5 px-4 py-3 text-[13px] text-brick">{error}</p> : null}
 
-      {!books ? (
-        <div className="mt-10 flex items-center gap-3 text-[13px] text-ink-faint">
-          <Loader2 size={15} className="animate-spin" />
-          正在整理书架
-        </div>
-      ) : books.length === 0 ? (
+      {loading ? (
+        <PageLoading label="正在整理书架" />
+      ) : loadError ? (
+        <PageError
+          title="书架加载失败"
+          message={loadError}
+          onRetry={() => void loadBooks()}
+          backTo="/"
+          backLabel="返回首页"
+        />
+      ) : !books || books.length === 0 ? (
         <div className="mt-12 rounded-2xl border border-dashed border-ink/15 bg-white/40 px-8 py-16 text-center">
           <BookPlus size={28} className="mx-auto text-teal-600/60" />
           <h2 className="mt-4 font-serif text-[22px]">书架还空着</h2>
