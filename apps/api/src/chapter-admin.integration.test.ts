@@ -327,3 +327,136 @@ describe('任务失败明细', () => {
     expect(res.body.failures[0].message).toContain('模型输出为空');
   });
 });
+
+describe('摘要人工编辑', () => {
+  it('编辑摘要后立即生效，并清除「待更新」标记', async () => {
+    const target = await chapterAt(4);
+    const edited = '人工修正：陈默在旧实验楼拿到账本副本，与温柚约定次日在图书馆交给记者。';
+
+    const res = await call(`/chapters/${target.id}/summary`, {
+      method: 'PATCH',
+      body: JSON.stringify({ summary: edited, updatedAt: target.updatedAt }),
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.summary).toBe(edited);
+    expect(res.body.summaryStale).toBe(false);
+    expect(res.body.updatedAt).toBeTruthy();
+
+    const after = await call(`/chapters/${target.id}`);
+    expect(after.body.summary).toBe(edited);
+    expect(after.body.summaryStale).toBe(false);
+  });
+
+  it('空摘要与超长摘要返回 400', async () => {
+    const target = await chapterAt(4);
+
+    const empty = await call(`/chapters/${target.id}/summary`, {
+      method: 'PATCH',
+      body: JSON.stringify({ summary: '   ' }),
+    });
+    expect(empty.status).toBe(400);
+    expect(empty.body.error).toBe('invalid_input');
+
+    const tooLong = await call(`/chapters/${target.id}/summary`, {
+      method: 'PATCH',
+      body: JSON.stringify({ summary: '字'.repeat(601) }),
+    });
+    expect(tooLong.status).toBe(400);
+  });
+
+  it('旧 updatedAt 基线返回 409，且不覆盖已有摘要', async () => {
+    const target = await chapterAt(5);
+    const baseline = target.updatedAt;
+
+    const first = await call(`/chapters/${target.id}/summary`, {
+      method: 'PATCH',
+      body: JSON.stringify({ summary: '第一次人工修正', updatedAt: baseline }),
+    });
+    expect(first.status).toBe(200);
+
+    const conflict = await call(`/chapters/${target.id}/summary`, {
+      method: 'PATCH',
+      body: JSON.stringify({ summary: '旧窗口的第二次人工修正', updatedAt: baseline }),
+    });
+    expect(conflict.status).toBe(409);
+    expect(conflict.body.error).toBe('conflict');
+    expect(conflict.body.currentUpdatedAt).toBe(first.body.updatedAt);
+
+    const after = await call(`/chapters/${target.id}`);
+    expect(after.body.summary).toBe('第一次人工修正');
+  });
+
+  it('手改摘要不会被并发触发的后台重算覆盖', async () => {
+    const target = await chapterAt(5);
+
+    // 先改正文：置 summary_stale=1 并调度异步重算
+    const saved = await call(`/chapters/${target.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ content: `${target.content}\n\n追加一段，用来触发异步重算。` }),
+    });
+    expect(saved.status).toBe(200);
+    expect(saved.body.summaryStale).toBe(true);
+
+    // 紧接着人工改摘要：写入会更新 updated_at，后台重算的条件更新因此失效
+    const manual = '人工修正：这一版才是准确的摘要，重算不得覆盖。';
+    const edited = await call(`/chapters/${target.id}/summary`, {
+      method: 'PATCH',
+      body: JSON.stringify({ summary: manual, updatedAt: saved.body.updatedAt }),
+    });
+    expect(edited.status).toBe(200);
+
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    const after = await call(`/chapters/${target.id}`);
+    expect(after.body.summary).toBe(manual);
+    expect(after.body.summaryStale).toBe(false);
+  });
+
+  it('试用到期后仍可人工编辑摘要（与「手动改稿」同口径）', async () => {
+    const target = await chapterAt(4);
+    exec(
+      "UPDATE users SET plan = 'trial', trial_ends_at = ? WHERE email = ?",
+      new Date(Date.now() - 86_400_000).toISOString(), 'chapter-admin@example.com',
+    );
+    try {
+      const res = await call(`/chapters/${target.id}/summary`, {
+        method: 'PATCH',
+        body: JSON.stringify({ summary: '试用到期后的人工摘要' }),
+      });
+      expect(res.status).toBe(200);
+      expect(res.body.summary).toBe('试用到期后的人工摘要');
+    } finally {
+      exec("UPDATE users SET plan = 'creator', trial_ends_at = NULL WHERE email = ?", 'chapter-admin@example.com');
+    }
+  });
+
+  it('不存在的章节返回 404', async () => {
+    const res = await call('/chapters/00000000-0000-4000-8000-000000000000/summary', {
+      method: 'PATCH',
+      body: JSON.stringify({ summary: '任意摘要' }),
+    });
+    expect(res.status).toBe(404);
+  });
+});
+
+describe('全书记忆总览', () => {
+  it('返回全部章节的摘要与待更新统计，且不含正文', async () => {
+    const res = await call(`/books/${bookId}/memory`);
+    expect(res.status).toBe(200);
+    expect(res.body.totals.chapters).toBeGreaterThan(0);
+    expect(res.body.totals.stale).toBeGreaterThanOrEqual(0);
+
+    const first = res.body.chapters[0];
+    expect(first).toHaveProperty('summary');
+    expect(first).toHaveProperty('summaryStale');
+    expect(first).toHaveProperty('volumeIndex');
+    expect(first).not.toHaveProperty('content');
+
+    const indexes = res.body.chapters.map((chapter: Record<string, number>) => chapter.chapterIndex);
+    expect([...indexes].sort((a: number, b: number) => a - b)).toEqual(indexes);
+  });
+
+  it('不存在的书返回 404', async () => {
+    const res = await call('/books/00000000-0000-4000-8000-000000000000/memory');
+    expect(res.status).toBe(404);
+  });
+});

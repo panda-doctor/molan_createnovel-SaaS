@@ -151,6 +151,69 @@ chaptersRouter.post('/:id/summary', asyncHandler(async (req, res) => {
 }));
 
 /**
+ * 人工编辑记忆：模型摘要写错（人名/情节/伏笔）时，作者可直接修正措辞，而不只是重算。
+ * 摘要会注入后续 3 章的提示词，因此内容同样需要过审（场景与正文保存一致）。
+ *
+ * 并发保护与正文保存同一套语义：带 updatedAt 基线时条件更新，0 行返回 409。
+ * 与后台重算的关系：`memory.refreshChapterSummary` 用的是 `WHERE id = ? AND updated_at = ?`，
+ * 这里写入时更新了 updated_at，因此正在并发跑的异步重算会被那次条件更新自然拒绝，
+ * 不会覆盖作者刚改好的摘要（集成测试「手改摘要不被并发重算覆盖」固化该不变量）。
+ */
+chaptersRouter.patch('/:id/summary', asyncHandler(async (req, res) => {
+  const chapter = ownChapter(req.user!.id, req.params.id);
+  if (!chapter) {
+    res.status(404).json({ error: 'not_found', message: '章节不存在' });
+    return;
+  }
+  // 试用到期不拦：摘要编辑属于「手动改稿」，与 PATCH /chapters/:id 的口径一致（plan.md §7.1）
+  const parsed = z.object({
+    summary: z.string().trim().min(1).max(600),
+    updatedAt: z.string().min(1).max(40).optional(),
+  }).safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'invalid_input', message: '摘要不能为空，且不超过 600 字' });
+    return;
+  }
+
+  const summary = parsed.data.summary;
+  try {
+    await assertContentAllowed({ text: summary, scene: 'rewrite_output', userId: req.user!.id });
+  } catch (error) {
+    if (isModerationBlocked(error)) {
+      res.status(422).json({ error: 'content_rejected', message: (error as Error).message });
+      return;
+    }
+    throw error;
+  }
+
+  const nextUpdatedAt = now();
+  const changes = parsed.data.updatedAt
+    ? run(
+      'UPDATE chapters SET summary = ?, summary_stale = 0, updated_at = ? WHERE id = ? AND updated_at = ?',
+      summary, nextUpdatedAt, chapter.id, parsed.data.updatedAt,
+    )
+    : run(
+      'UPDATE chapters SET summary = ?, summary_stale = 0, updated_at = ? WHERE id = ?',
+      summary, nextUpdatedAt, chapter.id,
+    );
+
+  if (changes === 0) {
+    const latest = ownChapter(req.user!.id, chapter.id);
+    res.status(409).json({
+      error: 'conflict',
+      message: '章节已在其他窗口被修改，请载入最新版本后再保存',
+      currentUpdatedAt: latest?.updated_at ?? null,
+    });
+    return;
+  }
+
+  logEvent(req.user!.id, 'chapter_summary_edited', {
+    chapterId: chapter.id, before: chapter.summary.length, after: summary.length,
+  });
+  res.json({ ok: true, summary, summaryStale: false, updatedAt: nextUpdatedAt });
+}));
+
+/**
  * 删除章节：版本链随外键级联删除；feedback 无外键，需显式清理。
  * 删除后重跑整卷只会补这一章（生成进度以「章节是否存在」为唯一事实源）。
  */

@@ -754,6 +754,47 @@ booksRouter.get('/:id/metrics', (req, res) => {
   res.json({ summary: aggregateMetrics(items), chapters: items });
 });
 
+/**
+ * 全书记忆总览：一次性给出所有章节的摘要与 stale 状态，供作者发现「某章摘要漂了」再点进工作台修正。
+ * 只回摘要相关字段，**不回正文** —— 600 章的书响应仍只有百 KB 级。
+ */
+booksRouter.get('/:id/memory', (req, res) => {
+  const book = ownBook(req.user!.id, req.params.id);
+  if (!book) {
+    res.status(404).json({ error: 'not_found', message: '书籍不存在' });
+    return;
+  }
+  const rows = many<{
+    id: string; chapter_index: number; volume_index: number; title: string;
+    summary: string; summary_stale: number; updated_at: string;
+  }>(
+    `SELECT id, chapter_index, volume_index, title, summary, summary_stale, updated_at
+     FROM chapters WHERE book_id = ? ORDER BY chapter_index ASC`,
+    book.id,
+  );
+  const chapters = rows.map((row) => ({
+    id: row.id,
+    chapterIndex: row.chapter_index,
+    volumeIndex: row.volume_index,
+    title: row.title,
+    summary: row.summary,
+    summaryStale: Boolean(row.summary_stale),
+    updatedAt: row.updated_at,
+  }));
+  res.json({
+    bookId: book.id,
+    title: book.title,
+    totalChapters: book.total_chapters,
+    volumeSize: book.volume_size,
+    totals: {
+      chapters: chapters.length,
+      stale: chapters.filter((item) => item.summaryStale).length,
+      empty: chapters.filter((item) => !item.summary.trim()).length,
+    },
+    chapters,
+  });
+});
+
 // DOCX 导出并发保护：全局 2、单用户 1，避免大文件同时占用内存
 let activeDocxExports = 0;
 const docxExportsByUser = new Map<string, number>();
