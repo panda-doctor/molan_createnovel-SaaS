@@ -11,6 +11,12 @@ export const db = new DatabaseSync(config.dbPath);
 db.exec(`
 PRAGMA journal_mode = WAL;
 PRAGMA foreign_keys = ON;
+-- 单写者：等待写锁最多 5 秒，避免瞬时并发直接抛 SQLITE_BUSY
+PRAGMA busy_timeout = 5000;
+-- WAL 下 NORMAL 已能保证崩溃一致性，显著减少 fsync 次数
+PRAGMA synchronous = NORMAL;
+-- 每 1000 页自动 checkpoint，防止 WAL 无限膨胀
+PRAGMA wal_autocheckpoint = 1000;
 
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
@@ -49,6 +55,8 @@ CREATE TABLE IF NOT EXISTS books (
   volumes_json TEXT,
   -- 首次导出 TXT 的时间：免费版导出后不再允许重生成
   exported_at TEXT,
+  -- 建书幂等键：同一用户重复提交只产生一本书
+  client_token TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -114,6 +122,9 @@ CREATE TABLE IF NOT EXISTS jobs (
   stage TEXT NOT NULL DEFAULT '',
   message TEXT NOT NULL DEFAULT '',
   error TEXT,
+  -- 机器可读的失败分类：llm_auth / llm_rate_limit / llm_timeout / llm_upstream /
+  -- llm_empty / llm_unknown / canon_invalid / book_missing / interrupted
+  error_code TEXT,
   -- 失败章节明细：[{ chapterIndex, message, at }]，只保留最近 20 条
   failures TEXT NOT NULL DEFAULT '[]',
   created_at TEXT NOT NULL,
@@ -159,6 +170,83 @@ CREATE TABLE IF NOT EXISTS feedback (
   reason TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL
 );
+
+-- 支付订单：金额与方案由服务端价目表决定，out_trade_no 唯一防重复下单
+CREATE TABLE IF NOT EXISTS orders (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  plan TEXT NOT NULL,
+  period_months INTEGER NOT NULL,
+  amount_cents INTEGER NOT NULL,
+  channel TEXT NOT NULL DEFAULT 'wechat_native',
+  out_trade_no TEXT NOT NULL UNIQUE,
+  transaction_id TEXT UNIQUE,
+  status TEXT NOT NULL DEFAULT 'created',
+  code_url TEXT,
+  paid_at TEXT,
+  expires_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_orders_user
+  ON orders(user_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_orders_status
+  ON orders(status, created_at);
+
+-- 支付审计：回调、履约、对账差异都写这里，便于资金追溯
+CREATE TABLE IF NOT EXISTS billing_events (
+  id TEXT PRIMARY KEY,
+  order_id TEXT,
+  user_id TEXT,
+  event TEXT NOT NULL,
+  payload TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_billing_events_order
+  ON billing_events(order_id, created_at);
+
+-- 邮件发件箱：入队即返回，worker 指数退避重试；dedupe_key 防重复发送
+CREATE TABLE IF NOT EXISTS mail_outbox (
+  id TEXT PRIMARY KEY,
+  user_id TEXT,
+  to_email TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  text_body TEXT NOT NULL,
+  html_body TEXT,
+  kind TEXT NOT NULL,
+  dedupe_key TEXT UNIQUE,
+  status TEXT NOT NULL DEFAULT 'queued',
+  attempts INTEGER NOT NULL DEFAULT 0,
+  next_attempt_at TEXT NOT NULL,
+  last_error TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  sent_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_mail_outbox_due
+  ON mail_outbox(status, next_attempt_at);
+
+-- 内容审核留痕：只存文本哈希与分类，不存原文与 prompt
+CREATE TABLE IF NOT EXISTS moderation_logs (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  scene TEXT NOT NULL,
+  provider TEXT NOT NULL,
+  decision TEXT NOT NULL,
+  categories TEXT NOT NULL DEFAULT '[]',
+  text_hash TEXT NOT NULL,
+  latency_ms INTEGER NOT NULL DEFAULT 0,
+  degraded INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_moderation_logs_user
+  ON moderation_logs(user_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_moderation_logs_scene
+  ON moderation_logs(scene, created_at);
 
 CREATE TABLE IF NOT EXISTS leads (
   id TEXT PRIMARY KEY,
@@ -259,8 +347,90 @@ try {
   /* 列已存在 */
 }
 
+// 轻量迁移：建书幂等键（同一用户重复提交只产生一本书）
+try {
+  db.exec('ALTER TABLE books ADD COLUMN client_token TEXT');
+} catch {
+  /* 列已存在 */
+}
+
+// 轻量迁移：任务失败分类（前端据此给可操作的提示）
+try {
+  db.exec('ALTER TABLE jobs ADD COLUMN error_code TEXT');
+} catch {
+  /* 列已存在 */
+}
+
+// 轻量迁移：AI 生成标识（合规留痕与导出声明）
+try {
+  db.exec('ALTER TABLE chapters ADD COLUMN ai_generated INTEGER NOT NULL DEFAULT 0');
+} catch {
+  /* 列已存在 */
+}
+try {
+  db.exec('ALTER TABLE chapters ADD COLUMN ai_label_version TEXT');
+} catch {
+  /* 列已存在 */
+}
+try {
+  db.exec('ALTER TABLE chapters ADD COLUMN ai_model TEXT');
+} catch {
+  /* 列已存在 */
+}
+try {
+  db.exec('ALTER TABLE generation_logs ADD COLUMN ai_model TEXT');
+} catch {
+  /* 列已存在 */
+}
+try {
+  db.exec('ALTER TABLE generation_logs ADD COLUMN ai_label_version TEXT');
+} catch {
+  /* 列已存在 */
+}
+
+// 轻量迁移：任务完成邮件开关（默认开启，作者可在设置页关闭）
+try {
+  db.exec('ALTER TABLE users ADD COLUMN email_notify_jobs INTEGER NOT NULL DEFAULT 1');
+} catch {
+  /* 列已存在 */
+}
+
+// 轻量迁移：付费方案到期时间；NULL 表示试用或未购买
+try {
+  db.exec('ALTER TABLE users ADD COLUMN plan_expires_at TEXT');
+} catch {
+  /* 列已存在 */
+}
+
+// 同一用户同时只允许一个待支付订单：并发下单由数据库兜底。
+// 老库可能已有重复记录，先保留最新一单，再建部分唯一索引。
+try {
+  db.exec(`
+    UPDATE orders SET status = 'cancelled', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+    WHERE status = 'created' AND EXISTS (
+      SELECT 1 FROM orders newer
+      WHERE newer.user_id = orders.user_id
+        AND newer.status = 'created'
+        AND (newer.created_at > orders.created_at
+          OR (newer.created_at = orders.created_at AND newer.rowid > orders.rowid))
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_one_open
+      ON orders(user_id) WHERE status = 'created';
+  `);
+} catch {
+  // 索引已存在或清理失败时不阻塞启动；下单路由仍会串行取消旧单
+}
+
 // 手机号唯一：历史账号 phone 为 NULL，不参与唯一约束
 db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_phone ON users(phone) WHERE phone IS NOT NULL');
+
+// 建书幂等：client_token 由前端草稿生成，历史书为 NULL 不参与约束
+db.exec(`
+CREATE UNIQUE INDEX IF NOT EXISTS idx_books_client_token
+  ON books(user_id, client_token) WHERE client_token IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_books_drafts
+  ON books(status, created_at) WHERE status = 'planning';
+`);
 
 // 老 trial 账号按注册时间回填 14 天试用期；creator/studio 不设到期时间
 const legacyTrialUsers = db
@@ -285,6 +455,20 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_jobs_chapter_active
   WHERE status IN ('queued', 'running') AND type = 'chapter';
 `);
 
+/**
+ * 更新查询计划统计。启动时执行一次，之后由 db-maintenance 每天执行：
+ * 长期写入后统计信息会失真，导致索引选择退化。
+ */
+export function optimizeDatabase(): void {
+  try {
+    db.exec('PRAGMA optimize');
+  } catch {
+    /* 老版本 SQLite 不支持时忽略 */
+  }
+}
+
+optimizeDatabase();
+
 export const now = () => new Date().toISOString();
 export const uid = () => randomUUID();
 
@@ -298,6 +482,23 @@ export function many<T>(sql: string, ...params: unknown[]): T[] {
 
 export function exec(sql: string, ...params: unknown[]): void {
   db.prepare(sql).run(...(params as never[]));
+}
+
+/** 单写事务：SQLite 单连接下用 BEGIN IMMEDIATE 串行化，失败自动回滚。 */
+export function transaction<T>(fn: () => T): T {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const result = fn();
+    db.exec('COMMIT');
+    return result;
+  } catch (error) {
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+      /* 事务已结束时忽略 */
+    }
+    throw error;
+  }
 }
 
 /** 执行写操作并返回受影响行数，用于乐观锁的条件更新。 */

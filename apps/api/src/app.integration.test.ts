@@ -106,7 +106,7 @@ describe('生成 / 版本 / 导出 主链路', () => {
     expect(created.status).toBe(201);
     bookId = created.body.id;
 
-    const planned = await call(`/books/${bookId}/plan`, { method: 'POST' });
+    const planned = await call(`/books/${bookId}/plan?sync=1`, { method: 'POST' });
     expect(planned.status).toBe(200);
     expect(planned.body.totalVolumes).toBeGreaterThan(0);
   });

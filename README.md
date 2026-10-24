@@ -25,14 +25,19 @@ npm run dev          # API :8787 + Web :5173
 其他命令：
 
 ```bash
-npm test             # 单测 + API 集成测试（当前 58 例）
+npm test             # 单测 + API 集成测试（当前 157 例）
 npm run typecheck    # 三个 workspace 全量类型检查
 npm run build        # 构建 Web，API 会直接托管 dist
 npm run smoke        # 端到端冒烟：登录→保存→版本→回滚→导出→生成→幂等→SSE
 npm run db:backup    # 书稿库在线备份（VACUUM INTO，运行中可执行）
 npm run db:verify    # 校验当前库或指定备份的完整性（PRAGMA integrity_check）
+npm run db:metrics   # 库大小 / WAL / 备份年龄 / 写锁 p95 / 任务积压巡检
+npm run billing:reconcile   # 支付对账（0 差异退出码 0，有差异退出码 1）
 npx tsx packages/engine/evals/run-eval.ts   # 黄金集回归（真实章节）
 ```
+
+> 支付本地联调：`PAYMENT_MOCK=1 npm run dev`，下单后在升级弹窗点「模拟支付成功」即可走通履约与轮询；
+> 生产配置与运维见 [`docs/billing.md`](docs/billing.md)。
 
 ### 数据备份与恢复
 
@@ -63,7 +68,9 @@ Postgres 迁移已暂缓，原因与恢复条件见 [`docs/postgres-migration.md
 Nest 之外的轻量 Express API  :8787
    ├── Auth（scrypt + HMAC 签名 Cookie）
    ├── Books / Chapters / Versions（所有权校验）
-   ├── Generation（进程内队列 + SSE 进度）
+   ├── Generation（进程内队列 + SSE 进度）+ 内容审核
+   ├── Billing（微信 Native 下单 / 回调验签 / 幂等履约 / 对账）
+   ├── Mail（SMTP + outbox 重试）与 Observability（Sentry + JSON 日志）
    ├── Credentials（AES-256-GCM 信封加密）
    └── SQLite(node:sqlite)  ←→  生产：同款 SQLite（单文件 + 卷持久化；Postgres 迁移已暂缓）
           │
@@ -119,7 +126,7 @@ novel-saas/
 3. **队列**：当前进程内串行队列（一本书同时只跑一卷），接口已按任务模型设计，Phase 2 可平移到 BullMQ + Redis（compose 已预留）。
 4. **幂等**：`ON CONFLICT (book_id, chapter_index) DO NOTHING` + 章号唯一约束，修复了旧流水线"写节点配 retryOnFail + 无 client_token"的双写风险。
 5. **演示模式**：无 Key 时返回固定演示稿并在 UI 明示，避免把假内容当成真实产出。
-6. **方案限额**：`users.plan` 控制配额（trial：1 本 / 每卷 3 章；creator：3 本；studio：不限），建书与建卷时服务端强制。支付未接入，仅做能力边界。
+6. **方案限额与支付**：`users.plan` 控制配额（trial：1 本 / 每卷 3 章；creator：3 本；studio：不限），建书与建卷时服务端强制。微信 Native 支付已接入：服务端价目表计价、回调验签 + 幂等履约、到期 3 天宽限后降级；未配置商户参数时降级为后台手动开通。
 
 ---
 
@@ -135,17 +142,26 @@ novel-saas/
 已完成（2026-10-23）：
 
 - [x] 账号注销与全量数据导出（`DELETE /api/me`、`GET /api/me/export`）
-- [x] 邮箱验证与密码重置接口（一次性令牌 + 限流；真实 SMTP 通道待接）
+- [x] 邮箱验证与密码重置接口（一次性令牌 + 限流）
 - [x] 用户协议 / 隐私政策 / 内容规范页面（`/terms`、`/privacy`、`/content-policy`）
 - [x] 请求级追踪与访问日志（`X-Request-Id`），健康检查包含数据库状态
 - [x] 容器日志轮转、`.dockerignore`、`npm ci`、CI 依赖审计
 - [x] 生产部署手册与备份校验脚本（`docs/deploy.md`、`npm run db:verify`）
 
-待完成：
+已完成（2026-10-24）：
 
-- [ ] 订阅支付（方案限额已实现，支付渠道未接入）
-- [ ] 邮件通知与真实 SMTP 通道（站内通知已实现；验证/重置邮件当前为 console 通道）
-- [ ] docx 导出（当前 TXT）
-- [ ] Sentry / OpenTelemetry（当前为结构化 JSON 日志 + requestId + 请求级脱敏）
-- [ ] 内容安全审核与 AI 生成内容标识（合规前置条件）
-- [ ] Postgres 迁移（已暂缓，单机 SQLite 满足当前规模，见 `docs/postgres-migration.md`）
+- [x] 内容安全审核（关键词兜底 + 阿里云适配器）与 AI 生成标识（显式文案 + 隐式元数据 + 留痕）
+- [x] 真实 SMTP 通道与 `mail_outbox` 重试（验证 / 重置 / 任务完成 / 支付收据）
+- [x] Sentry 前后端接入、PII 脱敏、Cron 监控与四类告警
+- [x] DOCX 导出（封面、目录域、标题层级、页脚、核心属性），TXT 保持兼容
+- [x] 微信 Native 支付（服务端价目表、回调验签、幂等履约、对账、到期降级）
+- [x] Postgres 暂缓期措施：SQLite 参数、单写约束、`db:metrics` 阈值监控与恢复 runbook
+
+仍需人工完成（见 `docs/manual-tasks.md`）：
+
+- [ ] 生产服务器 / 域名 / 备案 / 密钥注入
+- [ ] 微信商户资质、SMTP 域名验证、Sentry 项目创建
+- [ ] 法务文本与 AI 标识文案终审
+- [ ] 首次真实小额支付联调与备份恢复演练
+
+Postgres 迁移仍暂缓，恢复条件与执行步骤见 [`docs/postgres-migration.md`](docs/postgres-migration.md)。

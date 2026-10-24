@@ -21,8 +21,12 @@ import {
 } from '@novel/engine';
 import { exec, many, now, one, parseJson, uid } from './db';
 import { apiKeyFor } from './api-key';
+import { AI_LABEL_VERSION } from './ai-label';
+import { config } from './config';
 import { refreshStaleWindow } from './memory';
-import { markChapterLog, markJobLogs, reserveNew, reserveRegen } from './quotas';
+import { enqueueJobDoneMail } from './mail-outbox';
+import { markChapterAi, markChapterLog, markJobLogs, reserveNew, reserveRegen } from './quotas';
+import { assertContentAllowed, isModerationBlocked } from './moderation';
 import { callLlm, extractJson } from './llm';
 import { logger } from './logger';
 import { composeChapter, mockBlueprint, mockCanon, mockReview, mockSummary } from './mock';
@@ -102,12 +106,22 @@ export async function ensureVolume(userId: string, book: BookRow, volumeIndex: n
     prompt,
     json: true,
     temperature: 0.4,
-    maxTokens: 2200,
+    // 每卷 20/25 章时需要更多输出预算，旧的 2200 会把蓝图截断成空计划
+    maxTokens: 4000,
     mock: () => JSON.stringify(mockBlueprint(volumeIndex, start, count)),
   });
 
   const parsed = extractJson<{ title?: string; theme?: string; chapters?: Record<string, string>; volume_cliffhanger?: string }>(result.content);
-  const chapterPlan = parsed?.chapters ?? mockBlueprint(volumeIndex, start, count).chapters;
+  const fallback = mockBlueprint(volumeIndex, start, count);
+  const rawPlan = parsed?.chapters ?? {};
+  // 模型偶尔漏章或返回空串：逐章兜底，避免整卷蓝图变成空数组
+  const chapterPlan: Record<string, string> = {};
+  for (let index = start; index < start + count; index += 1) {
+    const value = rawPlan[String(index)];
+    chapterPlan[String(index)] = typeof value === 'string' && value.trim()
+      ? value.trim()
+      : fallback.chapters[String(index)] ?? '按主线推进，制造新的阻力与代价';
+  }
   const title = parsed?.title ?? `第${volumeIndex}卷`;
   const theme = parsed?.theme ?? '';
 
@@ -178,13 +192,13 @@ export function enqueueChapter(
   setImmediate(() => {
     void runChapterJob(id, kind).catch((error) => {
       logger.error('chapter_job_crashed', { jobId: id, message: (error as Error).message });
-      failJob(id, (error as Error).message, chapterIndex);
+      failJob(id, (error as Error).message, chapterIndex, isModerationBlocked(error) ? 'moderation_blocked' : null);
     });
   });
   return id;
 }
 
-function updateJob(id: string, patch: Record<string, string | number>): void {
+export function updateJob(id: string, patch: Record<string, string | number>): void {
   const keys = Object.keys(patch);
   const sets = keys.map((key) => `${key} = ?`).join(', ');
   exec(`UPDATE jobs SET ${sets}, updated_at = ? WHERE id = ?`, ...keys.map((k) => patch[k]), now(), id);
@@ -206,10 +220,17 @@ function appendJobFailure(jobId: string, chapterIndex: number | null, message: s
   exec('UPDATE jobs SET failures = ?, updated_at = ? WHERE id = ?', JSON.stringify(list.slice(-20)), now(), jobId);
 }
 
-function failJob(id: string, message: string, chapterIndex: number | null = null): void {
+/**
+ * 任务失败落库：error 保留原始信息用于排障，error_code 给前端做可操作提示。
+ * canon 任务的失败分类由调用方传入，章节任务保持原有行为。
+ */
+export function failJob(
+  id: string, message: string, chapterIndex: number | null = null, errorCode: string | null = null,
+): void {
   appendJobFailure(id, chapterIndex, message);
   // 失败即释放额度：reserved 记录不参与后续配额统计
   markJobLogs(id, 'failed');
+  exec('UPDATE jobs SET error_code = ? WHERE id = ?', errorCode, id);
   updateJob(id, { status: 'failed', error: message, stage: '失败' });
 }
 
@@ -237,6 +258,7 @@ async function runVolumeJob(jobId: string, chapterIndexes: number[]): Promise<vo
 
   let completed = 0;
   let failed = 0;
+  let moderationBlocked = false;
   for (const chapterIndex of chapterIndexes) {
     updateJob(jobId, { stage: `第 ${chapterIndex} 章 · 生成正文` });
     let saved = false;
@@ -245,6 +267,7 @@ async function runVolumeJob(jobId: string, chapterIndexes: number[]): Promise<vo
       saved = await generateChapter(job.user_id, book, volume, chapterIndex, plan[String(chapterIndex)] ?? '', jobId);
     } catch (error) {
       failure = (error as Error).message.slice(0, 300);
+      if (isModerationBlocked(error)) moderationBlocked = true;
       logger.error('chapter_failed', { bookId: book.id, chapterIndex, message: failure.slice(0, 160) });
     }
     completed += 1;
@@ -262,6 +285,12 @@ async function runVolumeJob(jobId: string, chapterIndexes: number[]): Promise<vo
     });
   }
 
+  // 整卷都因审核被阻断时，任务按失败收口，前端据此提示修改设定而不是重试
+  if (failed > 0 && failed === completed && moderationBlocked) {
+    failJob(jobId, '内容未通过审核，已停止本卷生成，请修改设定或蓝图后重试', null, 'moderation_blocked');
+    return;
+  }
+
   markJobLogs(jobId, 'done');
   updateJob(jobId, {
     status: 'succeeded',
@@ -272,6 +301,13 @@ async function runVolumeJob(jobId: string, chapterIndexes: number[]): Promise<vo
     'INSERT INTO notifications (id, user_id, kind, title, body, read, created_at) VALUES (?, ?, ?, ?, ?, 0, ?)',
     uid(), job.user_id, 'job', '本卷生成完成', `《${book.title}》第${job.volume_index}卷，共 ${completed} 章`, now(),
   );
+  enqueueJobDoneMail({
+    userId: job.user_id,
+    jobId,
+    bookTitle: book.title,
+    volumeIndex: job.volume_index,
+    failed: failed || undefined,
+  });
 }
 
 async function runChapterJob(jobId: string, kind: 'new' | 'regen'): Promise<void> {
@@ -314,6 +350,12 @@ async function runChapterJob(jobId: string, kind: 'new' | 'regen'): Promise<void
     kind === 'new' ? '章节已生成' : '章节已重新生成',
     `《${book.title}》第 ${job.chapter_index} 章`, now(),
   );
+  enqueueJobDoneMail({
+    userId: job.user_id,
+    jobId,
+    bookTitle: book.title,
+    chapterIndex: job.chapter_index ?? undefined,
+  });
 }
 
 interface ChapterDraft {
@@ -415,6 +457,9 @@ async function produceChapter(
     qc = runQc(text);
   }
 
+  // 最终正文落库前过审：阻断时抛 ModerationBlockedError，由任务层映射为 moderation_blocked
+  await assertContentAllowed({ text, scene: 'chapter_output', userId });
+
   const summaryResult = await callLlm({
     userId, apiKey: key, model: 'deepseek-chat', temperature: 0.3, maxTokens: 800, jobId, chapterIndex,
     prompt: buildSummaryPrompt(text),
@@ -440,19 +485,21 @@ async function generateChapter(
   userId: string, book: BookRow, volume: VolumeRow, chapterIndex: number, chapterTask: string, jobId: string,
 ): Promise<boolean> {
   const draft = await produceChapter(userId, book, volume, chapterIndex, chapterTask, jobId);
+  const aiModel = draft.mock ? 'demo' : config.llmModel;
   exec(
     `INSERT INTO chapters (id, book_id, volume_index, chapter_index, title, content, word_count, summary, status,
-      qc_json, review_json, metrics_json, rounds, human_edited, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+      qc_json, review_json, metrics_json, rounds, human_edited, ai_generated, ai_label_version, ai_model, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1, ?, ?, ?, ?)
      ON CONFLICT (book_id, chapter_index) DO NOTHING`,
     uid(), book.id, volume.volume_index, chapterIndex,
     draft.title, draft.text, draft.qc.wordCount, draft.summary, draft.status,
     JSON.stringify(draft.qc), JSON.stringify(draft.review ?? {}), JSON.stringify(draft.metrics),
-    draft.rounds, now(), now(),
+    draft.rounds, AI_LABEL_VERSION, aiModel, now(), now(),
   );
 
   const saved = one<{ id: string }>('SELECT id FROM chapters WHERE book_id = ? AND chapter_index = ?', book.id, chapterIndex);
   if (!saved) return false;
+  markChapterAi(jobId, chapterIndex, aiModel);
 
   // 首次落库才写 v1；重跑命中 ON CONFLICT 时保持既有版本链不变
   if (!one('SELECT id FROM chapter_versions WHERE chapter_id = ?', saved.id)) {
@@ -478,15 +525,18 @@ export async function regenerateChapter(
   if (!existing) throw new Error('章节不存在，无法重新生成');
 
   const draft = await produceChapter(userId, book, volume, chapterIndex, chapterTask, jobId);
+  const aiModel = draft.mock ? 'demo' : config.llmModel;
   exec(
     `UPDATE chapters SET title = ?, content = ?, word_count = ?, summary = ?, status = ?,
       qc_json = ?, review_json = ?, metrics_json = ?, rounds = ?, human_edited = 0,
+      ai_generated = 1, ai_label_version = ?, ai_model = ?,
       summary_stale = 0, updated_at = ?
      WHERE id = ?`,
     draft.title, draft.text, draft.qc.wordCount, draft.summary, draft.status,
     JSON.stringify(draft.qc), JSON.stringify(draft.review ?? {}), JSON.stringify(draft.metrics),
-    draft.rounds, now(), existing.id,
+    draft.rounds, AI_LABEL_VERSION, aiModel, now(), existing.id,
   );
+  markChapterAi(jobId, chapterIndex, aiModel);
 
   const versionRow = one<{ maxNo: number }>(
     'SELECT COALESCE(MAX(version_no), 0) AS maxNo FROM chapter_versions WHERE chapter_id = ?', existing.id,
@@ -498,14 +548,20 @@ export async function regenerateChapter(
   );
 }
 
-/** 服务重启后清理"僵尸任务"：章节是否已落库才是唯一进度事实源。 */
+/**
+ * 服务重启后清理"僵尸任务"：章节是否已落库才是唯一进度事实源。
+ * queued 也要收敛：进程退出时还没轮到执行的任务不会有人再消费。
+ */
 export function recoverStaleJobs(): void {
   const message = '服务重启中断，可重新触发（已生成章节会自动跳过）';
-  const stale = many<{ id: string }>("SELECT id FROM jobs WHERE status = 'running'");
+  const stale = many<{ id: string }>("SELECT id FROM jobs WHERE status IN ('queued', 'running')");
   for (const job of stale) {
     appendJobFailure(job.id, null, message);
     markJobLogs(job.id, 'failed');
-    exec('UPDATE jobs SET status = ?, error = ?, updated_at = ? WHERE id = ?', 'failed', message, now(), job.id);
+    exec(
+      "UPDATE jobs SET status = 'failed', error = ?, error_code = 'interrupted', stage = '失败', updated_at = ? WHERE id = ?",
+      message, now(), job.id,
+    );
   }
   if (stale.length) logger.warn('stale_jobs_recovered', { count: stale.length });
 }

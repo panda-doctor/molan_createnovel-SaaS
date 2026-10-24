@@ -13,9 +13,9 @@ interface JobFailure {
 }
 
 interface JobRow {
-  id: string; book_id: string; volume_index: number; chapter_index: number | null;
+  id: string; book_id: string; type: string; volume_index: number; chapter_index: number | null;
   status: string; total: number; completed: number; failed: number;
-  stage: string; message: string; error: string | null; failures: string | null;
+  stage: string; message: string; error: string | null; error_code: string | null; failures: string | null;
   created_at: string; updated_at: string;
 }
 
@@ -23,6 +23,8 @@ function shape(job: JobRow) {
   return {
     id: job.id,
     bookId: job.book_id,
+    // canon / volume / chapter：前端需要区分设定卡任务与正文任务
+    type: job.type,
     volumeIndex: job.volume_index,
     chapterIndex: job.chapter_index,
     status: job.status,
@@ -32,6 +34,8 @@ function shape(job: JobRow) {
     stage: job.stage,
     message: job.message,
     error: job.error,
+    // 机器可读失败分类（llm_auth/llm_rate_limit/canon_invalid/interrupted...）
+    errorCode: job.error_code,
     // 失败章节明细：让前端能直接指出"第 N 章为什么失败"
     failures: parseJson<JobFailure[]>(job.failures, []),
     createdAt: job.created_at,

@@ -1,3 +1,5 @@
+import { config } from './config';
+
 /**
  * 结构化日志（JSON Lines）。生产可替换为 pino + OpenTelemetry。
  * 硬性要求：任何路径都不得把 API Key、密码、Cookie、完整 prompt 打进日志。
@@ -19,7 +21,15 @@ function redact(meta: Record<string, unknown>): Record<string, unknown> {
 }
 
 function write(level: string, event: string, meta: Record<string, unknown> = {}): void {
-  const line = JSON.stringify({ ts: new Date().toISOString(), level, event, ...redact(meta) });
+  const line = JSON.stringify({
+    ts: new Date().toISOString(),
+    level,
+    event,
+    service: 'molan-api',
+    env: config.nodeEnv,
+    release: config.release,
+    ...redact(meta),
+  });
   if (level === 'error') console.error(line);
   else console.log(line);
 }

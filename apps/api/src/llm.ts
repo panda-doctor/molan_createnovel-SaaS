@@ -105,6 +105,25 @@ export async function callLlm(req: LlmRequest): Promise<LlmResponse> {
   throw lastError ?? new Error('LLM 调用失败');
 }
 
+export type LlmFailureCode =
+  | 'llm_auth'
+  | 'llm_rate_limit'
+  | 'llm_timeout'
+  | 'llm_upstream'
+  | 'llm_empty'
+  | 'llm_unknown';
+
+/** 把供应商错误归类成前端可操作的失败码，避免把整段上游报文直接展示给作者。 */
+export function classifyLlmError(error: unknown): LlmFailureCode {
+  const message = String((error as Error)?.message ?? error ?? '').toLowerCase();
+  if (message.includes('401') || message.includes('403') || message.includes('unauthorized')) return 'llm_auth';
+  if (message.includes('429') || message.includes('rate limit') || message.includes('quota')) return 'llm_rate_limit';
+  if (message.includes('abort') || message.includes('timeout') || message.includes('timed out')) return 'llm_timeout';
+  if (/deepseek\s+5\d\d/.test(message)) return 'llm_upstream';
+  if (message.includes('输出为空') || message.includes('empty')) return 'llm_empty';
+  return 'llm_unknown';
+}
+
 /** 从模型输出中抽取 JSON 对象，容忍 markdown 代码块与前后解释。 */
 export function extractJson<T>(raw: string): T | null {
   const start = raw.indexOf('{');

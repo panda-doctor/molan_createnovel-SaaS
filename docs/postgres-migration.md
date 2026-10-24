@@ -53,7 +53,7 @@
 | 幂等写入 | `ON CONFLICT (book_id, chapter_index) DO NOTHING` | 语法相同 |
 | 计数返回类型 | `COUNT(*)` 返回 `number` | `pg` 返回字符串，需 `Number()` 或 `::int` |
 | 时间 | 应用层写 `new Date().toISOString()` 到 `TEXT` | 建议改 `TIMESTAMPTZ`，否则字符串比较排序仍有隐患 |
-| 事务 | 目前无显式事务 | 版本链写入建议用 `BEGIN/COMMIT`，`DataStore` 需补 `transaction()` |
+| 事务 | 已提供 `db.ts#transaction()`（`BEGIN IMMEDIATE` / `COMMIT` / `ROLLBACK`） | `DataStore` 需补异步 `transaction()`，Postgres 用 `BEGIN` + 客户端连接 |
 | 连接释放 | 单例连接，进程退出即释放 | 必须 `pool.end()`，否则测试与热重载会泄漏连接 |
 
 ## 四、实现 Postgres 适配
@@ -94,3 +94,107 @@ export function createPostgresStore(pool: Pool): DataStore {
 - [ ] `npm test`、`npm run smoke` 在 Postgres 实例上全绿
 - [ ] 容器重启后数据完整（依赖 `deploy/docker-compose.yml` 的 `./data` 卷与 PG 的 `pgdata` 卷）
 - [ ] `DATABASE_URL` 存在时不再打开任何 SQLite 文件
+
+---
+
+## 七、暂缓期的可靠性措施
+
+生产基线是**单机 SQLite + 单写进程**。以下措施把可靠性做到可接受，同时明确不承诺读写分离。
+
+### 7.1 SQLite 参数（`apps/api/src/db.ts`）
+
+| 参数 | 值 | 作用 |
+| --- | --- | --- |
+| `journal_mode` | `WAL` | 读写不互相阻塞，崩溃后可用 WAL 恢复 |
+| `busy_timeout` | `5000` | 等待写锁最多 5 秒，避免瞬时并发直接 `SQLITE_BUSY` |
+| `synchronous` | `NORMAL` | WAL 下保证崩溃一致性，显著减少 fsync |
+| `wal_autocheckpoint` | `1000` | 每 1000 页自动 checkpoint，防 WAL 膨胀 |
+| `PRAGMA optimize` | 启动 + 每日 | 更新查询计划统计，避免索引选择退化 |
+
+### 7.2 单写约束
+
+- 只允许 **1 个 API 实例**；`deploy/docker-compose.yml` 不配置 `replicas`，禁止水平扩容。
+- 支付、履约、版本链等资金/一致性写操作通过 `db.ts#transaction()`（`BEGIN IMMEDIATE`）串行化。
+- 导出、生成等长任务不在事务内执行，避免长时间持有写锁。
+
+### 7.3 备份与恢复演练
+
+- 每日 `npm run db:backup`（`VACUUM INTO` 在线一致快照），默认保留 14 份，建议异地留存。
+- 每月执行一次恢复演练并记录：
+
+```bash
+npm run db:backup
+npm run db:restore -- .data/backups/novel-<时间戳>.db
+# 恢复后重启 API，确认 /api/health 为 ok、随机抽查 3 本书的章节数与导出
+```
+
+- 恢复脚本会先把当前库另存为 `.before-restore-<ts>.bak`，误操作可回滚。
+- 演练判据：恢复后 `/api/health` 正常、`npm test` 全绿、备份文件与恢复后库的 `PRAGMA integrity_check` 均为 `ok`。
+
+### 7.4 归档与限流
+
+- 12 个月无更新的书可导出归档后删除（先导出 TXT/DOCX，再删库）。
+- 生成任务与导出都有并发/字符上限，避免长事务与内存峰值。
+- 单用户只保留一个待支付订单，订单 15 分钟自动关闭。
+
+---
+
+## 八、监控与恢复阈值
+
+巡检脚本：
+
+```bash
+npm run db:metrics            # 人工查看
+npm run db:metrics -- --json  # 接入监控系统
+```
+
+输出：库大小、WAL 大小、最新备份年龄、写锁获取 p95、`SQLITE_BUSY` 比例、生成/邮件积压、待支付订单。
+超过阈值时脚本以退出码 `1` 结束，可直接接 cron 告警。
+
+默认阈值（可用参数覆盖）：
+
+| 指标 | 阈值 | 参数 |
+| --- | --- | --- |
+| 单库大小 | > 5 GB | `--max-size-mb` |
+| 写锁 p95 | > 50 ms | `--max-write-p95` |
+| `SQLITE_BUSY` 比例 | > 0.1% | `--max-busy-ratio` |
+| 生成/邮件积压 | > 50 | `--max-backlog` |
+| 备份年龄 | > 36 小时 | `--max-backup-age-h` |
+
+### 恢复触发条件（满足任意两条即启动迁移评估）
+
+1. 需要 2 个以上 API 实例，或需要零停机滚动发布。
+2. 连续 7 天写 p95 超过 50ms，或 `SQLITE_BUSY` 比例超过 0.1%。
+3. 单库超过 5GB，或月增长超过 500MB。
+4. 同时运行的生成任务超过 50 个，或磁盘 IO 持续饱和。
+5. 合规/高可用要求需要 PITR、托管备份或异地多活。
+
+每季度评审一次：继续暂缓，或进入第九节迁移执行。
+
+---
+
+## 九、恢复迁移的执行概要
+
+1. **代码前置**：完成 `books` / `chapters` / `jobs` / `generation` 的 `DataStore` 异步化（见第二节），补齐 `transaction()`。
+2. **适配器**：新增 `data/postgres.ts`，用 `DATABASE_URL` 选择实现；本地默认仍走 SQLite。
+3. **迁移脚本**：按外键顺序导入 `users → api_keys → books → volumes → chapters → chapter_versions → jobs → generation_logs → notifications → llm_calls → events → feedback → orders → billing_events → mail_outbox → moderation_logs`。
+4. **双写与影子读**：先双写、只读 SQLite；比对 24 小时内的差异（行数与关键字段校验和）。
+5. **全量回填与校验**：迁移完成后逐表比对行数与抽样内容，`COUNT(*)` 与金额汇总必须一致。
+6. **维护窗口切换**：停写 → 最后一次增量同步 → 切换读路径 → 观察 1 小时 → 保留 SQLite 只读快照 7 天用于回滚。
+7. **回滚方案**：切回 SQLite 快照 + 关闭 `DATABASE_URL`；支付订单以 `billing_events` 为准人工核对。
+
+### 不承诺的能力
+
+- SQLite 不支持在线只读副本，**不做读写分离**；扩容以纵向升级与备份恢复为主。
+- 暂缓期不引入 OTel/Prometheus 自建栈，指标通过 `db-metrics`、`/api/health` 与 Sentry 覆盖。
+
+---
+
+## 十、月度运维检查清单
+
+- [ ] `npm run db:backup` 成功，备份文件可读且异地留存一份
+- [ ] `npm run db:metrics` 无告警，备份年龄 < 36 小时
+- [ ] 恢复演练一次（恢复后 `/api/health` 正常、抽查 3 本书可读可导出）
+- [ ] `npm run billing:reconcile` 输出 0 差异
+- [ ] 确认 API 仍为单实例，无多副本或进程级集群配置
+- [ ] 记录数据量、写 p95、`SQLITE_BUSY` 比例，与上月对比

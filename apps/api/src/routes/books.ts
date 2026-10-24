@@ -4,7 +4,13 @@ import { aggregateMetrics, analyzeProse, buildCanonPrompt, PLATFORM_BLOCKS } fro
 import { exec, logEvent, many, now, one, parseJson, uid } from '../db';
 import { requireAuth } from '../auth';
 import { apiKeyFor, enqueueChapter, enqueueVolume } from '../generation';
+import { enqueueCanon, latestCanonJob, validateCanon } from '../canon';
+import { assertContentAllowed, isModerationBlocked } from '../moderation';
+import { buildAiDisclosure, modelSummary } from '../ai-label';
+import { MAX_EXPORT_CHARS, loadExportBundle, renderTxt } from '../export/book-export';
+import { renderDocx } from '../export/docx';
 import { callLlm, extractJson } from '../llm';
+import { config } from '../config';
 import { mockCanon } from '../mock';
 import { asyncHandler } from '../http';
 import { limitsFor, planOf, trialBlock, trialState } from '../plans';
@@ -21,15 +27,31 @@ interface BookRow {
   created_at: string; updated_at: string;
 }
 
+const PLATFORMS = ['fanqie', 'qimao', 'qidian', 'generic'] as const;
+
 const createSchema = z.object({
   title: z.string().min(1).max(40),
   genre: z.string().min(1).max(24),
-  platform: z.enum(['fanqie', 'qimao', 'qidian', 'generic']),
+  platform: z.enum(PLATFORMS),
   topic: z.string().min(8).max(400),
   coreSetting: z.string().max(600).default(''),
-  totalChapters: z.number().int().min(5).max(600).default(60),
+  totalChapters: z.number().int().min(5).max(1000).default(60),
   volumeSize: z.number().int().min(3).max(30).default(5),
   wordsPerChapter: z.number().int().min(1800).max(2600).default(2200),
+  /** 建书幂等键：同一 token 重试只返回同一本书 */
+  clientToken: z.string().min(8).max(64).optional(),
+});
+
+/** 设定卡生成前允许回改的建书字段；canon 之后只允许改书名。 */
+const updateSchema = z.object({
+  title: z.string().min(1).max(40).optional(),
+  genre: z.string().min(1).max(24).optional(),
+  platform: z.enum(PLATFORMS).optional(),
+  topic: z.string().min(8).max(400).optional(),
+  coreSetting: z.string().max(600).optional(),
+  totalChapters: z.number().int().min(5).max(1000).optional(),
+  volumeSize: z.number().int().min(3).max(30).optional(),
+  wordsPerChapter: z.number().int().min(1800).max(2600).optional(),
 });
 
 function ownBook(userId: string, bookId: string): BookRow | undefined {
@@ -68,13 +90,42 @@ booksRouter.get('/', (req, res) => {
   }));
 });
 
-booksRouter.post('/', (req, res) => {
+booksRouter.post('/', asyncHandler(async (req, res) => {
   const parsed = createSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: 'invalid_input', message: parsed.error.issues[0].message });
     return;
   }
   const input = parsed.data;
+
+  // 建书输入先过内容审核：高危直接拒绝，避免把风险设定带进后续生成
+  try {
+    await assertContentAllowed({
+      text: [input.title, input.genre, input.topic, input.coreSetting].join('\n'),
+      scene: 'book_input',
+      userId: req.user!.id,
+    });
+  } catch (error) {
+    if (isModerationBlocked(error)) {
+      res.status(422).json({ error: 'content_rejected', message: (error as Error).message });
+      return;
+    }
+    throw error;
+  }
+  const clientToken = input.clientToken?.trim() || null;
+
+  // 幂等：同一 token 命中既有书时直接返回，不消耗方案额度，也不再落新行
+  const respondReused = (book: BookRow): void => {
+    res.json({ id: book.id, status: book.status, reused: true });
+  };
+  if (clientToken) {
+    const existing = one<BookRow>('SELECT * FROM books WHERE user_id = ? AND client_token = ?', req.user!.id, clientToken);
+    if (existing) {
+      respondReused(existing);
+      return;
+    }
+  }
+
   // 试用到期后不允许再建书（已有书籍仍可阅读/改稿/导出）
   const blocked = trialBlock(req.user!);
   if (blocked) {
@@ -93,16 +144,30 @@ booksRouter.post('/', (req, res) => {
 
   const volumeSize = Math.min(input.volumeSize, limits.volumeSize);
   const id = uid();
-  exec(
-    `INSERT INTO books (id, user_id, title, genre, platform, topic, core_setting, status,
-      total_chapters, volume_size, words_per_chapter, canon_json, volumes_json, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, 'planning', ?, ?, ?, NULL, NULL, ?, ?)`,
-    id, req.user!.id, input.title, input.genre, input.platform, input.topic, input.coreSetting,
-    input.totalChapters, volumeSize, input.wordsPerChapter, now(), now(),
-  );
-  logEvent(req.user!.id, 'book_created', { bookId: id, genre: input.genre, platform: input.platform });
-  res.status(201).json({ id, status: 'planning' });
-});
+  try {
+    exec(
+      `INSERT INTO books (id, user_id, title, genre, platform, topic, core_setting, status,
+        total_chapters, volume_size, words_per_chapter, canon_json, volumes_json, client_token, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'planning', ?, ?, ?, NULL, NULL, ?, ?, ?)`,
+      id, req.user!.id, input.title, input.genre, input.platform, input.topic, input.coreSetting,
+      input.totalChapters, volumeSize, input.wordsPerChapter, clientToken, now(), now(),
+    );
+  } catch (error) {
+    // 并发重复提交：唯一索引拦下第二条，返回已经创建的那本
+    if (clientToken) {
+      const existing = one<BookRow>('SELECT * FROM books WHERE user_id = ? AND client_token = ?', req.user!.id, clientToken);
+      if (existing) {
+        respondReused(existing);
+        return;
+      }
+    }
+    throw error;
+  }
+  logEvent(req.user!.id, 'book_created', {
+    bookId: id, genre: input.genre, platform: input.platform, idempotent: Boolean(clientToken),
+  });
+  res.status(201).json({ id, status: 'planning', reused: false });
+}));
 
 booksRouter.get('/:id', (req, res) => {
   const book = ownBook(req.user!.id, req.params.id);
@@ -111,7 +176,8 @@ booksRouter.get('/:id', (req, res) => {
     return;
   }
   const chapters = many<Record<string, unknown>>(
-    `SELECT id, chapter_index, volume_index, title, status, word_count, rounds, updated_at
+    `SELECT id, chapter_index, volume_index, title, status, word_count, rounds, updated_at,
+            ai_generated, ai_label_version, ai_model
      FROM chapters WHERE book_id = ? ORDER BY chapter_index ASC`, book.id,
   );
   const volumes = many<Record<string, unknown>>(
@@ -134,6 +200,8 @@ booksRouter.get('/:id', (req, res) => {
     volumeSize: book.volume_size,
     wordsPerChapter: book.words_per_chapter,
     canon: parseJson<Record<string, unknown> | null>(book.canon_json, null),
+    // 最近一次设定卡任务：刷新页面后据此恢复「排队中/生成中/失败」
+    canonJob: latestCanonJob(book.id),
     volumes: volumes.map((volume) => {
       const chapterPlan = parseJson<Record<string, string>>(String(volume.chapter_plan ?? '{}'), {});
       return {
@@ -155,8 +223,16 @@ booksRouter.get('/:id', (req, res) => {
       status: chapter.status,
       wordCount: chapter.word_count,
       rounds: chapter.rounds,
+      aiGenerated: Boolean(chapter.ai_generated),
+      aiLabelVersion: chapter.ai_label_version ?? null,
+      aiModel: chapter.ai_model ?? null,
       updatedAt: chapter.updated_at,
     })),
+    // 合规标识：前端展示与导出共用同一套文案/版本
+    aiDisclosure: buildAiDisclosure({
+      model: modelSummary(chapters.map((chapter) => chapter.ai_model as string | null)),
+      generatedAt: book.updated_at,
+    }),
     progress,
     quota: {
       plan: planOf(req.user!.plan),
@@ -177,28 +253,106 @@ booksRouter.get('/:id', (req, res) => {
   });
 });
 
-booksRouter.patch('/:id', (req, res) => {
+/**
+ * 回退编辑：
+ * - canon 生成前（无 canon 且无运行中的 canon 任务）允许改全部建书字段；
+ * - canon 生成后只允许改书名，其余字段会影响已生成的正文一致性。
+ */
+booksRouter.patch('/:id', asyncHandler(async (req, res) => {
   const book = ownBook(req.user!.id, req.params.id);
   if (!book) {
-    res.status(404).json({ error: 'not_found' });
+    res.status(404).json({ error: 'not_found', message: '书籍不存在' });
     return;
   }
-  const parsed = z.object({ title: z.string().min(1).max(40).optional() }).safeParse(req.body);
+  const parsed = updateSchema.safeParse(req.body);
   if (!parsed.success) {
-    res.status(400).json({ error: 'invalid_input' });
+    res.status(400).json({
+      error: 'invalid_input',
+      message: parsed.error.issues[0].message,
+      fields: parsed.error.issues.map((issue) => ({ path: issue.path.join('.'), message: issue.message })),
+    });
     return;
   }
-  if (parsed.data.title) {
-    exec('UPDATE books SET title = ?, updated_at = ? WHERE id = ?', parsed.data.title, now(), book.id);
+  const patch = parsed.data;
+  const settingsKeys = ['genre', 'platform', 'topic', 'coreSetting', 'totalChapters', 'volumeSize', 'wordsPerChapter'] as const;
+  const touchesSettings = settingsKeys.some((key) => patch[key] !== undefined);
+
+  const activeCanonJob = one<{ id: string }>(
+    "SELECT id FROM jobs WHERE book_id = ? AND type = 'canon' AND status IN ('queued','running')",
+    book.id,
+  );
+  if (touchesSettings) {
+    if (activeCanonJob) {
+      res.status(409).json({ error: 'canon_running', message: '设定卡正在生成，请等待完成后再修改' });
+      return;
+    }
+    if (book.canon_json) {
+      res.status(409).json({ error: 'canon_locked', message: '设定卡已生成，只能修改书名' });
+      return;
+    }
   }
-  res.json({ ok: true });
-});
+
+  // 修改后的建书信息也要过审核（canon 前的设定会直接影响后续生成）
+  try {
+    await assertContentAllowed({
+      text: [
+        patch.title ?? book.title,
+        patch.genre ?? book.genre,
+        patch.topic ?? book.topic,
+        patch.coreSetting ?? book.core_setting,
+      ].join('\n'),
+      scene: 'book_input',
+      userId: req.user!.id,
+    });
+  } catch (error) {
+    if (isModerationBlocked(error)) {
+      res.status(422).json({ error: 'content_rejected', message: (error as Error).message });
+      return;
+    }
+    throw error;
+  }
+
+  const limits = limitsFor(req.user!.plan);
+  const nextVolumeSize = patch.volumeSize === undefined
+    ? book.volume_size
+    : Math.min(patch.volumeSize, limits.volumeSize);
+
+  exec(
+    `UPDATE books SET title = ?, genre = ?, platform = ?, topic = ?, core_setting = ?,
+      total_chapters = ?, volume_size = ?, words_per_chapter = ?, updated_at = ? WHERE id = ?`,
+    patch.title ?? book.title,
+    patch.genre ?? book.genre,
+    patch.platform ?? book.platform,
+    patch.topic ?? book.topic,
+    patch.coreSetting ?? book.core_setting,
+    patch.totalChapters ?? book.total_chapters,
+    nextVolumeSize,
+    patch.wordsPerChapter ?? book.words_per_chapter,
+    now(),
+    book.id,
+  );
+  logEvent(req.user!.id, 'book_updated', { bookId: book.id, fields: Object.keys(patch) });
+  res.json({
+    ok: true,
+    book: {
+      id: book.id,
+      title: patch.title ?? book.title,
+      genre: patch.genre ?? book.genre,
+      platform: patch.platform ?? book.platform,
+      topic: patch.topic ?? book.topic,
+      coreSetting: patch.coreSetting ?? book.core_setting,
+      totalChapters: patch.totalChapters ?? book.total_chapters,
+      volumeSize: nextVolumeSize,
+      wordsPerChapter: patch.wordsPerChapter ?? book.words_per_chapter,
+    },
+  });
+}));
 
 /**
  * 编辑设定卡：整体替换 canon，只影响后续生成，不回溯改写已生成章节。
  * 校验口径与 POST /:id/plan 保持一致，避免把结构不完整的 canon 写进库。
  */
-booksRouter.patch('/:id/canon', (req, res) => {
+booksRouter.patch('/:id/canon', asyncHandler(async (req, res) => {
   const book = ownBook(req.user!.id, req.params.id);
   if (!book) {
     res.status(404).json({ error: 'not_found', message: '书籍不存在' });
@@ -221,16 +375,30 @@ booksRouter.patch('/:id/canon', (req, res) => {
     return;
   }
 
+  try {
+    await assertContentAllowed({
+      text: JSON.stringify(canon),
+      scene: 'canon_output',
+      userId: req.user!.id,
+    });
+  } catch (error) {
+    if (isModerationBlocked(error)) {
+      res.status(422).json({ error: 'content_rejected', message: (error as Error).message });
+      return;
+    }
+    throw error;
+  }
+
   exec('UPDATE books SET canon_json = ?, updated_at = ? WHERE id = ?', JSON.stringify(canon), now(), book.id);
   logEvent(req.user!.id, 'canon_updated', { bookId: book.id });
   res.json({ ok: true, canon });
-});
+}));
 
 /**
  * 编辑卷蓝图：章号必须落在本卷范围内。
  * 已生成章节不会因蓝图修改而重写，只影响尚未生成的章节。
  */
-booksRouter.patch('/:id/volumes/:volumeIndex', (req, res) => {
+booksRouter.patch('/:id/volumes/:volumeIndex', asyncHandler(async (req, res) => {
   const book = ownBook(req.user!.id, req.params.id);
   if (!book) {
     res.status(404).json({ error: 'not_found', message: '书籍不存在' });
@@ -282,6 +450,20 @@ booksRouter.patch('/:id/volumes/:volumeIndex', (req, res) => {
   const nextCliffhanger = parsed.data.cliffhanger ?? volume.cliffhanger;
   const nextPlan = parsed.data.chapterPlan ? JSON.stringify(parsed.data.chapterPlan) : volume.chapter_plan;
 
+  try {
+    await assertContentAllowed({
+      text: [nextTitle, nextTheme, nextCliffhanger, nextPlan].join('\n'),
+      scene: 'book_input',
+      userId: req.user!.id,
+    });
+  } catch (error) {
+    if (isModerationBlocked(error)) {
+      res.status(422).json({ error: 'content_rejected', message: (error as Error).message });
+      return;
+    }
+    throw error;
+  }
+
   exec(
     'UPDATE volumes SET title = ?, theme = ?, cliffhanger = ?, chapter_plan = ? WHERE id = ?',
     nextTitle, nextTheme, nextCliffhanger, nextPlan, volume.id,
@@ -298,7 +480,7 @@ booksRouter.patch('/:id/volumes/:volumeIndex', (req, res) => {
       chapterPlan: parseJson<Record<string, string>>(nextPlan, {}),
     },
   });
-});
+}));
 
 booksRouter.delete('/:id', (req, res) => {
   const book = ownBook(req.user!.id, req.params.id);
@@ -310,17 +492,46 @@ booksRouter.delete('/:id', (req, res) => {
   res.json({ ok: true });
 });
 
-/** 建立 canon：最长 3 分钟（真实模型），前端以步骤态展示。 */
+/**
+ * 建立 canon。
+ * 默认异步：只入队并立即返回 202，前端订阅任务进度；
+ * `?sync=1` 或 CANON_ASYNC=0 时保留旧的同步 200 行为，供回滚使用。
+ */
 booksRouter.post('/:id/plan', asyncHandler(async (req, res) => {
   const book = ownBook(req.user!.id, req.params.id);
   if (!book) {
-    res.status(404).json({ error: 'not_found' });
+    res.status(404).json({ error: 'not_found', message: '书籍不存在' });
     return;
   }
   // 试用到期后不再消耗模型生成设定卡；已有设定仍可编辑
   const blocked = trialBlock(req.user!);
   if (blocked) {
     res.status(403).json(blocked);
+    return;
+  }
+
+  const asyncMode = config.canonAsync && req.query.sync !== '1';
+  if (asyncMode) {
+    if (book.canon_json) {
+      res.status(409).json({ error: 'canon_ready', message: '设定卡已存在，无需重复生成' });
+      return;
+    }
+    try {
+      const { jobId, reused } = enqueueCanon(req.user!.id, book.id);
+      logEvent(req.user!.id, 'canon_job_started', { bookId: book.id, jobId, reused });
+      res.status(202).json({ jobId, reused });
+    } catch (error) {
+      const code = (error as { code?: string }).code;
+      if (code === 'canon_ready') {
+        res.status(409).json({ error: 'canon_ready', message: (error as Error).message });
+        return;
+      }
+      if (code === 'book_missing') {
+        res.status(404).json({ error: 'not_found', message: '书籍不存在' });
+        return;
+      }
+      throw error;
+    }
     return;
   }
 
@@ -346,11 +557,27 @@ booksRouter.post('/:id/plan', asyncHandler(async (req, res) => {
   });
 
   const canon = extractJson<Record<string, unknown>>(result.content);
-  const heroes = (canon?.protagonist_team as unknown[] | undefined) ?? [];
-  const rules = (canon?.invariant_rules as unknown[] | undefined) ?? [];
-  if (!canon?.worldview || !canon?.main_line || heroes.length < 2 || rules.length < 3) {
-    res.status(422).json({ error: 'canon_invalid', message: '设定卡结构不完整（需要世界观/主线/至少 2 名主角/至少 3 条铁律），请重试' });
+  const validation = validateCanon(canon);
+  if (!validation.ok) {
+    res.status(422).json({
+      error: 'canon_invalid',
+      message: `设定卡结构不完整（${validation.issues.join('、')}），请重试`,
+    });
     return;
+  }
+
+  try {
+    await assertContentAllowed({
+      text: JSON.stringify(canon),
+      scene: 'canon_output',
+      userId: req.user!.id,
+    });
+  } catch (error) {
+    if (isModerationBlocked(error)) {
+      res.status(422).json({ error: 'content_rejected', message: (error as Error).message });
+      return;
+    }
+    throw error;
   }
 
   const totalVolumes = Math.ceil(book.total_chapters / book.volume_size);
@@ -364,7 +591,7 @@ booksRouter.post('/:id/plan', asyncHandler(async (req, res) => {
     "UPDATE books SET canon_json = ?, volumes_json = ?, status = 'ready', updated_at = ? WHERE id = ?",
     JSON.stringify(canon), JSON.stringify(volumes), now(), book.id,
   );
-  logEvent(req.user!.id, 'canon_ready', { bookId: book.id, mock: result.mock, volumes: totalVolumes });
+  logEvent(req.user!.id, 'canon_ready', { bookId: book.id, mock: result.mock, volumes: totalVolumes, async: false });
   res.json({ canon, totalVolumes, mock: result.mock });
 }));
 
@@ -510,41 +737,75 @@ booksRouter.get('/:id/metrics', (req, res) => {
   res.json({ summary: aggregateMetrics(items), chapters: items });
 });
 
-booksRouter.get('/:id/export', (req, res) => {
-  const book = ownBook(req.user!.id, req.params.id);
-  if (!book) {
+// DOCX 导出并发保护：全局 2、单用户 1，避免大文件同时占用内存
+let activeDocxExports = 0;
+const docxExportsByUser = new Map<string, number>();
+
+booksRouter.get('/:id/export', asyncHandler(async (req, res) => {
+  const format = req.query.format === 'docx' ? 'docx' : 'txt';
+  const bundle = loadExportBundle(req.user!.id, req.params.id);
+  if (!bundle) {
     res.status(404).json({ error: 'not_found' });
     return;
   }
-  const chapters = many<{ chapter_index: number; title: string; content: string }>(
-    "SELECT chapter_index, title, content FROM chapters WHERE book_id = ? AND content <> '' ORDER BY chapter_index ASC", book.id,
-  );
-  const canon = parseJson<Record<string, unknown>>(book.canon_json, {});
-  const heroes = (canon.protagonist_team as Array<Record<string, unknown>> | undefined) ?? [];
-  const head = [
-    `《${book.title}》`,
-    `题材：${book.genre} ｜ 平台：${book.platform} ｜ 计划：${book.total_chapters} 章 / 每章约 ${book.words_per_chapter} 字`,
-    '',
-    '【简介】',
-    book.topic,
-    '',
-    '【主要人物】',
-    ...heroes.map((hero) => `- ${hero.name}（${hero.role}）：${hero.personality}`),
-    '',
-    `共导出 ${chapters.length} 章`,
-    '',
-  ].join('\n');
-  const body = chapters.map((chapter) => `\n\n第${chapter.chapter_index}章 ${chapter.title.replace(/^第\d+章\s*/, '')}\n\n${chapter.content}`).join('');
-  const text = `${head}${body}`;
 
-  // 首次导出留痕：免费版导出后不再允许「免费重生成」
-  if (!book.exported_at) {
-    const exportedAt = now();
-    exec('UPDATE books SET exported_at = ? WHERE id = ?', exportedAt, book.id);
-    logEvent(req.user!.id, 'book_exported', { bookId: book.id, chapters: chapters.length, exportedAt });
+  const { book, chapters, disclosure } = bundle;
+  const userId = req.user!.id;
+  const counting = format === 'docx';
+  let countForUser = docxExportsByUser.get(userId) ?? 0;
+
+  if (counting) {
+    if (bundle.totalChars > MAX_EXPORT_CHARS) {
+      res.status(413).json({
+        error: 'export_too_large',
+        message: '正文超过 300 万字，请改用 TXT 导出或分批导出',
+      });
+      return;
+    }
+    if (activeDocxExports >= 2 || countForUser >= 1) {
+      res.status(429).json({ error: 'export_busy', message: '导出任务较多，请稍后重试' });
+      return;
+    }
+    activeDocxExports += 1;
+    countForUser += 1;
+    docxExportsByUser.set(userId, countForUser);
   }
 
-  res.setHeader('Content-Type', 'text/plain; charset=utf-8');
-  res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(book.title)}.txt"`);
-  res.send(text);
-});
+  try {
+    // 首次导出留痕：免费版导出后不再允许「免费重生成」
+    if (!book.exported_at) {
+      const exportedAt = now();
+      exec('UPDATE books SET exported_at = ? WHERE id = ?', exportedAt, book.id);
+      logEvent(userId, 'book_exported', {
+        bookId: book.id,
+        chapters: chapters.length,
+        exportedAt,
+        format,
+        aiLabelVersion: disclosure.version,
+      });
+    }
+
+    res.setHeader('X-AIGC-Label', encodeURIComponent(disclosure.explicit));
+    res.setHeader('X-AIGC-Model', encodeURIComponent(disclosure.model));
+    res.setHeader('X-AIGC-Label-Version', disclosure.version);
+
+    if (format === 'docx') {
+      const buffer = await renderDocx(bundle);
+      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+      res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(book.title)}.docx"`);
+      res.send(buffer);
+      return;
+    }
+
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(book.title)}.txt"`);
+    res.send(renderTxt(bundle));
+  } finally {
+    if (counting) {
+      activeDocxExports = Math.max(0, activeDocxExports - 1);
+      const next = (docxExportsByUser.get(userId) ?? 1) - 1;
+      if (next <= 0) docxExportsByUser.delete(userId);
+      else docxExportsByUser.set(userId, next);
+    }
+  }
+}));

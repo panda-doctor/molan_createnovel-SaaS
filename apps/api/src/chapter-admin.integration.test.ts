@@ -94,7 +94,7 @@ beforeAll(async () => {
   expect(created.status).toBe(201);
   bookId = created.body.id;
 
-  const planned = await call(`/books/${bookId}/plan`, { method: 'POST' });
+  const planned = await call(`/books/${bookId}/plan?sync=1`, { method: 'POST' });
   expect(planned.status).toBe(200);
 
   const generated = await call(`/books/${bookId}/generate`, {

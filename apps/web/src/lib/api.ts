@@ -1,12 +1,20 @@
 import type {
-  BookDetail, BookSummary, ChapterDetail, Canon, Job, MetricsResponse, Notification, User, VersionItem,
+  BillingOrder, BillingPlansResponse, BookDetail, BookSummary, ChapterDetail, CreateBookResult, Job, MetricsResponse,
+  Notification, PaidPlanId, PlanBookResult, User, VersionItem,
 } from './types';
 
 export class ApiError extends Error {
   status: number;
-  constructor(status: number, message: string) {
+  /** 服务端错误码，如 canon_ready / canon_running / plan_limit */
+  code?: string;
+  /** 字段级校验错误，用于行内定位 */
+  fields?: Array<{ path: string; message: string }>;
+
+  constructor(status: number, message: string, code?: string, fields?: Array<{ path: string; message: string }>) {
     super(message);
     this.status = status;
+    this.code = code;
+    this.fields = fields;
   }
 }
 
@@ -19,8 +27,15 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const isJson = response.headers.get('content-type')?.includes('application/json');
   const payload = isJson ? await response.json() : await response.text();
   if (!response.ok) {
-    const message = typeof payload === 'object' && payload ? (payload.message ?? payload.error) : '请求失败';
-    throw new ApiError(response.status, String(message));
+    const body = typeof payload === 'object' && payload
+      ? payload as { message?: string; error?: string; fields?: Array<{ path: string; message: string }> }
+      : null;
+    throw new ApiError(
+      response.status,
+      String(body?.message ?? body?.error ?? '请求失败'),
+      body?.error,
+      body?.fields,
+    );
   }
   return payload as T;
 }
@@ -40,8 +55,15 @@ export const api = {
   books: () => request<BookSummary[]>('/books'),
   book: (id: string) => request<BookDetail>(`/books/${id}`),
   createBook: (input: Record<string, unknown>) =>
-    request<{ id: string }>('/books', { method: 'POST', body: JSON.stringify(input) }),
-  planBook: (id: string) => request<{ canon: Canon; totalVolumes: number; mock: boolean }>(`/books/${id}/plan`, { method: 'POST' }),
+    request<CreateBookResult>('/books', { method: 'POST', body: JSON.stringify(input) }),
+  // 异步：只入队并返回任务 ID，前端订阅 /jobs/:id/events（断线自动轮询兜底）
+  planBook: (id: string) => request<PlanBookResult>(`/books/${id}/plan`, { method: 'POST' }),
+  // canon 生成前允许回改建书字段；生成后后端只接受 title
+  updateBook: (id: string, input: Record<string, unknown>) =>
+    request<{ ok: boolean; book: Record<string, unknown> }>(`/books/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(input),
+    }),
   generate: (id: string, volumeIndex: number) =>
     request<{ jobId: string; plannedChapters: number; truncated: boolean; remainingToday: number | null }>(
       `/books/${id}/generate`,
@@ -111,15 +133,36 @@ export const api = {
     request<{ ok: boolean }>('/auth/verify-email', { method: 'POST', body: JSON.stringify({ token }) }),
   resendVerification: () =>
     request<{ ok: boolean; alreadyVerified?: boolean }>('/me/verification-email', { method: 'POST' }),
+  updatePreferences: (input: { emailNotifyJobs: boolean }) =>
+    request<{ ok: boolean; emailNotifyJobs: boolean }>('/me/preferences', {
+      method: 'PATCH',
+      body: JSON.stringify(input),
+    }),
   forgotPassword: (email: string) =>
     request<{ ok: boolean }>('/auth/forgot-password', { method: 'POST', body: JSON.stringify({ email }) }),
   resetPassword: (token: string, password: string) =>
     request<{ ok: boolean }>('/auth/reset-password', { method: 'POST', body: JSON.stringify({ token, password }) }),
   deleteAccount: (password: string) =>
     request<{ ok: boolean }>('/me', { method: 'DELETE', body: JSON.stringify({ password }) }),
+
+  // 订阅与支付：金额由服务端价目表决定，前端只提交方案与月数
+  billingPlans: () => request<BillingPlansResponse>('/billing/plans'),
+  billingOrders: () => request<BillingOrder[]>('/billing/orders'),
+  billingOrder: (id: string) => request<BillingOrder>(`/billing/orders/${id}`),
+  createBillingOrder: (plan: PaidPlanId, months: number) =>
+    request<{ order: BillingOrder }>('/billing/orders', {
+      method: 'POST',
+      body: JSON.stringify({ plan, months }),
+    }),
+  /** 仅本地/测试环境可用；生产环境返回 404 */
+  mockPayOrder: (id: string) =>
+    request<{ ok: boolean; already: boolean; planExpiresAt: string | null }>(`/billing/orders/${id}/mock-pay`, {
+      method: 'POST',
+    }),
 };
 
 /** 全量数据导出是浏览器下载，不能走 fetch 解析，直接给浏览器跳转地址。 */
 export const accountExportUrl = '/api/me/export';
 
-export const exportUrl = (bookId: string) => `/api/books/${bookId}/export`;
+export const exportUrl = (bookId: string, format: 'txt' | 'docx' = 'txt') =>
+  `/api/books/${bookId}/export?format=${format}`;

@@ -8,6 +8,7 @@ import { refreshChapterSummary, scheduleSummaryRefresh } from '../memory';
 import { limitsFor, planOf, trialBlock } from '../plans';
 import { regenUsed } from '../quotas';
 import { callLlm } from '../llm';
+import { assertContentAllowed, isModerationBlocked } from '../moderation';
 import { asyncHandler } from '../http';
 
 export const chaptersRouter = Router();
@@ -18,6 +19,7 @@ interface ChapterRow {
   content: string; word_count: number; summary: string; status: string;
   qc_json: string | null; review_json: string | null; metrics_json: string | null;
   rounds: number; human_edited: number; summary_stale: number; updated_at: string;
+  ai_generated: number; ai_label_version: string | null; ai_model: string | null;
 }
 
 function ownChapter(userId: string, chapterId: string): ChapterRow | undefined {
@@ -59,6 +61,9 @@ chaptersRouter.get('/:id', (req, res) => {
     status: chapter.status,
     rounds: chapter.rounds,
     humanEdited: Boolean(chapter.human_edited),
+    aiGenerated: Boolean(chapter.ai_generated),
+    aiLabelVersion: chapter.ai_label_version ?? null,
+    aiModel: chapter.ai_model ?? null,
     qc: parseJson(chapter.qc_json, null),
     review: parseJson(chapter.review_json, null),
     metrics: parseJson(chapter.metrics_json, null),
@@ -71,7 +76,7 @@ chaptersRouter.get('/:id', (req, res) => {
  * 并发保护：请求带上读取时的 updatedAt，条件更新失败返回 409（不带则视为强制覆盖）。
  * 记忆保护：正文变了就把 summary_stale 置 1，并异步重算摘要，避免下一章按旧摘要生成。
  */
-chaptersRouter.patch('/:id', (req, res) => {
+chaptersRouter.patch('/:id', asyncHandler(async (req, res) => {
   const chapter = ownChapter(req.user!.id, req.params.id);
   if (!chapter) {
     res.status(404).json({ error: 'not_found' });
@@ -87,6 +92,15 @@ chaptersRouter.patch('/:id', (req, res) => {
     return;
   }
   const content = parsed.data.content;
+  try {
+    await assertContentAllowed({ text: content, scene: 'rewrite_output', userId: req.user!.id });
+  } catch (error) {
+    if (isModerationBlocked(error)) {
+      res.status(422).json({ error: 'content_rejected', message: (error as Error).message });
+      return;
+    }
+    throw error;
+  }
   const qc = runQc(content);
   const metrics = analyzeProse(content);
   const nextUpdatedAt = now();
@@ -120,7 +134,7 @@ chaptersRouter.patch('/:id', (req, res) => {
   scheduleSummaryRefresh(chapter.id);
   logEvent(req.user!.id, 'chapter_saved', { chapterId: chapter.id, wordCount: qc.wordCount, summaryStale: true });
   res.json({ ok: true, wordCount: qc.wordCount, qc, metrics, updatedAt: nextUpdatedAt, summaryStale: true });
-});
+}));
 
 /** 手动重算记忆：后台刷新失败（如 Key 失效）时，给作者一个重试入口。 */
 chaptersRouter.post('/:id/summary', asyncHandler(async (req, res) => {
@@ -302,6 +316,16 @@ chaptersRouter.post('/:id/rewrite', asyncHandler(async (req, res) => {
     }),
     mock: () => selection,
   });
+
+  try {
+    await assertContentAllowed({ text: result.content, scene: 'rewrite_output', userId: req.user!.id });
+  } catch (error) {
+    if (isModerationBlocked(error)) {
+      res.status(422).json({ error: 'content_rejected', message: (error as Error).message });
+      return;
+    }
+    throw error;
+  }
 
   logEvent(req.user!.id, 'chapter_local_rewrite', { chapterId: chapter.id, mock: result.mock });
   res.json({ text: result.content.trim(), mock: result.mock });

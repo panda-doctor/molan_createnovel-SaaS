@@ -8,12 +8,17 @@ import { config } from './config';
 import { one } from './db';
 import { requestIdOf, requestLogger } from './http';
 import { authRouter, meRouter } from './routes/auth';
+import { billingRouter } from './routes/billing';
 import { credentialsRouter } from './routes/credentials';
 import { booksRouter } from './routes/books';
 import { chaptersRouter } from './routes/chapters';
 import { jobsRouter } from './routes/jobs';
 import { leadsRouter } from './routes/leads';
 import { logger } from './logger';
+import { mailStatus } from './mailer';
+import { outboxStats } from './mail-outbox';
+import { moderationStatus } from './moderation';
+import { captureException, initObservability, sentryStatus, setupSentryErrorHandler } from './observability';
 
 /**
  * 构造 Express 应用但不监听端口。
@@ -21,6 +26,7 @@ import { logger } from './logger';
  * 而不必关心 8787 是否已被开发服务器占用。
  */
 export function createApp(): express.Express {
+  initObservability();
   const app = express();
   app.disable('x-powered-by');
   // 生产部署固定位于 Caddy 之后（deploy/Caddyfile）。不信任反向代理转发头时
@@ -30,27 +36,51 @@ export function createApp(): express.Express {
   // 追踪 ID 必须最先挂载：后续任何中间件报错都能带上同一个 requestId
   app.use(requestLogger());
   app.use(cors({ origin: config.webOrigin, credentials: true }));
-  app.use(express.json({ limit: '1mb' }));
+  // 保留原始 body：微信回调验签必须对原始字节签名，不能依赖重新序列化
+  app.use(express.json({
+    limit: '1mb',
+    verify: (req, _res, buffer) => {
+      (req as unknown as { rawBody?: string }).rawBody = buffer.toString('utf8');
+    },
+  }));
   app.use(cookieParser());
 
   app.get('/api/health', (_req, res) => {
     let dbOk = true;
+    let jobsBacklog = 0;
     try {
       one('SELECT 1 AS ok');
+      jobsBacklog = one<{ n: number }>(
+        "SELECT COUNT(*) AS n FROM jobs WHERE status IN ('queued','running')",
+      )?.n ?? 0;
     } catch {
       dbOk = false;
     }
+    const moderation = moderationStatus();
+    const sentry = sentryStatus();
+    const mail = mailStatus();
+    const outbox = outboxStats();
     res.status(dbOk ? 200 : 503).json({
       ok: dbOk,
       service: 'molan-api',
       version: '0.1.0',
+      release: config.release,
       uptimeSeconds: Math.round(process.uptime()),
       time: new Date().toISOString(),
-      checks: { db: dbOk ? 'ok' : 'error' },
+      checks: {
+        db: dbOk ? 'ok' : 'error',
+        jobsBacklog,
+        moderation: moderation.configured ? moderation.provider : 'degraded',
+        sentry: sentry.initialized ? 'on' : sentry.configured ? 'configured' : 'off',
+        mail: mail.configured ? mail.transport : 'error',
+        mailBacklog: outbox.queued,
+        mailOldestMinutes: outbox.oldestQueuedMinutes,
+      },
     });
   });
 
   app.use('/api/auth', authRouter);
+  app.use('/api/billing', billingRouter);
   app.use('/api/me', meRouter);
   app.use('/api/credentials', credentialsRouter);
   app.use('/api/books', booksRouter);
@@ -69,10 +99,14 @@ export function createApp(): express.Express {
     res.status(404).json({ error: 'not_found', path: req.path });
   });
 
+  // 统一错误中间件之前挂载：Sentry 捕获后继续交给下面的 JSON 响应
+  setupSentryErrorHandler(app);
+
   app.use((error: Error & { status?: number; type?: string }, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
     const status = error.status && error.status >= 400 && error.status < 600 ? error.status : 500;
     const requestId = requestIdOf(res);
     if (status >= 500) {
+      captureException(error, { requestId, route: res.req?.path });
       logger.error('unhandled_error', { requestId, message: error.message, stack: error.stack?.slice(0, 400) });
     } else {
       // 客户端错误（如 JSON 语法错误）不写 error 级别，避免污染告警

@@ -15,6 +15,41 @@ export const config = {
   dbPath: process.env.DATABASE_PATH ?? join(repoRoot, '.data', 'novel.db'),
   deepseekBaseUrl: process.env.DEEPSEEK_BASE_URL ?? 'https://api.deepseek.com',
   isProd: process.env.NODE_ENV === 'production',
+  /** canon 默认走异步任务；设为 0 可回退到同步生成 */
+  canonAsync: process.env.CANON_ASYNC !== '0',
+  /** 草稿清理首日建议只观察不删除：DRAFT_CLEANUP_DRY_RUN=1 */
+  draftCleanupDryRun: process.env.DRAFT_CLEANUP_DRY_RUN === '1' || process.env.DRAFT_CLEANUP_DRY_RUN === 'true',
+  /** 内容审核：aliyun（需 AccessKey）| keyword | off */
+  moderationProvider: (process.env.MODERATION_PROVIDER ?? 'keyword').toLowerCase(),
+  moderationTimeoutMs: Number(process.env.MODERATION_TIMEOUT_MS ?? 1500),
+  aliyunAccessKeyId: process.env.ALIYUN_ACCESS_KEY_ID ?? '',
+  aliyunAccessKeySecret: process.env.ALIYUN_ACCESS_KEY_SECRET ?? '',
+  aliyunModerationRegion: process.env.ALIYUN_MODERATION_REGION ?? 'cn-shanghai',
+  /** 生成内容标识里记录的模型名 */
+  llmModel: process.env.DEEPSEEK_MODEL ?? 'deepseek-chat',
+  /** 可观测性：未配置 DSN 时全部降级为 no-op */
+  sentryDsn: process.env.SENTRY_DSN ?? '',
+  sentryTracesSampleRate: Number(process.env.SENTRY_TRACES_SAMPLE_RATE ?? 0.1),
+  release: process.env.SENTRY_RELEASE ?? process.env.APP_RELEASE ?? 'dev',
+  nodeEnv: process.env.NODE_ENV ?? 'development',
+  /** 邮件：console | memory | smtp */
+  mailTransport: (process.env.MAIL_TRANSPORT ?? 'console').toLowerCase(),
+  mailHost: process.env.MAIL_HOST ?? '',
+  mailPort: Number(process.env.MAIL_PORT ?? 587),
+  mailSecure: process.env.MAIL_SECURE === '1' || process.env.MAIL_SECURE === 'true',
+  mailUser: process.env.MAIL_USER ?? '',
+  mailPass: process.env.MAIL_PASS ?? '',
+  mailFrom: process.env.MAIL_FROM ?? '墨阑 <no-reply@molan.local>',
+  /** 微信支付 API v3（Native）；未配置时下单返回 503，后台手动开通兜底 */
+  wechatAppId: process.env.WECHAT_APP_ID ?? '',
+  wechatMchId: process.env.WECHAT_MCH_ID ?? '',
+  wechatApiV3Key: process.env.WECHAT_API_V3_KEY ?? '',
+  wechatMchSerialNo: process.env.WECHAT_MCH_SERIAL_NO ?? '',
+  wechatMchPrivateKey: process.env.WECHAT_MCH_PRIVATE_KEY ?? '',
+  wechatPlatformPublicKey: process.env.WECHAT_PLATFORM_PUBLIC_KEY ?? '',
+  wechatNotifyUrl: process.env.WECHAT_NOTIFY_URL ?? '',
+  /** 仅本地/测试：允许 mock 支付直接履约 */
+  paymentMock: process.env.PAYMENT_MOCK === '1' && process.env.NODE_ENV !== 'production',
 };
 
 /**

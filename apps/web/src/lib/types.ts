@@ -11,12 +11,61 @@ export interface User {
   trialEndsAt?: string | null;
   trialDaysLeft?: number | null;
   trialExpired?: boolean;
+  /** 付费方案到期时间；trial 为 null */
+  planExpiresAt?: string | null;
   bookCount?: number;
+  /** 方案额度：新建页据此计算有效每卷章数 */
+  limits?: { books: number; volumeSize: number; chaptersPerDay: number | null };
   emailVerified?: boolean;
+  /** 任务完成邮件开关（默认开启） */
+  emailNotifyJobs?: boolean;
   hasKey: boolean;
   keyMasked: string | null;
   keyUpdatedAt: string | null;
   usage: { calls: number; outputChars: number };
+}
+
+/** 付费方案标识；金额一律由服务端价目表返回，前端只负责展示 */
+export type PaidPlanId = 'creator' | 'studio';
+
+export interface BillingPlanPeriod {
+  months: number;
+  amountCents: number;
+  label: string;
+}
+
+export interface BillingPlan {
+  id: PaidPlanId;
+  name: string;
+  tagline: string;
+  monthlyCents: number;
+  features: string[];
+  periods: BillingPlanPeriod[];
+}
+
+export interface BillingPlansResponse {
+  plans: BillingPlan[];
+  currentPlan: string;
+  planExpiresAt: string | null;
+  wechatConfigured: boolean;
+  /** 本地/测试环境允许模拟支付，生产恒为 false */
+  mock: boolean;
+}
+
+export type BillingOrderStatus = 'created' | 'paid' | 'fulfilled' | 'cancelled' | 'expired';
+
+export interface BillingOrder {
+  id: string;
+  plan: PaidPlanId;
+  planName: string;
+  months: number;
+  amountCents: number;
+  status: BillingOrderStatus | string;
+  /** 微信 Native 二维码链接；mock 模式下为 mock:// 占位 */
+  codeUrl: string | null;
+  expiresAt: string | null;
+  paidAt: string | null;
+  createdAt: string;
 }
 
 /** 书籍维度的当日额度与到期状态，由 GET /books/:id 返回 */
@@ -95,7 +144,55 @@ export interface ChapterItem {
   status: ChapterStatus;
   wordCount: number;
   rounds: number;
+  aiGenerated?: boolean;
+  aiLabelVersion?: string | null;
+  aiModel?: string | null;
   updatedAt: string;
+}
+
+/** AI 标识：导出、页面与 API 共用同一版本化文案 */
+export interface AiDisclosure {
+  version: string;
+  model: string;
+  generatedAt: string;
+  explicit: string;
+  machine: string;
+}
+
+/** 机器可读的任务失败码：前端据此给出可操作提示，而不是展示上游报文 */
+export type JobErrorCode =
+  | 'llm_auth'
+  | 'llm_rate_limit'
+  | 'llm_timeout'
+  | 'llm_upstream'
+  | 'llm_empty'
+  | 'llm_unknown'
+  | 'canon_invalid'
+  | 'book_missing'
+  | 'canon_ready'
+  | 'interrupted'
+  | 'moderation_blocked';
+
+export interface CanonJobView {
+  id: string;
+  type: 'canon';
+  status: 'queued' | 'running' | 'succeeded' | 'failed';
+  stage: string;
+  message: string;
+  errorCode: JobErrorCode | null;
+  updatedAt: string;
+}
+
+/** 建书幂等返回：reused=true 表示命中同一 clientToken 的既有书 */
+export interface CreateBookResult {
+  id: string;
+  status: string;
+  reused: boolean;
+}
+
+export interface PlanBookResult {
+  jobId: string;
+  reused: boolean;
 }
 
 export interface BookDetail {
@@ -110,6 +207,10 @@ export interface BookDetail {
   volumeSize: number;
   wordsPerChapter: number;
   canon: Canon | null;
+  /** 最近一次设定卡任务：刷新后据此恢复运行中/失败状态 */
+  canonJob: CanonJobView | null;
+  /** AI 标识：页面与导出共用 */
+  aiDisclosure?: AiDisclosure;
   volumes: VolumeItem[];
   chapters: ChapterItem[];
   progress: { chapters: number; needsReview: number; words: number };
@@ -178,6 +279,9 @@ export interface ChapterDetail {
   status: ChapterStatus;
   rounds: number;
   humanEdited: boolean;
+  aiGenerated?: boolean;
+  aiLabelVersion?: string | null;
+  aiModel?: string | null;
   qc: QcReport | null;
   review: ReviewReport | null;
   metrics: ProseMetrics | null;
@@ -201,6 +305,8 @@ export interface JobFailure {
 export interface Job {
   id: string;
   bookId: string;
+  /** canon / volume / chapter */
+  type: string;
   volumeIndex: number;
   chapterIndex?: number | null;
   status: 'queued' | 'running' | 'succeeded' | 'failed';
@@ -210,6 +316,7 @@ export interface Job {
   stage: string;
   message: string;
   error: string | null;
+  errorCode: JobErrorCode | null;
   /** 失败章节明细：哪一章、什么原因 */
   failures: JobFailure[];
   createdAt: string;

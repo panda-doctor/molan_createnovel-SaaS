@@ -9,8 +9,9 @@ import { currentUser, requireAuth } from '../auth';
 import { rateLimit } from '../rate-limit';
 import { logger } from '../logger';
 import { consumeAuthToken, invalidateAuthTokens, issueAuthToken } from '../auth-tokens';
-import { sendMail } from '../mailer';
-import { trialEndsAtFrom, trialState } from '../plans';
+import { enqueueMail } from '../mail-outbox';
+import { resetPasswordMail, verificationMail } from '../mail-templates';
+import { limitsFor, trialEndsAtFrom, trialState } from '../plans';
 
 export const authRouter = Router();
 
@@ -22,10 +23,14 @@ function mailLink(path: string, token: string): string {
 /** 发送验证邮件；失败只记日志，不阻塞注册与重发接口。 */
 async function sendVerificationEmail(userId: string, email: string): Promise<void> {
   const token = await issueAuthToken(userId, 'verify_email');
-  await sendMail({
+  const rendered = verificationMail(mailLink('/verify-email', token));
+  enqueueMail({
     to: email,
-    subject: '验证你的墨阑邮箱',
-    text: `点击下面的链接完成邮箱验证（24 小时内有效）：\n${mailLink('/verify-email', token)}\n\n如果不是你本人操作，忽略这封邮件即可。`,
+    subject: rendered.subject,
+    text: rendered.text,
+    html: rendered.html,
+    kind: 'verification',
+    userId,
   });
 }
 
@@ -134,12 +139,14 @@ authRouter.post('/forgot-password', rateLimit({ windowMs: 60_000, max: 5 }), asy
   const user = await store.one<{ id: string; email: string }>('SELECT id, email FROM users WHERE email = ?', email);
   if (user) {
     const token = await issueAuthToken(user.id, 'reset_password');
-    void sendMail({
+    const rendered = resetPasswordMail(mailLink('/reset-password', token));
+    enqueueMail({
       to: user.email,
-      subject: '重置你的墨阑密码',
-      text: `点击下面的链接设置新密码（1 小时内有效）：\n${mailLink('/reset-password', token)}\n\n如果不是你本人操作，忽略这封邮件即可，密码不会被修改。`,
-    }).catch((error) => {
-      logger.warn('reset_mail_failed', { userId: user.id, message: (error as Error).message });
+      subject: rendered.subject,
+      text: rendered.text,
+      html: rendered.html,
+      kind: 'reset_password',
+      userId: user.id,
     });
   }
   res.json({ ok: true });
@@ -210,10 +217,11 @@ authRouter.get('/me', asyncHandler(async (req, res) => {
     user.id, new Date(Date.now() - 30 * 86400_000).toISOString(),
   );
   const bookCount = (await store.one<{ n: number }>('SELECT COUNT(*) AS n FROM books WHERE user_id = ?', user.id))?.n ?? 0;
-  const account = await store.one<{ email_verified_at: string | null }>(
-    'SELECT email_verified_at FROM users WHERE id = ?', user.id,
+  const account = await store.one<{ email_verified_at: string | null; email_notify_jobs: number }>(
+    'SELECT email_verified_at, email_notify_jobs FROM users WHERE id = ?', user.id,
   );
   const trial = trialState(user);
+  const planLimits = limitsFor(user.plan);
   res.json({
     id: user.id,
     email: user.email,
@@ -223,8 +231,16 @@ authRouter.get('/me', asyncHandler(async (req, res) => {
     trialEndsAt: trial.endsAt,
     trialDaysLeft: trial.daysLeft,
     trialExpired: trial.expired,
+    planExpiresAt: user.plan_expires_at ?? null,
     bookCount,
+    // 新建页据此计算有效每卷章数与总卷数，避免前端硬编码方案上限
+    limits: {
+      books: planLimits.books,
+      volumeSize: planLimits.volumeSize,
+      chaptersPerDay: planLimits.chaptersPerDay,
+    },
     emailVerified: Boolean(account?.email_verified_at),
+    emailNotifyJobs: account?.email_notify_jobs !== 0,
     hasKey: Boolean(keyRow && keyRow.status === 'active'),
     keyMasked: keyRow ? `sk-••••••••${keyRow.last4}` : null,
     keyUpdatedAt: keyRow?.updated_at ?? null,
@@ -246,6 +262,22 @@ meRouter.get('/notifications', asyncHandler(async (req, res) => {
 meRouter.post('/notifications/read', asyncHandler(async (req, res) => {
   await store.exec('UPDATE notifications SET read = 1 WHERE user_id = ?', req.user!.id);
   res.json({ ok: true });
+}));
+
+/** 邮件偏好：任务完成邮件可关闭，验证/重置等安全邮件不受影响。 */
+meRouter.patch('/preferences', asyncHandler(async (req, res) => {
+  const parsed = z.object({ emailNotifyJobs: z.boolean() }).safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'invalid_input', message: 'emailNotifyJobs 必须是布尔值' });
+    return;
+  }
+  await store.exec(
+    'UPDATE users SET email_notify_jobs = ? WHERE id = ?',
+    parsed.data.emailNotifyJobs ? 1 : 0,
+    req.user!.id,
+  );
+  logEvent(req.user!.id, 'preferences_updated', { emailNotifyJobs: parsed.data.emailNotifyJobs });
+  res.json({ ok: true, emailNotifyJobs: parsed.data.emailNotifyJobs });
 }));
 
 /** 重发验证邮件：需要登录，已验证的账号直接返回状态，不重复发信。 */

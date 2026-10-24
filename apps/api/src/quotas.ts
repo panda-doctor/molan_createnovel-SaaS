@@ -1,3 +1,4 @@
+import { AI_LABEL_VERSION } from './ai-label';
 import { exec, now, one, uid } from './db';
 import { limitsFor } from './plans';
 
@@ -36,9 +37,17 @@ function insertLog(
   kind: 'new' | 'regen', jobId: string,
 ): void {
   exec(
-    `INSERT INTO generation_logs (id, user_id, book_id, chapter_index, kind, day, job_id, status, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, 'reserved', ?)`,
-    uid(), userId, bookId, chapterIndex, kind, dayKey(), jobId, now(),
+    `INSERT INTO generation_logs (id, user_id, book_id, chapter_index, kind, day, job_id, status, ai_label_version, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 'reserved', ?, ?)`,
+    uid(), userId, bookId, chapterIndex, kind, dayKey(), jobId, AI_LABEL_VERSION, now(),
+  );
+}
+
+/** 章节落库后回填实际模型，导出标识与审计都以这里为准。 */
+export function markChapterAi(jobId: string, chapterIndex: number, aiModel: string): void {
+  exec(
+    'UPDATE generation_logs SET ai_model = ?, ai_label_version = ? WHERE job_id = ? AND chapter_index = ?',
+    aiModel, AI_LABEL_VERSION, jobId, chapterIndex,
   );
 }
 

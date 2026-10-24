@@ -5,6 +5,7 @@ import { api } from '../lib/api';
 import type { BookSummary } from '../lib/types';
 import { PLATFORM_LABEL, cn, formatWords, percent, timeAgo } from '../lib/format';
 import { ProgressRing } from '../components/ui/ProgressRing';
+import { UpgradeDialog } from '../components/billing/UpgradeDialog';
 import { useAuth } from '../hooks/useAuth';
 
 const GRADIENTS = [
@@ -15,13 +16,26 @@ const GRADIENTS = [
 ];
 
 export default function Bookshelf() {
-  const { user } = useAuth();
+  const { user, refresh } = useAuth();
   const [books, setBooks] = useState<BookSummary[] | null>(null);
   const [error, setError] = useState('');
+  const [upgradeOpen, setUpgradeOpen] = useState(false);
 
   useEffect(() => {
     api.books().then(setBooks).catch((caught) => setError(String(caught.message ?? '加载失败')));
   }, []);
+
+  /** 删除未完成草稿：立即释放方案额度，书架与 user.bookCount 同步刷新。 */
+  const removeDraft = async (id: string, title: string) => {
+    if (!window.confirm(`删除《${title}》的草稿？删除后无法恢复。`)) return;
+    try {
+      await api.deleteBook(id);
+      setBooks((previous) => (previous ?? []).filter((book) => book.id !== id));
+      await refresh();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : '删除失败，请稍后重试');
+    }
+  };
 
   const canCreate = !user?.trialExpired
     && !(user?.plan === 'trial' && (user?.bookCount ?? 0) >= 1);
@@ -53,13 +67,14 @@ export default function Bookshelf() {
             开新书
           </Link>
         ) : (
-          <span
+          <button
+            onClick={() => setUpgradeOpen(true)}
             title={user?.trialExpired ? '免费试用已结束' : '免费版最多 1 本书，升级后可继续新建'}
-            className="inline-flex h-10 cursor-not-allowed items-center gap-2 rounded-xl bg-teal-600/40 px-4 text-[13.5px] font-medium text-white"
+            className="inline-flex h-10 items-center gap-2 rounded-xl bg-teal-600 px-4 text-[13.5px] font-medium text-white transition hover:bg-teal-500"
           >
             <Plus size={15} />
-            {user?.trialExpired ? '试用已结束' : '已达上限'}
-          </span>
+            {user?.trialExpired ? '试用已结束 · 升级' : '升级后继续新建'}
+          </button>
         )}
       </div>
 
@@ -102,20 +117,23 @@ export default function Bookshelf() {
         <div className="mt-10 grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
           {books.map((book, index) => {
             const done = percent(book.chapterCount, book.totalChapters);
-            return (
-              <Link
-                key={book.id}
-                to={`/app/books/${book.id}`}
-                className="group animate-fade-up rounded-2xl border border-ink/8 bg-white/70 p-4 transition duration-300 hover:-translate-y-1 hover:border-teal-600/25 hover:shadow-paper"
-                style={{ animationDelay: `${index * 60}ms` }}
-              >
+            // planning = 设定卡未完成：给「继续设定/删除草稿」入口，而不是直接进正文页
+            const isDraft = book.status === 'planning';
+            const shell = 'group animate-fade-up rounded-2xl border bg-white/70 p-4 transition duration-300 hover:-translate-y-1 hover:shadow-paper';
+
+            const cover = (
+              <>
                 <div className={cn('relative flex aspect-[4/3] flex-col justify-between overflow-hidden rounded-xl bg-linear-to-br p-5 text-paper', GRADIENTS[index % GRADIENTS.length])}>
                   <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_80%_0%,rgba(255,255,255,0.28),transparent_55%)]" />
                   <div className="flex items-start justify-between">
                     <span className="rounded-full border border-paper/25 px-2 py-0.5 text-[10.5px] tracking-wider">
                       {PLATFORM_LABEL[book.platform]}
                     </span>
-                    {book.needsReview > 0 ? (
+                    {isDraft ? (
+                      <span className="rounded-full bg-clay/90 px-2 py-0.5 text-[10.5px] font-medium text-white">
+                        设定未完成
+                      </span>
+                    ) : book.needsReview > 0 ? (
                       <span className="rounded-full bg-clay/90 px-2 py-0.5 text-[10.5px] font-medium text-white">
                         {book.needsReview} 章待复审
                       </span>
@@ -133,17 +151,58 @@ export default function Bookshelf() {
                     <span className="absolute text-[10.5px] font-medium tabular-nums text-teal-700">{done}%</span>
                   </div>
                   <div className="min-w-0 flex-1">
-                    <p className="text-[13px] text-ink">
-                      {book.chapterCount} / {book.totalChapters} 章
-                      <span className="mx-1.5 text-ink/20">·</span>
-                      {formatWords(book.wordTotal)} 字
-                    </p>
+                    {isDraft ? (
+                      <p className="text-[13px] text-ink">设定卡待生成</p>
+                    ) : (
+                      <p className="text-[13px] text-ink">
+                        {book.chapterCount} / {book.totalChapters} 章
+                        <span className="mx-1.5 text-ink/20">·</span>
+                        {formatWords(book.wordTotal)} 字
+                      </p>
+                    )}
                     <p className="mt-0.5 truncate text-[11.5px] text-ink-faint">
                       每章约 {book.wordsPerChapter} 字 · {timeAgo(book.updatedAt)}更新
                     </p>
                   </div>
                   <ArrowUpRight size={15} className="text-ink-faint transition group-hover:-translate-y-0.5 group-hover:text-teal-700" />
                 </div>
+              </>
+            );
+
+            if (isDraft) {
+              return (
+                <div
+                  key={book.id}
+                  className={cn(shell, 'border-dashed border-clay/30')}
+                  style={{ animationDelay: `${index * 60}ms` }}
+                >
+                  {cover}
+                  <div className="mt-3 flex items-center gap-2 px-1">
+                    <Link
+                      to={`/app/books/new?book=${book.id}`}
+                      className="inline-flex h-8 flex-1 items-center justify-center rounded-lg bg-teal-600 px-3 text-[12.5px] font-medium text-white transition hover:bg-teal-500"
+                    >
+                      继续设定
+                    </Link>
+                    <button
+                      onClick={() => { void removeDraft(book.id, book.title); }}
+                      className="inline-flex h-8 items-center rounded-lg border border-ink/12 bg-white px-3 text-[12.5px] text-ink-soft transition hover:border-brick/30 hover:text-brick"
+                    >
+                      删除草稿
+                    </button>
+                  </div>
+                </div>
+              );
+            }
+
+            return (
+              <Link
+                key={book.id}
+                to={`/app/books/${book.id}`}
+                className={cn(shell, 'border-ink/8 hover:border-teal-600/25')}
+                style={{ animationDelay: `${index * 60}ms` }}
+              >
+                {cover}
               </Link>
             );
           })}
@@ -159,6 +218,12 @@ export default function Bookshelf() {
           ) : null}
         </div>
       )}
+
+      <UpgradeDialog
+        open={upgradeOpen}
+        onClose={() => setUpgradeOpen(false)}
+        onUpgraded={refresh}
+      />
     </div>
   );
 }

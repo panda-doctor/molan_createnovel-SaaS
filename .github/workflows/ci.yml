@@ -8,6 +8,16 @@ on:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    # CI 不联网调用任何外部服务：审核走关键词、邮件只存内存、Sentry/微信/模型全部为空
+    env:
+      NODE_ENV: test
+      MODERATION_PROVIDER: keyword
+      MAIL_TRANSPORT: memory
+      SENTRY_DSN: ''
+      WECHAT_APP_ID: ''
+      WECHAT_MCH_ID: ''
+      WECHAT_API_V3_KEY: ''
+      PAYMENT_MOCK: '0'
     steps:
       - uses: actions/checkout@v4
 

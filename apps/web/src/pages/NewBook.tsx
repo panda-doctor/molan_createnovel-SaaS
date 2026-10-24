@@ -1,11 +1,19 @@
-import { useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { ArrowLeft, ArrowRight, Check, Loader2, Sparkles } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import {
+  AlertTriangle, ArrowLeft, ArrowRight, Check, Loader2, RotateCcw, Settings, Sparkles, Trash2,
+} from 'lucide-react';
 import { api, ApiError } from '../lib/api';
-import type { Canon, Platform } from '../lib/types';
+import type { BookDetail, Canon, Platform } from '../lib/types';
 import { cn, formatWords } from '../lib/format';
 import { CanonPreview } from '../components/book/CanonPreview';
 import { useAuth } from '../hooks/useAuth';
+import { useJobStream } from '../hooks/useJobStream';
+import {
+  BOOK_LIMITS, DEFAULT_BOOK_FORM, clampNumber, effectiveVolumeSize, hasBookFormErrors,
+  totalVolumes, validateBookForm, type BookForm, type BookFormErrors,
+} from '../lib/newBookValidation';
+import { clearDraft, loadDraft, newClientToken, saveDraft } from '../lib/newBookDraft';
 
 const PLATFORMS: Array<{ id: Platform; name: string; hint: string }> = [
   { id: 'fanqie', name: '番茄小说', hint: '男频 · 快节奏 · 强钩子' },
@@ -16,86 +24,361 @@ const PLATFORMS: Array<{ id: Platform; name: string; hint: string }> = [
 
 const PRESETS = [
   { name: '小样试水', chapters: 20, volumeSize: 5, words: 2000 },
-  { name: '标准连载', chapters: 60, volumeSize: 5, words: 2200 },
-  { name: '长篇冲刺', chapters: 200, volumeSize: 5, words: 2300 },
+  { name: '标准连载', chapters: 600, volumeSize: 20, words: 2200 },
+  { name: '长篇连载', chapters: 1000, volumeSize: 25, words: 2300 },
 ];
 
 const STAGES = ['建立世界观与时代规则', '设计主角团与成长弧线', '编写反派动机与弱点', '校验铁律与主线阶段'];
 
+/** 失败码 → 作者能直接执行的下一步，避免把上游报文原样丢给用户。 */
+const FAILURE_HINT: Record<string, string> = {
+  llm_auth: 'API Key 无效或已失效，请到设置页重新绑定后再试。',
+  llm_rate_limit: '模型额度不足或触发限流，稍后重试，或检查账户余额。',
+  llm_timeout: '模型响应超时，网络恢复后可以直接重试。',
+  llm_upstream: '模型服务暂时不可用，请稍后重试。',
+  llm_empty: '模型这次没有返回内容，重试通常可以解决。',
+  canon_invalid: '模型给出的设定结构不完整，重试或补充核心设定后再生成。',
+  moderation_blocked: '内容未通过安全审核，请修改主题、核心设定或蓝图后重试。',
+  book_missing: '这本书已被删除，请重新创建。',
+  interrupted: '服务重启导致任务中断，可以直接重试。',
+  llm_unknown: '生成失败了，可以重试，或返回修改后重新生成。',
+};
+
+type Phase = 'form' | 'creating' | 'canonRunning' | 'canonPreview' | 'canonFailed';
+
+function formOf(book: BookDetail): BookForm {
+  return {
+    title: book.title,
+    genre: book.genre,
+    platform: book.platform,
+    topic: book.topic,
+    coreSetting: book.coreSetting,
+    totalChapters: book.totalChapters,
+    volumeSize: book.volumeSize,
+    wordsPerChapter: book.wordsPerChapter,
+  };
+}
+
+function messageOf(error: unknown, fallback = '生成失败，请稍后重试'): string {
+  return error instanceof Error && error.message ? error.message : fallback;
+}
+
 export default function NewBook() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { user, refresh } = useAuth();
-  const [step, setStep] = useState(1);
-  const [title, setTitle] = useState('');
-  const [genre, setGenre] = useState('都市校园·系统流');
-  const [platform, setPlatform] = useState<Platform>('fanqie');
-  const [topic, setTopic] = useState('');
-  const [coreSetting, setCoreSetting] = useState('');
-  const [chapters, setChapters] = useState(60);
-  const [volumeSize, setVolumeSize] = useState(5);
-  const [words, setWords] = useState(2200);
-  const [bookId, setBookId] = useState('');
-  const [canon, setCanon] = useState<Canon | null>(null);
-  const [stage, setStage] = useState(0);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
 
-  const volumes = useMemo(() => Math.ceil(chapters / volumeSize), [chapters, volumeSize]);
-  const totalWords = chapters * words;
+  const [form, setForm] = useState<BookForm>(DEFAULT_BOOK_FORM);
+  const [errors, setErrors] = useState<BookFormErrors>({});
+  const [phase, setPhase] = useState<Phase>('form');
+  const [step, setStep] = useState(1);
+  const [bookId, setBookId] = useState('');
+  const [jobId, setJobId] = useState('');
+  const [clientToken, setClientToken] = useState(() => newClientToken());
+  const [canon, setCanon] = useState<Canon | null>(null);
+  const [failure, setFailure] = useState<{ code: string | null; message: string } | null>(null);
+  const [error, setError] = useState('');
+  const [deleting, setDeleting] = useState(false);
+  const [animStage, setAnimStage] = useState(0);
+
+  const job = useJobStream(jobId);
+  const restored = useRef(false);
+  const submitting = useRef(false);
+
+  const planVolumeLimit = user?.limits?.volumeSize ?? BOOK_LIMITS.volumeSize.max;
+  const volumeSize = effectiveVolumeSize(form.volumeSize, planVolumeLimit);
+  const volumes = useMemo(() => totalVolumes(form.totalChapters, volumeSize), [form.totalChapters, volumeSize]);
+  const totalWords = Math.max(0, form.totalChapters) * Math.max(0, form.wordsPerChapter);
+
+  const trialAtLimit = Boolean(user?.trialExpired)
+    || (user?.plan === 'trial' && (user?.bookCount ?? 0) >= 1);
+  // 已有草稿书时不拦：这本已经占用了额度，继续生成不新增书
+  const planBlocked = trialAtLimit && !bookId;
+
+  const hasCanon = Boolean(canon);
+
+  /** 拉取服务端状态：canon 已存在→预览；任务在跑→继续订阅；失败→可操作失败态。 */
+  const syncBook = useCallback(async (id: string): Promise<BookDetail | null> => {
+    try {
+      const detail = await api.book(id);
+      setForm(formOf(detail));
+      setBookId(detail.id);
+
+      if (detail.canon) {
+        setCanon(detail.canon);
+        setFailure(null);
+        setJobId('');
+        setPhase('canonPreview');
+        setStep(2);
+        return detail;
+      }
+      if (detail.canonJob?.status === 'queued' || detail.canonJob?.status === 'running') {
+        setJobId(detail.canonJob.id);
+        setPhase('canonRunning');
+        setStep(2);
+        return detail;
+      }
+      if (detail.canonJob?.status === 'failed') {
+        setFailure({ code: detail.canonJob.errorCode, message: detail.canonJob.message });
+        setPhase('canonFailed');
+        setStep(2);
+        return detail;
+      }
+      setPhase('form');
+      setStep(1);
+      return detail;
+    } catch (caught) {
+      // 草稿指向的书已被删除（或不属于当前账号）：清掉本地草稿重新开始
+      if (caught instanceof ApiError && caught.status === 404) {
+        if (user?.id) clearDraft(user.id);
+        setBookId('');
+        setJobId('');
+        setClientToken(newClientToken());
+      }
+      return null;
+    }
+  }, [user?.id]);
+
+  // 进入页面恢复草稿（只执行一次，避免覆盖用户后续编辑）
+  useEffect(() => {
+    if (!user?.id || restored.current) return;
+    restored.current = true;
+
+    const requestedBookId = searchParams.get('book') ?? '';
+    const draft = loadDraft(user.id);
+    // 既没有本地草稿、也不是从书架带进来时，保持空白表单
+    if (!draft && !requestedBookId) return;
+
+    if (draft) {
+      setForm(draft.form);
+      setStep(draft.step);
+    }
+    setClientToken(draft?.clientToken || newClientToken());
+
+    // 书架「继续设定」优先：本地草稿可能已过期或换了设备
+    const targetBookId = requestedBookId || draft?.bookId || '';
+    if (targetBookId) {
+      setBookId(targetBookId);
+      void syncBook(targetBookId);
+    } else {
+      setStep(1);
+    }
+  }, [user?.id, syncBook, searchParams]);
+
+  // 表单变化 500ms 防抖写入草稿
+  useEffect(() => {
+    if (!user?.id || !restored.current) return;
+    const timer = setTimeout(() => {
+      saveDraft(user.id, { form, step, bookId, jobId, clientToken });
+    }, 500);
+    return () => clearTimeout(timer);
+  }, [user?.id, form, step, bookId, jobId, clientToken]);
+
+  // 任务终态：成功后以服务端书籍为准，失败则进入可重试/可回退/可删除的失败态
+  useEffect(() => {
+    if (!job || !bookId) return;
+    if (job.status === 'succeeded') {
+      void syncBook(bookId);
+    } else if (job.status === 'failed') {
+      setFailure({ code: job.errorCode, message: job.error ?? job.message });
+      setPhase('canonFailed');
+      setJobId('');
+      setStep(2);
+    }
+  }, [job?.id, job?.status, bookId, syncBook]);
 
   useEffect(() => {
-    if (!loading) return;
-    const timer = setInterval(() => setStage((value) => (value + 1) % STAGES.length), 2600);
+    if (phase !== 'canonRunning' && phase !== 'creating') return;
+    const timer = setInterval(() => setAnimStage((value) => (value + 1) % STAGES.length), 2600);
     return () => clearInterval(timer);
-  }, [loading]);
+  }, [phase]);
 
-  const planBlocked = Boolean(user?.trialExpired)
-    || (user?.plan === 'trial' && (user?.bookCount ?? 0) >= 1);
-  const canNext = title.trim().length > 0 && topic.trim().length >= 8 && !planBlocked;
+  // 刷新/关闭页面保护：草稿会保留，但仍在「有内容」时提示一次避免误关
+  useEffect(() => {
+    const formDirty = form.title.trim() !== ''
+      || form.topic.trim() !== ''
+      || form.coreSetting.trim() !== ''
+      || form.genre !== DEFAULT_BOOK_FORM.genre
+      || form.platform !== DEFAULT_BOOK_FORM.platform
+      || form.totalChapters !== DEFAULT_BOOK_FORM.totalChapters
+      || form.volumeSize !== DEFAULT_BOOK_FORM.volumeSize
+      || form.wordsPerChapter !== DEFAULT_BOOK_FORM.wordsPerChapter;
+    if (!(step > 1 || bookId || formDirty)) return;
+    const handler = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handler);
+    return () => window.removeEventListener('beforeunload', handler);
+  }, [step, bookId, form]);
 
-  const buildCanon = async () => {
+  const update = (patch: Partial<BookForm>) => {
+    setForm((previous) => ({ ...previous, ...patch }));
+  };
+
+  const clampField = (key: 'totalChapters' | 'volumeSize' | 'wordsPerChapter') => {
+    const limit = BOOK_LIMITS[key];
+    update({ [key]: clampNumber(form[key], limit.min, limit.max) });
+  };
+
+  const resetAll = () => {
+    setForm(DEFAULT_BOOK_FORM);
+    setErrors({});
+    setPhase('form');
+    setStep(1);
+    setBookId('');
+    setJobId('');
+    setClientToken(newClientToken());
+    setCanon(null);
+    setFailure(null);
     setError('');
-    setLoading(true);
-    setStage(0);
+  };
+
+  const generate = async () => {
+    if (submitting.current) return;
+    const nextErrors = validateBookForm(form);
+    setErrors(nextErrors);
+    if (hasBookFormErrors(nextErrors) || planBlocked) return;
+
+    // canon 已生成：只允许改书名，保存后回到预览
+    if (canon && bookId) {
+      submitting.current = true;
+      setError('');
+      try {
+        await api.updateBook(bookId, { title: form.title.trim() });
+        await syncBook(bookId);
+      } catch (caught) {
+        setError(messageOf(caught, '保存失败，请稍后重试'));
+      } finally {
+        submitting.current = false;
+      }
+      return;
+    }
+
+    submitting.current = true;
+    setError('');
+    setFailure(null);
+    setPhase('creating');
+    setStep(2);
+
+    let id = bookId;
     try {
-      let id = bookId;
+      let reused = false;
       if (!id) {
-        const created = await api.createBook({
-          title: title.trim(), genre, platform, topic: topic.trim(), coreSetting: coreSetting.trim(),
-          totalChapters: chapters, volumeSize, wordsPerChapter: words,
-        });
+        const created = await api.createBook({ ...form, volumeSize, clientToken });
         id = created.id;
+        reused = created.reused;
         setBookId(id);
-        // 同步 bookCount，书架与再次建书时才能正确判断上限
+        // 同步 bookCount：书架与下一次建书的上限判断都依赖它
         await refresh();
       }
-      const result = await api.planBook(id);
-      setCanon(result.canon);
-      setStep(2);
+
+      // 返回修改后重新生成：先把改动持久化，服务端才会用新设定生成
+      if (!reused && !canon) {
+        await api.updateBook(id, { ...form, volumeSize });
+      }
+
+      const planned = await api.planBook(id);
+      setJobId(planned.jobId);
+      setPhase('canonRunning');
     } catch (caught) {
-      setError(caught instanceof ApiError ? caught.message : '生成失败，请稍后重试');
+      if (caught instanceof ApiError && id && (caught.code === 'canon_ready' || caught.code === 'canon_locked')) {
+        // 任务已在别处成功 / canon 已生成：直接读取服务端状态
+        await syncBook(id);
+        return;
+      }
+      const message = messageOf(caught);
+      setError(message);
+      setFailure({ code: caught instanceof ApiError ? caught.code ?? null : null, message });
+      setPhase('canonFailed');
     } finally {
-      setLoading(false);
+      submitting.current = false;
     }
+  };
+
+  const retry = async () => {
+    if (!bookId) {
+      setPhase('form');
+      setStep(1);
+      return;
+    }
+    setFailure(null);
+    setError('');
+    setPhase('creating');
+    try {
+      const planned = await api.planBook(bookId);
+      setJobId(planned.jobId);
+      setPhase('canonRunning');
+    } catch (caught) {
+      if (caught instanceof ApiError && caught.code === 'canon_ready') {
+        await syncBook(bookId);
+        return;
+      }
+      const message = messageOf(caught);
+      setError(message);
+      setFailure({ code: caught instanceof ApiError ? caught.code ?? null : null, message });
+      setPhase('canonFailed');
+    }
+  };
+
+  const backToEdit = () => {
+    setPhase('form');
+    setStep(1);
+    setFailure(null);
+    setError('');
+  };
+
+  const removeBook = async () => {
+    if (!bookId) {
+      resetAll();
+      return;
+    }
+    if (!window.confirm('删除后这本书的草稿与设定无法恢复，确定删除？')) return;
+    setDeleting(true);
+    setError('');
+    try {
+      await api.deleteBook(bookId);
+      if (user?.id) clearDraft(user.id);
+      resetAll();
+      await refresh();
+    } catch (caught) {
+      setError(messageOf(caught, '删除失败，请稍后重试'));
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const leavePage = () => {
+    if ((bookId || step > 1) && !window.confirm('草稿会保留在书架，确定离开新建页？')) return;
+    navigate('/app');
   };
 
   const startFirstVolume = async () => {
     if (!bookId) return;
-    setLoading(true);
+    setError('');
     try {
-      // 免费版只生成下一章；创作者走整卷生成
       if (user?.plan === 'trial') await api.generateNext(bookId);
       else await api.generate(bookId, 1);
       navigate(`/app/books/${bookId}?job=1`);
     } catch (caught) {
-      setError(caught instanceof ApiError ? caught.message : '启动失败');
-      setLoading(false);
+      setError(messageOf(caught, '启动失败'));
     }
   };
 
+  const canNext = form.title.trim().length > 0
+    && form.topic.trim().length >= BOOK_LIMITS.topic.min
+    && !planBlocked;
+
+  const currentStage = job?.stage || (phase === 'creating' ? '正在创建书籍' : '排队中');
+  // 已知失败码给可操作文案；未知码（plan_limit / trial_expired 等）直接展示服务端说明
+  const failureHint = failure
+    ? (failure.code && FAILURE_HINT[failure.code] ? FAILURE_HINT[failure.code] : failure.message)
+    : '';
+  const showTechDetail = Boolean(failure && failure.message !== failureHint);
+
   return (
     <div className="mx-auto max-w-6xl px-6 py-10">
-      <button className="inline-flex items-center gap-1.5 text-[13px] text-ink-soft transition hover:text-ink" onClick={() => navigate('/app')}>
+      <button className="inline-flex items-center gap-1.5 text-[13px] text-ink-soft transition hover:text-ink" onClick={leavePage}>
         <ArrowLeft size={14} /> 返回书架
       </button>
 
@@ -121,6 +404,18 @@ export default function NewBook() {
         </div>
       </div>
 
+      {!user?.hasKey ? (
+        <div className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-teal-600/20 bg-teal-600/[0.05] px-4 py-3 text-[12.5px] text-teal-900">
+          <span>当前未绑定 DeepSeek Key，将使用演示数据跑通流程；绑定后生成结果会替换为真实模型输出。</span>
+          <button
+            onClick={() => navigate('/app/settings')}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-teal-600/30 bg-white px-2.5 py-1 text-[12px] text-teal-800 hover:border-teal-600/50"
+          >
+            <Settings size={13} /> 去绑定
+          </button>
+        </div>
+      ) : null}
+
       {planBlocked ? (
         <p className="mt-6 rounded-xl border border-clay/25 bg-clay/[0.06] px-4 py-3 text-[13px] text-clay">
           {user?.trialExpired
@@ -135,14 +430,41 @@ export default function NewBook() {
         <div className="surface p-6">
           {step === 1 ? (
             <div className="space-y-5">
+              {hasCanon ? (
+                <p className="rounded-xl border border-ink/10 bg-paper px-3.5 py-2.5 text-[12px] text-ink-soft">
+                  设定卡已生成，为避免正文前后不一致，只能修改书名；其余字段已锁定。
+                </p>
+              ) : bookId ? (
+                <p className="rounded-xl border border-clay/25 bg-clay/[0.05] px-3.5 py-2.5 text-[12px] text-clay">
+                  上次的设定卡没有完成。修改后重新生成，或直接回到失败页重试。
+                </p>
+              ) : null}
+
               <div className="grid gap-4 sm:grid-cols-2">
                 <div>
                   <label className="mb-1.5 block text-[12.5px] text-ink-soft" htmlFor="title">书名</label>
-                  <input id="title" className="field" value={title} onChange={(event) => setTitle(event.target.value)} placeholder="例如：济世积分" />
+                  <input
+                    id="title"
+                    className="field"
+                    value={form.title}
+                    maxLength={BOOK_LIMITS.title.max}
+                    onChange={(event) => update({ title: event.target.value })}
+                    placeholder="例如：济世积分"
+                  />
+                  {errors.title ? <p className="mt-1 text-[11.5px] text-brick">{errors.title}</p> : null}
                 </div>
                 <div>
                   <label className="mb-1.5 block text-[12.5px] text-ink-soft" htmlFor="genre">题材</label>
-                  <input id="genre" className="field" value={genre} onChange={(event) => setGenre(event.target.value)} placeholder="都市校园·系统流" />
+                  <input
+                    id="genre"
+                    className="field"
+                    value={form.genre}
+                    maxLength={BOOK_LIMITS.genre.max}
+                    disabled={hasCanon}
+                    onChange={(event) => update({ genre: event.target.value })}
+                    placeholder="都市校园·系统流"
+                  />
+                  {errors.genre ? <p className="mt-1 text-[11.5px] text-brick">{errors.genre}</p> : null}
                 </div>
               </div>
 
@@ -152,10 +474,11 @@ export default function NewBook() {
                   {PLATFORMS.map((item) => (
                     <button
                       key={item.id}
-                      onClick={() => setPlatform(item.id)}
+                      disabled={hasCanon}
+                      onClick={() => update({ platform: item.id })}
                       className={cn(
-                        'rounded-xl border px-3.5 py-3 text-left transition',
-                        platform === item.id
+                        'rounded-xl border px-3.5 py-3 text-left transition disabled:cursor-not-allowed disabled:opacity-60',
+                        form.platform === item.id
                           ? 'border-teal-600/40 bg-teal-600/[0.06] shadow-[0_0_0_1px_rgba(42,107,124,0.15)]'
                           : 'border-ink/10 bg-white/60 hover:border-ink/20',
                       )}
@@ -173,10 +496,18 @@ export default function NewBook() {
                   id="topic"
                   rows={3}
                   className="field resize-none leading-relaxed"
-                  value={topic}
-                  onChange={(event) => setTopic(event.target.value)}
+                  value={form.topic}
+                  maxLength={BOOK_LIMITS.topic.max}
+                  disabled={hasCanon}
+                  onChange={(event) => update({ topic: event.target.value })}
                   placeholder="江海大学大二学生陈默觉醒济世积分系统：只有真实帮助他人才能获得积分，单类奖励上限三次，透支必须付出不可逆的代价。"
                 />
+                <div className="mt-1 flex items-center justify-between">
+                  {errors.topic
+                    ? <p className="text-[11.5px] text-brick">{errors.topic}</p>
+                    : <span />}
+                  <span className="text-[11px] text-ink-faint">{form.topic.trim().length}/{BOOK_LIMITS.topic.max}</span>
+                </div>
               </div>
 
               <div>
@@ -185,10 +516,13 @@ export default function NewBook() {
                   id="setting"
                   rows={2}
                   className="field resize-none leading-relaxed"
-                  value={coreSetting}
-                  onChange={(event) => setCoreSetting(event.target.value)}
+                  value={form.coreSetting}
+                  maxLength={BOOK_LIMITS.coreSetting.max}
+                  disabled={hasCanon}
+                  onChange={(event) => update({ coreSetting: event.target.value })}
                   placeholder="现代都市校园，无超自然力量；系统仅主角可见，能力有明确代价。"
                 />
+                {errors.coreSetting ? <p className="mt-1 text-[11.5px] text-brick">{errors.coreSetting}</p> : null}
               </div>
 
               <div>
@@ -197,10 +531,15 @@ export default function NewBook() {
                   {PRESETS.map((preset) => (
                     <button
                       key={preset.name}
-                      onClick={() => { setChapters(preset.chapters); setVolumeSize(preset.volumeSize); setWords(preset.words); }}
+                      disabled={hasCanon}
+                      onClick={() => update({
+                        totalChapters: preset.chapters,
+                        volumeSize: preset.volumeSize,
+                        wordsPerChapter: preset.words,
+                      })}
                       className={cn(
-                        'rounded-lg border px-3 py-2 text-[12.5px] transition',
-                        chapters === preset.chapters
+                        'rounded-lg border px-3 py-2 text-[12.5px] transition disabled:cursor-not-allowed disabled:opacity-60',
+                        form.totalChapters === preset.chapters && form.volumeSize === preset.volumeSize
                           ? 'border-teal-600/40 bg-teal-600/[0.06] text-teal-800'
                           : 'border-ink/10 bg-white/60 text-ink-soft hover:border-ink/20',
                       )}
@@ -209,39 +548,71 @@ export default function NewBook() {
                     </button>
                   ))}
                 </div>
-                {user?.plan === 'trial' ? (
-                  <p className="mt-2 text-[11.5px] text-ink-faint">免费版每卷最多 3 章，超出会自动收敛；正文每天可生成 1 章。</p>
+                {volumeSize !== form.volumeSize ? (
+                  <p className="mt-2 text-[11.5px] text-clay">
+                    当前方案每卷最多 {volumeSize} 章，已按有效值计算总卷数。
+                  </p>
+                ) : user?.plan === 'trial' ? (
+                  <p className="mt-2 text-[11.5px] text-ink-faint">免费版每卷最多 3 章，正文每天可生成 1 章。</p>
                 ) : null}
                 <div className="mt-3 grid grid-cols-3 gap-3">
                   <label className="text-[11.5px] text-ink-faint">
                     总章数
-                    <input type="number" className="field mt-1" value={chapters} min={5} max={600}
-                      onChange={(event) => setChapters(Number(event.target.value) || 1)} />
+                    <input
+                      type="number"
+                      className="field mt-1"
+                      value={Number.isFinite(form.totalChapters) ? form.totalChapters : ''}
+                      min={BOOK_LIMITS.totalChapters.min}
+                      max={BOOK_LIMITS.totalChapters.max}
+                      disabled={hasCanon}
+                      onChange={(event) => update({ totalChapters: Number(event.target.value) })}
+                      onBlur={() => clampField('totalChapters')}
+                    />
+                    {errors.totalChapters ? <span className="mt-1 block text-brick">{errors.totalChapters}</span> : null}
                   </label>
                   <label className="text-[11.5px] text-ink-faint">
                     每卷章数
-                    <input type="number" className="field mt-1" value={volumeSize} min={3} max={30}
-                      onChange={(event) => setVolumeSize(Number(event.target.value) || 3)} />
+                    <input
+                      type="number"
+                      className="field mt-1"
+                      value={Number.isFinite(form.volumeSize) ? form.volumeSize : ''}
+                      min={BOOK_LIMITS.volumeSize.min}
+                      max={BOOK_LIMITS.volumeSize.max}
+                      disabled={hasCanon}
+                      onChange={(event) => update({ volumeSize: Number(event.target.value) })}
+                      onBlur={() => clampField('volumeSize')}
+                    />
+                    {errors.volumeSize ? <span className="mt-1 block text-brick">{errors.volumeSize}</span> : null}
                   </label>
                   <label className="text-[11.5px] text-ink-faint">
                     每章字数
-                    <input type="number" className="field mt-1" value={words} min={1800} max={2600} step={50}
-                      onChange={(event) => setWords(Number(event.target.value) || 1800)} />
+                    <input
+                      type="number"
+                      className="field mt-1"
+                      value={Number.isFinite(form.wordsPerChapter) ? form.wordsPerChapter : ''}
+                      min={BOOK_LIMITS.wordsPerChapter.min}
+                      max={BOOK_LIMITS.wordsPerChapter.max}
+                      step={50}
+                      disabled={hasCanon}
+                      onChange={(event) => update({ wordsPerChapter: Number(event.target.value) })}
+                      onBlur={() => clampField('wordsPerChapter')}
+                    />
+                    {errors.wordsPerChapter ? <span className="mt-1 block text-brick">{errors.wordsPerChapter}</span> : null}
                   </label>
                 </div>
               </div>
 
               <div className="flex items-center justify-between border-t border-ink/8 pt-5">
                 <p className="text-[12px] text-ink-faint">
-                  预计 {volumes} 卷 · 全书约 {formatWords(totalWords)} 字
+                  预计 {volumes} 卷 · 每卷 {volumeSize} 章 · 全书约 {formatWords(totalWords)} 字
                 </p>
                 <button
-                  disabled={!canNext || loading}
-                  onClick={() => { setStep(2); if (!canon) void buildCanon(); }}
+                  disabled={!canNext || phase === 'creating'}
+                  onClick={() => { void generate(); }}
                   className="inline-flex h-10 items-center gap-2 rounded-xl bg-teal-600 px-4 text-[13.5px] font-medium text-white transition hover:bg-teal-500 disabled:cursor-not-allowed disabled:opacity-45"
                 >
                   <Sparkles size={15} />
-                  生成设定卡
+                  {hasCanon ? '保存书名' : bookId ? '重新生成设定卡' : '生成设定卡'}
                 </button>
               </div>
             </div>
@@ -249,31 +620,86 @@ export default function NewBook() {
 
           {step === 2 ? (
             <div>
-              {loading || !canon ? (
+              {phase === 'creating' || phase === 'canonRunning' ? (
                 <div className="py-10">
                   <Loader2 size={22} className="animate-spin text-teal-600" />
-                  <p className="mt-5 font-serif text-[20px]">{STAGES[stage]}…</p>
-                  <p className="mt-2 text-[12.5px] text-ink-faint">通常需要 30–90 秒。设定卡只生成一次，之后全书复用。</p>
+                  <p className="mt-5 font-serif text-[20px]">{currentStage}…</p>
+                  <p className="mt-2 text-[12.5px] text-ink-faint">
+                    通常需要 30–90 秒。可以刷新或关闭页面，回来后会继续显示真实进度。
+                  </p>
                   <div className="mt-6 h-1 w-full overflow-hidden rounded-full bg-ink/6">
                     <div className="h-full animate-shimmer rounded-full bg-teal-500/60 bg-[length:200%_100%]" style={{ width: '70%' }} />
                   </div>
+                  <p className="mt-4 text-[11.5px] text-ink-faint">当前阶段：{STAGES[animStage]}</p>
                 </div>
-              ) : (
+              ) : null}
+
+              {phase === 'canonFailed' && failure ? (
+                <div className="py-6">
+                  <div className="flex items-start gap-3 rounded-xl border border-brick/20 bg-brick/[0.04] px-4 py-3.5">
+                    <AlertTriangle size={17} className="mt-0.5 shrink-0 text-brick" />
+                    <div className="min-w-0">
+                      <p className="text-[13px] font-medium text-brick">设定卡没有生成成功</p>
+                      <p className="mt-1 text-[12.5px] leading-relaxed text-ink-soft">{failureHint}</p>
+                      {showTechDetail ? (
+                        <p className="mt-1.5 break-words text-[11px] text-ink-faint">
+                          技术信息：{failure.message.slice(0, 200)}
+                        </p>
+                      ) : null}
+                    </div>
+                  </div>
+                  <p className="mt-4 text-[12px] leading-relaxed text-ink-faint">
+                    这本书已保留为草稿，不会重复占用方案额度；如果 24 小时内不处理，系统会自动清理。
+                  </p>
+                  <div className="mt-5 flex flex-wrap gap-2.5 border-t border-ink/8 pt-5">
+                    <button
+                      onClick={() => { void retry(); }}
+                      className="inline-flex h-10 items-center gap-2 rounded-xl bg-teal-600 px-4 text-[13.5px] font-medium text-white hover:bg-teal-500"
+                    >
+                      <RotateCcw size={14} /> 重试生成
+                    </button>
+                    <button
+                      onClick={backToEdit}
+                      className="inline-flex h-10 items-center rounded-xl border border-ink/12 bg-white px-4 text-[13.5px] text-ink hover:border-teal-500/40"
+                    >
+                      返回修改
+                    </button>
+                    <button
+                      onClick={() => { void removeBook(); }}
+                      disabled={deleting}
+                      className="inline-flex h-10 items-center gap-2 rounded-xl border border-brick/25 bg-white px-4 text-[13.5px] text-brick hover:bg-brick/[0.04] disabled:opacity-50"
+                    >
+                      {deleting ? <Loader2 size={14} className="animate-spin" /> : <Trash2 size={14} />}
+                      删除这本书
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+
+              {phase === 'canonPreview' && canon ? (
                 <div>
                   <div className="flex items-center justify-between">
                     <div>
                       <p className="label">设定卡已建立</p>
-                      <h2 className="mt-1.5 font-serif text-[22px]">{title}</h2>
+                      <h2 className="mt-1.5 font-serif text-[22px]">{form.title}</h2>
                     </div>
                     <span className="chip border-moss/25 bg-moss/10 text-moss"><Check size={12} /> 已锁定</span>
                   </div>
                   <div className="mt-5 max-h-[520px] overflow-auto pr-1">
                     <CanonPreview canon={canon} />
                   </div>
-                  <div className="mt-5 flex items-center justify-between border-t border-ink/8 pt-5">
-                    <p className="max-w-[60%] text-[11.5px] leading-relaxed text-ink-faint">
-                      设定卡会注入每一章的写作与审稿，不建议中途修改。人物与铁律可在后续版本追加。
-                    </p>
+                  <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-ink/8 pt-5">
+                    <div className="flex items-center gap-2">
+                      <button
+                        onClick={() => { setStep(1); setPhase('form'); }}
+                        className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-ink/12 bg-white px-3.5 text-[13px] text-ink-soft hover:border-teal-500/40"
+                      >
+                        <ArrowLeft size={14} /> 上一步
+                      </button>
+                      <p className="max-w-[280px] text-[11.5px] leading-relaxed text-ink-faint">
+                        设定卡会注入每一章的写作与审稿，生成后只允许修改书名。
+                      </p>
+                    </div>
                     <button
                       onClick={() => setStep(3)}
                       className="inline-flex h-10 items-center gap-2 rounded-xl bg-teal-600 px-4 text-[13.5px] font-medium text-white hover:bg-teal-500"
@@ -283,7 +709,7 @@ export default function NewBook() {
                     </button>
                   </div>
                 </div>
-              )}
+              ) : null}
             </div>
           ) : null}
 
@@ -292,7 +718,7 @@ export default function NewBook() {
               <p className="label">卷结构</p>
               <h2 className="mt-1.5 font-serif text-[22px]">{volumes} 卷 · 每卷 {volumeSize} 章</h2>
               <p className="mt-2 text-[13px] leading-relaxed text-ink-soft">
-                卷蓝图只在需要时生成：第一次触发某一卷时，系统会为该卷补写五章分工，并写回设定表。
+                卷蓝图只在需要时生成：第一次触发某一卷时，系统会为该卷补写 {volumeSize} 章的分工，并写回设定表。
               </p>
               <div className="mt-5 space-y-2">
                 {Array.from({ length: Math.min(volumes, 6) }, (_, index) => (
@@ -303,7 +729,7 @@ export default function NewBook() {
                     <div className="min-w-0 flex-1">
                       <p className="text-[13px]">第 {index + 1} 卷</p>
                       <p className="mt-0.5 text-[11.5px] text-ink-faint">
-                        第 {index * volumeSize + 1}–{Math.min((index + 1) * volumeSize, chapters)} 章 · 蓝图待生成
+                        第 {index * volumeSize + 1}–{Math.min((index + 1) * volumeSize, form.totalChapters)} 章 · 蓝图待生成
                       </p>
                     </div>
                     <span className="chip border-ink/10 bg-paper text-ink-faint">计划中</span>
@@ -313,11 +739,10 @@ export default function NewBook() {
               </div>
               <div className="mt-6 flex flex-wrap items-center gap-3 border-t border-ink/8 pt-5">
                 <button
-                  onClick={startFirstVolume}
-                  disabled={loading}
-                  className="inline-flex h-10 items-center gap-2 rounded-xl bg-teal-600 px-4 text-[13.5px] font-medium text-white hover:bg-teal-500 disabled:opacity-50"
+                  onClick={() => { void startFirstVolume(); }}
+                  className="inline-flex h-10 items-center gap-2 rounded-xl bg-teal-600 px-4 text-[13.5px] font-medium text-white hover:bg-teal-500"
                 >
-                  {loading ? <Loader2 size={15} className="animate-spin" /> : <Sparkles size={15} />}
+                  <Sparkles size={15} />
                   {user?.plan === 'trial' ? '生成第一章' : '生成第一卷'}
                 </button>
                 <button
@@ -325,6 +750,12 @@ export default function NewBook() {
                   className="inline-flex h-10 items-center rounded-xl border border-ink/12 bg-white px-4 text-[13.5px] text-ink hover:border-teal-500/40"
                 >
                   稍后再说
+                </button>
+                <button
+                  onClick={() => setStep(2)}
+                  className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-ink/12 bg-white px-3.5 text-[13px] text-ink-soft hover:border-teal-500/40"
+                >
+                  <ArrowLeft size={14} /> 上一步
                 </button>
               </div>
             </div>
@@ -336,7 +767,7 @@ export default function NewBook() {
             <p className="label">这一本会得到什么</p>
             <ul className="mt-3 space-y-2.5 text-[12.5px] leading-relaxed text-ink-soft">
               <li>一份不可变设定卡：世界观、能力代价、主角团、反派动机、铁律。</li>
-              <li>每卷五章的任务分工，避免同一场戏写三遍。</li>
+              <li>每卷 {volumeSize} 章的任务分工，避免同一场戏写三遍。</li>
               <li>逐章质量门：字数、AI 套话、禁意象、视角红线。</li>
               <li>一份可 diff、可回滚的版本链。</li>
             </ul>

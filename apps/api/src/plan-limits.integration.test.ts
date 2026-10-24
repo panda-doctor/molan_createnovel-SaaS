@@ -80,7 +80,8 @@ async function createBook(title: string, totalChapters = 12, volumeSize = 3): Pr
 }
 
 async function planBook(bookId: string): Promise<void> {
-  const planned = await call(`/books/${bookId}/plan`, { method: 'POST' });
+  // 这些用例只关心配额与权限，canon 走同步路径以保持基线稳定；异步链路见 canon-job 用例
+  const planned = await call(`/books/${bookId}/plan?sync=1`, { method: 'POST' });
   expect(planned.status).toBe(200);
 }
 
@@ -261,7 +262,7 @@ describe('试用到期：停生成、保留改稿与导出', () => {
     expect(regen.status).toBe(403);
     expect(regen.body.error).toBe('trial_expired');
 
-    const planned = await call(`/books/${bookId}/plan`, { method: 'POST' });
+    const planned = await call(`/books/${bookId}/plan?sync=1`, { method: 'POST' });
     expect(planned.status).toBe(403);
     expect(planned.body.error).toBe('trial_expired');
   });

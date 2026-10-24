@@ -5,6 +5,7 @@ import { api, exportUrl } from '../lib/api';
 import type { BookDetail, Job } from '../lib/types';
 import { PLATFORM_LABEL, cn, formatWords, percent, statusMeta, timeAgo } from '../lib/format';
 import { Modal } from '../components/ui/Modal';
+import { UpgradeDialog } from '../components/billing/UpgradeDialog';
 import { ProgressRing } from '../components/ui/ProgressRing';
 import { StatusChip } from '../components/ui/StatusChip';
 import { useJobStream } from '../hooks/useJobStream';
@@ -26,6 +27,7 @@ export default function BookDetailPage() {
   } | null>(null);
   const [volumeError, setVolumeError] = useState('');
   const [savingVolume, setSavingVolume] = useState(false);
+  const [upgradeOpen, setUpgradeOpen] = useState(false);
   const job = useJobStream(jobId);
 
   const load = useCallback(async () => {
@@ -200,6 +202,7 @@ export default function BookDetailPage() {
             <div className="mt-2 flex flex-wrap items-center gap-2 text-[12px] text-ink-faint">
               <span className="chip border-ink/10 bg-white/70">{book.genre}</span>
               <span className="chip border-ink/10 bg-white/70">{PLATFORM_LABEL[book.platform]}</span>
+              <span className="chip border-teal-600/25 bg-teal-600/[0.06] text-teal-700">AI 辅助生成</span>
               <span>{book.totalChapters} 章计划 · {totalVolumes} 卷 · 每章约 {book.wordsPerChapter} 字</span>
               <span>· {timeAgo(book.updatedAt)}更新</span>
             </div>
@@ -210,8 +213,19 @@ export default function BookDetailPage() {
           <Link to={`/app/books/${id}/metrics`} className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-ink/12 bg-white/70 px-3 text-[13px] text-ink hover:border-teal-500/40">
             <BarChart3 size={14} /> 质量看板
           </Link>
-          <a href={exportUrl(id)} className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-ink/12 bg-white/70 px-3 text-[13px] text-ink hover:border-teal-500/40">
-            <Download size={14} /> 导出 TXT
+          <a
+            href={exportUrl(id, 'txt')}
+            title={book.aiDisclosure?.explicit ?? '导出文件包含 AI 生成声明'}
+            className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-ink/12 bg-white/70 px-3 text-[13px] text-ink hover:border-teal-500/40"
+          >
+            <Download size={14} /> TXT
+          </a>
+          <a
+            href={exportUrl(id, 'docx')}
+            title={book.aiDisclosure?.explicit ?? 'DOCX 含封面、目录、页码与 AI 标识'}
+            className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-ink/12 bg-white/70 px-3 text-[13px] text-ink hover:border-teal-500/40"
+          >
+            <Download size={14} /> DOCX
           </a>
           <div className="flex items-center gap-1 rounded-xl border border-ink/12 bg-white/70 p-1">
             {isTrial ? null : (
@@ -239,9 +253,15 @@ export default function BookDetailPage() {
       </header>
 
       {quota.trialExpired ? (
-        <p className="mt-4 rounded-xl border border-clay/25 bg-clay/[0.06] px-4 py-2.5 text-[12.5px] text-clay">
-          免费试用已结束：已有书籍仍可阅读、手动改稿、查看审稿报告与导出 TXT；继续生成请升级方案。
-        </p>
+        <div className="mt-4 flex flex-wrap items-center gap-3 rounded-xl border border-clay/25 bg-clay/[0.06] px-4 py-2.5 text-[12.5px] text-clay">
+          <span>免费试用已结束：已有书籍仍可阅读、手动改稿、查看审稿报告与导出 TXT；继续生成请升级方案。</span>
+          <button
+            onClick={() => setUpgradeOpen(true)}
+            className="inline-flex h-7 items-center rounded-lg bg-clay px-2.5 text-[12px] font-medium text-white transition hover:bg-clay/90"
+          >
+            升级方案
+          </button>
+        </div>
       ) : isTrial ? (
         <p className="mt-4 rounded-xl border border-teal-600/20 bg-teal-600/[0.05] px-4 py-2.5 text-[12.5px] text-teal-700">
           免费试用剩余 {quota.trialDaysLeft ?? 0} 天 · 今日还可生成 {quota.remainingToday ?? 0} 章（每天 1 章，逐章生成）
@@ -508,6 +528,14 @@ export default function BookDetailPage() {
           </div>
         ) : null}
       </Modal>
+
+      <UpgradeDialog
+        open={upgradeOpen}
+        onClose={() => setUpgradeOpen(false)}
+        onUpgraded={async () => {
+          await load();
+        }}
+      />
     </div>
   );
 }

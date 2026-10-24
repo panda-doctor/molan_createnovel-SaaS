@@ -10,6 +10,8 @@ export interface AuthUser {
   plan: string;
   phone: string | null;
   trial_ends_at: string | null;
+  /** 付费方案到期时间；NULL 表示试用或未购买 */
+  plan_expires_at: string | null;
 }
 
 declare global {
@@ -25,7 +27,7 @@ export function currentUser(req: Request): AuthUser | null {
   const payload = verifySession(req.cookies?.[SESSION_COOKIE]);
   if (!payload) return null;
   const row = one<AuthUser>(
-    'SELECT id, email, name, plan, phone, trial_ends_at FROM users WHERE id = ?',
+    'SELECT id, email, name, plan, phone, trial_ends_at, plan_expires_at FROM users WHERE id = ?',
     payload.userId,
   );
   return row ?? null;

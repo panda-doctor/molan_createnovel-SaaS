@@ -4,6 +4,7 @@ import {
   Check, Download, ExternalLink, KeyRound, Loader2, MailCheck, ShieldCheck, Trash2, TriangleAlert,
 } from 'lucide-react';
 import { Modal } from '../components/ui/Modal';
+import { UpgradeDialog } from '../components/billing/UpgradeDialog';
 import { accountExportUrl, api } from '../lib/api';
 import { useAuth } from '../hooks/useAuth';
 import { formatNumber } from '../lib/format';
@@ -22,6 +23,8 @@ export default function Settings() {
   const [deletePassword, setDeletePassword] = useState('');
   const [deleteError, setDeleteError] = useState('');
   const [deleting, setDeleting] = useState(false);
+  const [notifyBusy, setNotifyBusy] = useState(false);
+  const [upgradeOpen, setUpgradeOpen] = useState(false);
 
   const save = async () => {
     setBusy(true);
@@ -71,6 +74,22 @@ export default function Settings() {
       setMailState(result.alreadyVerified ? '邮箱已验证，无需重复发送。' : '验证邮件已发送，请查收（没收到时看看垃圾箱）。');
     } catch (caught) {
       setMailState(String((caught as Error).message));
+    }
+  };
+
+  const toggleNotify = async () => {
+    if (!user || notifyBusy) return;
+    setNotifyBusy(true);
+    setMailState('');
+    try {
+      const next = !user.emailNotifyJobs;
+      await api.updatePreferences({ emailNotifyJobs: next });
+      await refresh();
+      setMailState(next ? '任务完成邮件已开启。' : '任务完成邮件已关闭，站内通知不受影响。');
+    } catch (caught) {
+      setMailState(String((caught as Error).message));
+    } finally {
+      setNotifyBusy(false);
     }
   };
 
@@ -198,12 +217,24 @@ export default function Settings() {
             </div>
             <div className="flex justify-between">
               <dt className="text-ink-faint">当前方案</dt>
-              <dd>
+              <dd className="flex items-center gap-2">
                 <span className="chip border-teal-600/25 bg-teal-600/[0.06] text-teal-700">
                   {PLAN_LABEL[user?.plan ?? 'trial']}
                 </span>
+                <button
+                  onClick={() => setUpgradeOpen(true)}
+                  className="text-[12px] text-teal-700 hover:underline"
+                >
+                  {user?.plan === 'trial' ? '升级' : '续费'}
+                </button>
               </dd>
             </div>
+            {user?.plan !== 'trial' && user?.planExpiresAt ? (
+              <div className="flex justify-between">
+                <dt className="text-ink-faint">方案到期</dt>
+                <dd className="font-mono text-[12px]">{user.planExpiresAt.slice(0, 10)}</dd>
+              </div>
+            ) : null}
             {user?.plan === 'trial' ? (
               <div className="flex justify-between">
                 <dt className="text-ink-faint">试用期</dt>
@@ -229,6 +260,21 @@ export default function Settings() {
                     <MailCheck size={12} /> 未验证，发送邮件
                   </button>
                 )}
+              </dd>
+            </div>
+            <div className="flex items-center justify-between">
+              <dt className="text-ink-faint">任务完成邮件</dt>
+              <dd>
+                <button
+                  onClick={() => { void toggleNotify(); }}
+                  disabled={notifyBusy}
+                  className={user?.emailNotifyJobs
+                    ? 'chip border-moss/25 bg-moss/10 text-moss'
+                    : 'chip border-ink/12 bg-paper text-ink-faint'}
+                >
+                  {notifyBusy ? <Loader2 size={11} className="animate-spin" /> : null}
+                  {user?.emailNotifyJobs ? '已开启' : '已关闭'}
+                </button>
               </dd>
             </div>
             <div className="flex justify-between"><dt className="text-ink-faint">在写作品</dt><dd>{user?.bookCount ?? 0} 本</dd></div>
@@ -263,6 +309,12 @@ export default function Settings() {
           </div>
         </div>
       </section>
+
+      <UpgradeDialog
+        open={upgradeOpen}
+        onClose={() => setUpgradeOpen(false)}
+        onUpgraded={refresh}
+      />
 
       <Modal
         open={deleteOpen}

@@ -1,6 +1,7 @@
 # 生产部署基线（单机）。
 # 数据库：当前使用容器内 SQLite，数据落在宿主机 deploy/data（卷挂载），重建容器不丢库。
-# Postgres 迁移已暂缓，原因与恢复条件见 docs/postgres-migration.md。
+# 单写约束：SQLite 只允许 1 个 API 实例，不要配置 deploy.replicas 或水平扩容。
+# Postgres 迁移已暂缓，原因、监控阈值与恢复条件见 docs/postgres-migration.md。
 services:
   api:
     build:
@@ -16,6 +17,28 @@ services:
       SESSION_SECRET: ${SESSION_SECRET:?set SESSION_SECRET}
       MASTER_KEY: ${MASTER_KEY:?set MASTER_KEY}
       DEEPSEEK_BASE_URL: https://api.deepseek.com
+      # 邮件与可观测性：留空时自动降级，不阻塞启动
+      MAIL_TRANSPORT: ${MAIL_TRANSPORT:-console}
+      MAIL_HOST: ${MAIL_HOST:-}
+      MAIL_PORT: ${MAIL_PORT:-587}
+      MAIL_SECURE: ${MAIL_SECURE:-0}
+      MAIL_USER: ${MAIL_USER:-}
+      MAIL_PASS: ${MAIL_PASS:-}
+      MAIL_FROM: "${MAIL_FROM:-墨阑 <no-reply@molan.local>}"
+      SENTRY_DSN: ${SENTRY_DSN:-}
+      SENTRY_TRACES_SAMPLE_RATE: ${SENTRY_TRACES_SAMPLE_RATE:-0.1}
+      SENTRY_RELEASE: ${SENTRY_RELEASE:-}
+      MODERATION_PROVIDER: ${MODERATION_PROVIDER:-keyword}
+      ALIYUN_ACCESS_KEY_ID: ${ALIYUN_ACCESS_KEY_ID:-}
+      ALIYUN_ACCESS_KEY_SECRET: ${ALIYUN_ACCESS_KEY_SECRET:-}
+      # 微信支付：未配置齐时下单返回 503，后台手动开通兜底
+      WECHAT_APP_ID: ${WECHAT_APP_ID:-}
+      WECHAT_MCH_ID: ${WECHAT_MCH_ID:-}
+      WECHAT_API_V3_KEY: ${WECHAT_API_V3_KEY:-}
+      WECHAT_MCH_SERIAL_NO: ${WECHAT_MCH_SERIAL_NO:-}
+      WECHAT_MCH_PRIVATE_KEY: ${WECHAT_MCH_PRIVATE_KEY:-}
+      WECHAT_PLATFORM_PUBLIC_KEY: ${WECHAT_PLATFORM_PUBLIC_KEY:-}
+      WECHAT_NOTIFY_URL: ${WECHAT_NOTIFY_URL:-}
     volumes:
       # 书稿数据必须落在宿主机：容器内 /app/.data 是 SQLite 主库位置，
       # 不挂卷时 `docker compose rm` 或重建镜像会直接丢库。
