@@ -115,6 +115,12 @@
     background: rgba(42, 107, 124, 0.18);
   }
 
+  /* 键盘焦点统一可见：覆盖组件里大量 outline-hidden，鼠标点击不显示 */
+  :where(a, button, input, textarea, select, summary, [tabindex]):focus-visible {
+    outline: 2px solid rgba(42, 107, 124, 0.55) !important;
+    outline-offset: 2px;
+  }
+
   * {
     scrollbar-width: thin;
     scrollbar-color: rgba(26, 26, 26, 0.18) transparent;

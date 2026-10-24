@@ -44,8 +44,11 @@ export const api = {
   me: () => request<User>('/auth/me'),
   login: (email: string, password: string) =>
     request<User>('/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) }),
-  register: (email: string, password: string, name: string, phone: string) =>
-    request<User>('/auth/register', { method: 'POST', body: JSON.stringify({ email, password, name, phone }) }),
+  register: (email: string, password: string, name: string, phone: string, termsAccepted = true) =>
+    request<User>('/auth/register', {
+      method: 'POST',
+      body: JSON.stringify({ email, password, name, phone, termsAccepted }),
+    }),
   logout: () => request<{ ok: boolean }>('/auth/logout', { method: 'POST' }),
 
   saveKey: (key: string) => request<{ keyMasked: string }>('/credentials', { method: 'PUT', body: JSON.stringify({ key }) }),
@@ -120,10 +123,6 @@ export const api = {
   readNotification: (id: string) =>
     request<{ ok: boolean }>(`/me/notifications/${id}/read`, { method: 'POST' }),
 
-  // 公开接口：落地页留资，不需要登录；重复邮箱返回 duplicated 而不是报错
-  createLead: (input: { email: string; company?: string; name?: string }) =>
-    request<{ ok: boolean; duplicated?: boolean }>('/leads', { method: 'POST', body: JSON.stringify(input) }),
-
   // 章节运维：删除与单章重新生成（重新生成是异步任务，用 jobId 轮询或 SSE）
   deleteChapter: (id: string) => request<{ ok: boolean }>(`/chapters/${id}`, { method: 'DELETE' }),
   regenerateChapter: (id: string) => request<{ jobId: string }>(`/chapters/${id}/regenerate`, { method: 'POST' }),
@@ -159,6 +158,7 @@ export const api = {
     request<{ ok: boolean }>('/auth/reset-password', { method: 'POST', body: JSON.stringify({ token, password }) }),
   deleteAccount: (password: string) =>
     request<{ ok: boolean }>('/me', { method: 'DELETE', body: JSON.stringify({ password }) }),
+  acceptTerms: () => request<{ ok: boolean; termsAcceptedAt: string }>('/me/accept-terms', { method: 'POST' }),
 
   // 订阅与支付：金额由服务端价目表决定，前端只提交方案与月数
   billingPlans: () => request<BillingPlansResponse>('/billing/plans'),

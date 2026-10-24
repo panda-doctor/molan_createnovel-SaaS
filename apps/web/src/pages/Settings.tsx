@@ -4,6 +4,7 @@ import {
   Check, Download, ExternalLink, KeyRound, Loader2, MailCheck, ShieldCheck, Trash2, TriangleAlert,
 } from 'lucide-react';
 import { Modal } from '../components/ui/Modal';
+import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { OrderHistory } from '../components/billing/OrderHistory';
 import { UpgradeDialog } from '../components/billing/UpgradeDialog';
 import { accountExportUrl, api } from '../lib/api';
@@ -26,6 +27,7 @@ export default function Settings() {
   const [deleting, setDeleting] = useState(false);
   const [notifyBusy, setNotifyBusy] = useState(false);
   const [upgradeOpen, setUpgradeOpen] = useState(false);
+  const [revokeOpen, setRevokeOpen] = useState(false);
 
   const save = async () => {
     setBusy(true);
@@ -57,7 +59,7 @@ export default function Settings() {
     }
   };
 
-  const revoke = async () => {
+  const revoke = async (): Promise<boolean> => {
     setBusy(true);
     setError('');
     setMessage('');
@@ -65,8 +67,10 @@ export default function Settings() {
       await api.revokeKey();
       await refresh();
       setMessage('已撤销。撤销后生成将进入演示模式。');
+      return true;
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : '撤销失败，请稍后重试');
+      return false;
     } finally {
       setBusy(false);
     }
@@ -168,7 +172,7 @@ export default function Settings() {
                 测试连接
               </button>
               <button
-                onClick={revoke}
+                onClick={() => setRevokeOpen(true)}
                 disabled={busy}
                 className="inline-flex h-8 items-center rounded-lg border border-brick/20 bg-white px-2.5 text-[12px] text-brick transition hover:bg-brick/5 disabled:opacity-50"
               >
@@ -321,11 +325,35 @@ export default function Settings() {
             <Link to="/terms" className="text-ink-faint transition hover:text-teal-700">用户协议</Link>
             <Link to="/privacy" className="text-ink-faint transition hover:text-teal-700">隐私政策</Link>
             <Link to="/content-policy" className="text-ink-faint transition hover:text-teal-700">内容规范</Link>
+            <Link to="/app/compliance" className="text-teal-700 hover:underline">查看合规状态</Link>
           </div>
         </div>
       </section>
 
       <OrderHistory />
+
+      <ConfirmDialog
+        open={revokeOpen}
+        title="撤销 API Key？"
+        description="撤销后立即进入演示模式，生成结果只用于体验流程；需要重新绑定 Key 才能恢复正式生成。"
+        confirmLabel="撤销 Key"
+        tone="danger"
+        busy={busy}
+        onConfirm={() => {
+          void revoke().then((ok) => {
+            if (ok) setRevokeOpen(false);
+          });
+        }}
+        onClose={() => {
+          if (!busy) setRevokeOpen(false);
+        }}
+      >
+        {error ? (
+          <p role="alert" className="rounded-lg border border-brick/20 bg-brick/5 px-3 py-2 text-[12px] text-brick">
+            {error}
+          </p>
+        ) : null}
+      </ConfirmDialog>
 
       <UpgradeDialog
         open={upgradeOpen}

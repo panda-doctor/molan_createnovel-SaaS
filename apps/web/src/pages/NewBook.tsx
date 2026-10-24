@@ -571,7 +571,7 @@ export default function NewBook() {
                 ) : user?.plan === 'trial' ? (
                   <p className="mt-2 text-[11.5px] text-ink-faint">免费版每卷最多 3 章，正文每天可生成 1 章。</p>
                 ) : null}
-                <div className="mt-3 grid grid-cols-3 gap-3">
+                <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
                   <label className="text-[11.5px] text-ink-faint">
                     总章数
                     <input

@@ -28,6 +28,8 @@ CREATE TABLE IF NOT EXISTS users (
   phone TEXT,
   -- trial 账号的到期时间（注册时间 + 14 天）；creator/studio 为 NULL
   trial_ends_at TEXT,
+  -- 用户同意当前协议的时间；历史账号为 NULL，可在合规页补签
+  terms_accepted_at TEXT,
   created_at TEXT NOT NULL
 );
 
@@ -433,6 +435,13 @@ try {
 }
 try {
   db.exec('ALTER TABLE notifications ADD COLUMN link TEXT');
+} catch {
+  /* 列已存在 */
+}
+
+// 轻量迁移：协议同意留痕（NULL 表示历史账号未记录，可在合规页补签）
+try {
+  db.exec('ALTER TABLE users ADD COLUMN terms_accepted_at TEXT');
 } catch {
   /* 列已存在 */
 }

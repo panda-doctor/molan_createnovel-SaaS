@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { BookOpen, LogOut, Menu, PenLine, Settings as SettingsIcon, X } from 'lucide-react';
+import { BookOpen, LogOut, Menu, PenLine, Settings as SettingsIcon, ShieldCheck, X } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
 import { cn } from '../lib/format';
 import { EmailVerificationBanner } from './EmailVerificationBanner';
@@ -10,6 +10,7 @@ const links = [
   { to: '/app', label: '书架', icon: BookOpen, end: true },
   { to: '/app/books/new', label: '开新书', icon: PenLine, end: false },
   { to: '/app/settings', label: '设置', icon: SettingsIcon, end: false },
+  { to: '/app/compliance', label: '合规', icon: ShieldCheck, end: false },
 ];
 
 export function AppShell() {
@@ -24,6 +25,12 @@ export function AppShell() {
 
   return (
     <div className="min-h-screen">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[60] focus:rounded-lg focus:bg-teal-600 focus:px-3 focus:py-2 focus:text-[13px] focus:font-medium focus:text-white"
+      >
+        跳到主要内容
+      </a>
       <header className="fixed inset-x-0 top-0 z-40 border-b border-ink/8 bg-paper/85 backdrop-blur-md">
         <div className="mx-auto flex h-16 max-w-[1480px] items-center gap-6 px-6">
           <Link to="/app" className="flex items-center gap-2.5">
@@ -72,6 +79,7 @@ export function AppShell() {
               <button
                 className="rounded-lg p-2 text-ink-faint transition hover:bg-ink/5 hover:text-ink"
                 title="退出登录"
+                aria-label="退出登录"
                 onClick={async () => {
                   await logout();
                   navigate('/login');
@@ -116,7 +124,7 @@ export function AppShell() {
         ) : null}
       </header>
 
-      <main className="pt-16">
+      <main id="main-content" tabIndex={-1} className="pt-16">
         <EmailVerificationBanner />
         <Outlet />
       </main>

@@ -17,6 +17,13 @@ export interface User {
   /** 方案额度：新建页据此计算有效每卷章数 */
   limits?: { books: number; volumeSize: number; chaptersPerDay: number | null };
   emailVerified?: boolean;
+  /** 同意当前协议的时间；历史账号为 null，可在合规页补签 */
+  termsAcceptedAt?: string | null;
+  /** 当前 AI 标识版本，由服务端返回，避免前端硬编码 */
+  aiLabelVersion?: string;
+  /** 当前内容审核通道：keyword / aliyun / off */
+  moderationProvider?: string;
+  moderationConfigured?: boolean;
   /** 任务完成邮件开关（默认开启） */
   emailNotifyJobs?: boolean;
   hasKey: boolean;

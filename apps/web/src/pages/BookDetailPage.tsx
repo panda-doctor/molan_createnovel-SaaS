@@ -569,6 +569,7 @@ export default function BookDetailPage() {
                             onClick={() => void regenerateChapter(chapter)}
                             disabled={Boolean(chapterJobId) || jobRunning}
                             title="重新生成本章，会覆盖正文并追加版本"
+                            aria-label={`重新生成第 ${chapter.chapterIndex} 章`}
                             className="rounded-lg p-1.5 text-ink-faint transition hover:bg-ink/5 hover:text-teal-700 disabled:cursor-not-allowed disabled:opacity-40"
                           >
                             {regeneratingChapterId === chapter.id
@@ -582,6 +583,7 @@ export default function BookDetailPage() {
                             }}
                             disabled={deletingChapter}
                             title="删除本章"
+                            aria-label={`删除第 ${chapter.chapterIndex} 章`}
                             className="rounded-lg p-1.5 text-ink-faint transition hover:bg-brick/5 hover:text-brick disabled:cursor-not-allowed disabled:opacity-40"
                           >
                             <Trash2 size={13} />

@@ -10,6 +10,7 @@ import { replaceSelection } from '../lib/rewrite';
 import { useJobStream } from '../hooks/useJobStream';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { Modal } from '../components/ui/Modal';
+import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { PageError, PageLoading } from '../components/ui/PageState';
 import { StatusChip } from '../components/ui/StatusChip';
 import { ChapterTree } from '../components/workbench/ChapterTree';
@@ -38,6 +39,7 @@ export default function Workbench() {
   const [draftNotice, setDraftNotice] = useState<'restored' | 'stale' | null>(null);
   const [summaryRefreshing, setSummaryRefreshing] = useState(false);
   const [approving, setApproving] = useState(false);
+  const [approveConfirmOpen, setApproveConfirmOpen] = useState(false);
   const [rejectOpen, setRejectOpen] = useState(false);
   const [rejectReason, setRejectReason] = useState('');
   const [rejecting, setRejecting] = useState(false);
@@ -238,16 +240,18 @@ export default function Workbench() {
     return true;
   };
 
-  const approve = async () => {
-    if (!chapter) return;
-    if (!(await save())) return;
+  const approve = async (): Promise<boolean> => {
+    if (!chapter) return false;
+    if (!(await save())) return false;
     setApproving(true);
     setError('');
     try {
       await api.approve(chapter.id);
       setChapter((prev) => (prev ? { ...prev, status: 'approved', reviewNote: '' } : prev));
+      return true;
     } catch (caught) {
       setError(caught instanceof ApiError ? caught.message : '批准失败，请稍后重试');
+      return false;
     } finally {
       setApproving(false);
     }
@@ -377,7 +381,11 @@ export default function Workbench() {
 
       <section className="flex min-w-0 flex-1 flex-col">
         <header className="flex flex-wrap items-center gap-3 border-b border-ink/8 bg-paper/80 px-5 py-2.5 backdrop-blur-sm">
-          <Link to={`/app/books/${chapter.bookId}`} className="rounded-lg p-1.5 text-ink-soft transition hover:bg-ink/5">
+          <Link
+            to={`/app/books/${chapter.bookId}`}
+            aria-label="返回书籍详情"
+            className="rounded-lg p-1.5 text-ink-soft transition hover:bg-ink/5"
+          >
             <ArrowLeft size={16} />
           </Link>
           <button
@@ -438,7 +446,7 @@ export default function Workbench() {
             {chapterJobId ? '重生成中' : '重生成'}
           </button>
           <button
-            onClick={() => void approve()}
+            onClick={() => setApproveConfirmOpen(true)}
             disabled={approving}
             className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-teal-600 px-2.5 text-[12px] font-medium text-white transition hover:bg-teal-500 disabled:opacity-50"
           >
@@ -640,6 +648,28 @@ export default function Workbench() {
         selection={selection.text}
         onApply={applyRewrite}
       />
+      <ConfirmDialog
+        open={approveConfirmOpen}
+        title="通过本章？"
+        description="通过后章节标记为「已通过」；如果后续发现问题，仍可在审稿面板打回修改。"
+        confirmLabel="通过本章"
+        busy={approving}
+        onConfirm={() => {
+          void approve().then((ok) => {
+            if (ok) setApproveConfirmOpen(false);
+          });
+        }}
+        onClose={() => {
+          if (!approving) setApproveConfirmOpen(false);
+        }}
+      >
+        {error ? (
+          <p role="alert" className="rounded-lg border border-brick/20 bg-brick/5 px-3 py-2 text-[12px] text-brick">
+            {error}
+          </p>
+        ) : null}
+      </ConfirmDialog>
+
       <Modal
         open={rejectOpen}
         onClose={() => {

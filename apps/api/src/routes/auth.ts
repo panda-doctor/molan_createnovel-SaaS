@@ -12,6 +12,8 @@ import { consumeAuthToken, invalidateAuthTokens, issueAuthToken } from '../auth-
 import { enqueueMail } from '../mail-outbox';
 import { resetPasswordMail, verificationMail } from '../mail-templates';
 import { limitsFor, trialEndsAtFrom, trialState } from '../plans';
+import { AI_LABEL_VERSION } from '../ai-label';
+import { moderationStatus } from '../moderation';
 
 export const authRouter = Router();
 
@@ -45,6 +47,8 @@ const credentialsSchema = z.object({
   password: z.string().min(8, '密码至少 8 位'),
   name: z.string().min(1).max(24).optional(),
   phone: phoneSchema,
+  // 兼容旧客户端：不传不阻断注册；新前端始终传 true
+  termsAccepted: z.boolean().optional(),
 });
 
 authRouter.post('/register', rateLimit({ windowMs: 60_000, max: 10 }), asyncHandler(async (req, res) => {
@@ -71,10 +75,12 @@ authRouter.post('/register', rateLimit({ windowMs: 60_000, max: 10 }), asyncHand
   const createdAt = now();
   // 免费试用期从注册时刻起算 14 天
   const trialEndsAt = trialEndsAtFrom(createdAt);
+  const termsAcceptedAt = parsed.data.termsAccepted ? createdAt : null;
   try {
     await store.exec(
-      'INSERT INTO users (id, email, name, password_hash, phone, trial_ends_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-      id, email.toLowerCase(), name, hashPassword(password), phone, trialEndsAt, createdAt,
+      `INSERT INTO users (id, email, name, password_hash, phone, trial_ends_at, terms_accepted_at, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      id, email.toLowerCase(), name, hashPassword(password), phone, trialEndsAt, termsAcceptedAt, createdAt,
     );
   } catch (error) {
     // 并发注册时唯一索引兜底，避免把 500 抛给前端
@@ -105,6 +111,7 @@ authRouter.post('/register', rateLimit({ windowMs: 60_000, max: 10 }), asyncHand
     phone,
     trialEndsAt,
     trialDaysLeft: 14,
+    termsAcceptedAt,
   });
 }));
 
@@ -217,11 +224,16 @@ authRouter.get('/me', asyncHandler(async (req, res) => {
     user.id, new Date(Date.now() - 30 * 86400_000).toISOString(),
   );
   const bookCount = (await store.one<{ n: number }>('SELECT COUNT(*) AS n FROM books WHERE user_id = ?', user.id))?.n ?? 0;
-  const account = await store.one<{ email_verified_at: string | null; email_notify_jobs: number }>(
-    'SELECT email_verified_at, email_notify_jobs FROM users WHERE id = ?', user.id,
+  const account = await store.one<{
+    email_verified_at: string | null;
+    email_notify_jobs: number;
+    terms_accepted_at: string | null;
+  }>(
+    'SELECT email_verified_at, email_notify_jobs, terms_accepted_at FROM users WHERE id = ?', user.id,
   );
   const trial = trialState(user);
   const planLimits = limitsFor(user.plan);
+  const moderation = moderationStatus();
   res.json({
     id: user.id,
     email: user.email,
@@ -241,6 +253,10 @@ authRouter.get('/me', asyncHandler(async (req, res) => {
     },
     emailVerified: Boolean(account?.email_verified_at),
     emailNotifyJobs: account?.email_notify_jobs !== 0,
+    termsAcceptedAt: account?.terms_accepted_at ?? null,
+    aiLabelVersion: AI_LABEL_VERSION,
+    moderationProvider: moderation.provider,
+    moderationConfigured: moderation.configured,
     hasKey: Boolean(keyRow && keyRow.status === 'active'),
     keyMasked: keyRow ? `sk-••••••••${keyRow.last4}` : null,
     keyUpdatedAt: keyRow?.updated_at ?? null,
@@ -291,6 +307,23 @@ meRouter.patch('/preferences', asyncHandler(async (req, res) => {
   );
   logEvent(req.user!.id, 'preferences_updated', { emailNotifyJobs: parsed.data.emailNotifyJobs });
   res.json({ ok: true, emailNotifyJobs: parsed.data.emailNotifyJobs });
+}));
+
+/**
+ * 补签当前协议：历史账号没有 terms_accepted_at 时使用。
+ * 只更新时间戳，重复调用幂等，不产生额外审计事件。
+ */
+meRouter.post('/accept-terms', asyncHandler(async (req, res) => {
+  const existing = await store.one<{ terms_accepted_at: string | null }>(
+    'SELECT terms_accepted_at FROM users WHERE id = ?', req.user!.id,
+  );
+  if (existing?.terms_accepted_at) {
+    res.json({ ok: true, termsAcceptedAt: existing.terms_accepted_at });
+    return;
+  }
+  const acceptedAt = now();
+  await store.exec('UPDATE users SET terms_accepted_at = ? WHERE id = ?', acceptedAt, req.user!.id);
+  res.json({ ok: true, termsAcceptedAt: acceptedAt });
 }));
 
 /** 重发验证邮件：需要登录，已验证的账号直接返回状态，不重复发信。 */

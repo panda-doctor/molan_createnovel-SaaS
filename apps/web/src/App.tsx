@@ -9,6 +9,7 @@ import BookDetailPage from './pages/BookDetailPage';
 import Workbench from './pages/Workbench';
 import MetricsPage from './pages/MetricsPage';
 import Settings from './pages/Settings';
+import CompliancePage from './pages/CompliancePage';
 import ForgotPassword from './pages/ForgotPassword';
 import ResetPassword from './pages/ResetPassword';
 import VerifyEmail from './pages/VerifyEmail';
@@ -67,6 +68,7 @@ export default function App() {
           <Route path="books/:id/metrics" element={<MetricsPage />} />
           <Route path="chapters/:id" element={<Workbench />} />
           <Route path="settings" element={<Settings />} />
+          <Route path="compliance" element={<CompliancePage />} />
           <Route path="*" element={<NotFound />} />
         </Route>
         <Route path="*" element={<NotFound />} />

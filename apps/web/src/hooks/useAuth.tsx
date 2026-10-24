@@ -39,7 +39,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [refresh]);
 
   const register = useCallback(async (email: string, password: string, name: string, phone: string) => {
-    await api.register(email, password, name, phone);
+    // 注册页已强制勾选协议，这里把同意标记与账号一起落库
+    await api.register(email, password, name, phone, true);
     await refresh();
   }, [refresh]);
 
