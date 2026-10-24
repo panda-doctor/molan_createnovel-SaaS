@@ -298,8 +298,9 @@ async function runVolumeJob(jobId: string, chapterIndexes: number[]): Promise<vo
     message: failed ? `本卷完成：${completed} 章，失败 ${failed} 章` : `本卷完成：${completed} 章`,
   });
   exec(
-    'INSERT INTO notifications (id, user_id, kind, title, body, read, created_at) VALUES (?, ?, ?, ?, ?, 0, ?)',
-    uid(), job.user_id, 'job', '本卷生成完成', `《${book.title}》第${job.volume_index}卷，共 ${completed} 章`, now(),
+    'INSERT INTO notifications (id, user_id, kind, title, body, link, read, created_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?)',
+    uid(), job.user_id, 'job', '本卷生成完成', `《${book.title}》第${job.volume_index}卷，共 ${completed} 章`,
+    `/app/books/${book.id}`, now(),
   );
   enqueueJobDoneMail({
     userId: job.user_id,
@@ -344,11 +345,16 @@ async function runChapterJob(jobId: string, kind: 'new' | 'regen'): Promise<void
       ? `第 ${job.chapter_index} 章已生成`
       : `第 ${job.chapter_index} 章已重新生成`,
   });
+  const savedChapter = one<{ id: string }>(
+    'SELECT id FROM chapters WHERE book_id = ? AND chapter_index = ?',
+    job.book_id, job.chapter_index,
+  );
+  const chapterLink = savedChapter ? `/app/chapters/${savedChapter.id}` : `/app/books/${job.book_id}`;
   exec(
-    'INSERT INTO notifications (id, user_id, kind, title, body, read, created_at) VALUES (?, ?, ?, ?, ?, 0, ?)',
+    'INSERT INTO notifications (id, user_id, kind, title, body, link, read, created_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?)',
     uid(), job.user_id, 'job',
     kind === 'new' ? '章节已生成' : '章节已重新生成',
-    `《${book.title}》第 ${job.chapter_index} 章`, now(),
+    `《${book.title}》第 ${job.chapter_index} 章`, chapterLink, now(),
   );
   enqueueJobDoneMail({
     userId: job.user_id,

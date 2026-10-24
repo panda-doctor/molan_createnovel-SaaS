@@ -1,9 +1,10 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   Check, Download, ExternalLink, KeyRound, Loader2, MailCheck, ShieldCheck, Trash2, TriangleAlert,
 } from 'lucide-react';
 import { Modal } from '../components/ui/Modal';
+import { OrderHistory } from '../components/billing/OrderHistory';
 import { UpgradeDialog } from '../components/billing/UpgradeDialog';
 import { accountExportUrl, api } from '../lib/api';
 import { useAuth } from '../hooks/useAuth';
@@ -307,8 +308,15 @@ export default function Settings() {
               <Trash2 size={12} /> 注销账号
             </button>
           </div>
+          <div className="mt-4 flex flex-wrap gap-x-4 gap-y-1 text-[11.5px]">
+            <Link to="/terms" className="text-ink-faint transition hover:text-teal-700">用户协议</Link>
+            <Link to="/privacy" className="text-ink-faint transition hover:text-teal-700">隐私政策</Link>
+            <Link to="/content-policy" className="text-ink-faint transition hover:text-teal-700">内容规范</Link>
+          </div>
         </div>
       </section>
+
+      <OrderHistory />
 
       <UpgradeDialog
         open={upgradeOpen}

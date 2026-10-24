@@ -81,7 +81,14 @@ export const api = {
   chapter: (id: string) => request<ChapterDetail>(`/chapters/${id}`),
   // updatedAt 是乐观锁基线：不传表示强制覆盖，传了但服务端已变化会返回 409
   saveChapter: (id: string, content: string, note?: string, updatedAt?: string) =>
-    request<{ ok: boolean; wordCount: number; updatedAt: string; summaryStale: boolean }>(`/chapters/${id}`, {
+    request<{
+      ok: boolean;
+      wordCount: number;
+      updatedAt: string;
+      summaryStale: boolean;
+      qc: ChapterDetail['qc'];
+      metrics: ChapterDetail['metrics'];
+    }>(`/chapters/${id}`, {
       method: 'PATCH',
       body: JSON.stringify({ content, note, updatedAt }),
     }),
@@ -98,12 +105,20 @@ export const api = {
   rewrite: (id: string, selection: string, instruction: string) =>
     request<{ text: string; mock: boolean }>(`/chapters/${id}/rewrite`, { method: 'POST', body: JSON.stringify({ selection, instruction }) }),
   approve: (id: string) => request<{ ok: boolean }>(`/chapters/${id}/approve`, { method: 'POST' }),
+  rejectChapter: (id: string, reason: string) =>
+    request<{ ok: boolean; status: 'needs_review'; reviewNote: string }>(`/chapters/${id}/reject`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    }),
   feedback: (id: string, verdict: 'useful' | 'useless', reason = '') =>
     request<{ ok: boolean }>(`/chapters/${id}/feedback`, { method: 'POST', body: JSON.stringify({ verdict, reason }) }),
 
   job: (id: string) => request<Job>(`/jobs/${id}`),
+  jobs: (bookId: string) => request<Job[]>(`/jobs?bookId=${encodeURIComponent(bookId)}`),
   notifications: () => request<Notification[]>('/me/notifications'),
   readNotifications: () => request<{ ok: boolean }>('/me/notifications/read', { method: 'POST' }),
+  readNotification: (id: string) =>
+    request<{ ok: boolean }>(`/me/notifications/${id}/read`, { method: 'POST' }),
 
   // 公开接口：落地页留资，不需要登录；重复邮箱返回 duplicated 而不是报错
   createLead: (input: { email: string; company?: string; name?: string }) =>
@@ -166,3 +181,35 @@ export const accountExportUrl = '/api/me/export';
 
 export const exportUrl = (bookId: string, format: 'txt' | 'docx' = 'txt') =>
   `/api/books/${bookId}/export?format=${format}`;
+
+/**
+ * 导出走 fetch 而不是直接跳转：服务端 413/429 返回 JSON，
+ * 裸链会把错误 JSON 当成文件打开，用户看不到可读提示。
+ */
+export async function downloadBookExport(
+  bookId: string,
+  format: 'txt' | 'docx',
+  fallbackTitle: string,
+): Promise<void> {
+  const response = await fetch(exportUrl(bookId, format), { credentials: 'include' });
+  if (!response.ok) {
+    let message = '导出失败，请稍后重试';
+    try {
+      const payload = await response.json() as { message?: string; error?: string };
+      message = payload.message ?? payload.error ?? message;
+    } catch {
+      // 非 JSON 错误时保留通用文案
+    }
+    throw new ApiError(response.status, message);
+  }
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `${(fallbackTitle || 'novel').replace(/[\\/:*?"<>|]/g, '_')}.${format}`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  // 延迟释放，避免部分浏览器在下载启动前失效
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}

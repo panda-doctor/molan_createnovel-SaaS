@@ -20,6 +20,7 @@ interface ChapterRow {
   qc_json: string | null; review_json: string | null; metrics_json: string | null;
   rounds: number; human_edited: number; summary_stale: number; updated_at: string;
   ai_generated: number; ai_label_version: string | null; ai_model: string | null;
+  review_note: string | null;
 }
 
 function ownChapter(userId: string, chapterId: string): ChapterRow | undefined {
@@ -67,6 +68,7 @@ chaptersRouter.get('/:id', (req, res) => {
     qc: parseJson(chapter.qc_json, null),
     review: parseJson(chapter.review_json, null),
     metrics: parseJson(chapter.metrics_json, null),
+    reviewNote: chapter.review_note ?? '',
     updatedAt: chapter.updated_at,
   });
 });
@@ -337,9 +339,38 @@ chaptersRouter.post('/:id/approve', (req, res) => {
     res.status(404).json({ error: 'not_found' });
     return;
   }
-  exec("UPDATE chapters SET status = 'approved', updated_at = ? WHERE id = ?", now(), chapter.id);
+  exec(
+    "UPDATE chapters SET status = 'approved', review_note = NULL, updated_at = ? WHERE id = ?",
+    now(), chapter.id,
+  );
   logEvent(req.user!.id, 'chapter_approved', { chapterId: chapter.id });
   res.json({ ok: true, status: 'approved' });
+});
+
+/**
+ * 打回修改：人工审稿结论，章节回到 needs_review，原因存 review_note。
+ * 与 feedback 区分：feedback 评价模型是否有用，review_note 是作者给下一轮的具体修改要求。
+ */
+chaptersRouter.post('/:id/reject', (req, res) => {
+  const chapter = ownChapter(req.user!.id, req.params.id);
+  if (!chapter) {
+    res.status(404).json({ error: 'not_found', message: '章节不存在' });
+    return;
+  }
+  const parsed = z.object({
+    reason: z.string().max(300).optional().default(''),
+  }).safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({ error: 'invalid_input', message: '打回原因最多 300 字' });
+    return;
+  }
+  const reason = parsed.data.reason.trim();
+  exec(
+    "UPDATE chapters SET status = 'needs_review', review_note = ?, updated_at = ? WHERE id = ?",
+    reason || null, now(), chapter.id,
+  );
+  logEvent(req.user!.id, 'chapter_rejected', { chapterId: chapter.id, hasReason: Boolean(reason) });
+  res.json({ ok: true, status: 'needs_review', reviewNote: reason });
 });
 
 chaptersRouter.post('/:id/feedback', (req, res) => {

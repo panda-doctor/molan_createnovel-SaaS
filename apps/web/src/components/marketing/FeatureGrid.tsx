@@ -1,4 +1,4 @@
-import { BellRing, BarChart3, GitBranch, Inbox, ShieldCheck, Users } from 'lucide-react';
+import { BadgeCheck, FileDown, GitBranch, Layers, Map, ShieldCheck } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 
 interface Feature {
@@ -9,34 +9,34 @@ interface Feature {
 
 const FEATURES: Feature[] = [
   {
-    icon: Inbox,
-    title: '线索统一收口',
-    desc: '官网表单、企业微信、邮件与导出表格汇入同一处，重复线索按邮箱与手机号自动合并。',
+    icon: Layers,
+    title: '设定卡锁住世界观',
+    desc: '世界观、力量体系、主角团与铁律一次生成，后续章节按同一套硬约束写作，减少前后矛盾。',
   },
   {
-    icon: GitBranch,
-    title: '管道阶段自定义',
-    desc: '阶段顺序、进入条件与必填字段按你的销售流程配置，不合适的阶段可以直接关掉。',
-  },
-  {
-    icon: BellRing,
-    title: '跟进不会漏',
-    desc: '超过约定周期未联系的商机自动进入待办，交接时新负责人能看到完整沟通记录。',
-  },
-  {
-    icon: Users,
-    title: '团队协同',
-    desc: '同一客户可多人跟进，支持 @同事、共享视图与线索分配，避免撞单与信息孤岛。',
-  },
-  {
-    icon: BarChart3,
-    title: '真实转化报表',
-    desc: '按阶段、负责人、来源拆解转化率与成交周期，口径与管道一致，不用再对表。',
+    icon: Map,
+    title: '卷蓝图拆到每一章',
+    desc: '先定卷主题与卷末钩子，再把 20–25 章的任务写清楚；生成前就能改，不用写完再返工。',
   },
   {
     icon: ShieldCheck,
-    title: '权限与留痕',
-    desc: '字段级权限控制敏感金额与联系方式，关键操作留痕，可追溯到人与时间。',
+    title: '逐章质量门',
+    desc: '字数、AI 套话、禁意象、引号外人称逐项判定，不合格自动重写，仍不过就转人工复审。',
+  },
+  {
+    icon: GitBranch,
+    title: '版本链与回滚',
+    desc: '每次保存、重生成、回滚都留版本，可 diff、可回退；正文永远能找回上一版。',
+  },
+  {
+    icon: BadgeCheck,
+    title: 'AI 标识与留痕',
+    desc: '导出自动带显式声明与机器可读标识，章节级记录模型与标识版本，投稿与合规都有据。',
+  },
+  {
+    icon: FileDown,
+    title: 'TXT / DOCX 导出',
+    desc: 'TXT 保持纯文本，DOCX 带封面、目录、页脚与 AI 标识；百万字也能按章节组织。',
   },
 ];
 
@@ -47,10 +47,10 @@ export function FeatureGrid() {
         <div className="max-w-2xl">
           <p className="label">功能亮点</p>
           <h2 className="mt-3 font-serif text-[28px] leading-tight tracking-tight sm:text-[32px]">
-            销售团队每天要用的六件事，都在一条管道里
+            写长篇真正费力的六件事，交给工作台
           </h2>
           <p className="mt-3 text-[14px] leading-relaxed text-ink-soft">
-            不做大而全的 CRM，只把「线索进来、推进、成交、复盘」这条主线做扎实。
+            不做一键成书，只把「设定不崩、蓝图可改、质量可判、版本可回」做扎实。
           </p>
         </div>
 

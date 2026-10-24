@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, Check, GitCompare, Save, Sparkles } from 'lucide-react';
+import { ArrowLeft, Check, GitCompare, ListTree, MessageSquareText, RefreshCw, Save, Sparkles, Undo2, X } from 'lucide-react';
 import { ApiError, api } from '../lib/api';
 import { useAuth } from '../hooks/useAuth';
 import type { BookDetail, ChapterDetail } from '../lib/types';
 import { cn, statusMeta } from '../lib/format';
 import { clearChapterDraft, loadChapterDraft, saveChapterDraft, type ChapterDraft } from '../lib/chapterDraft';
+import { replaceSelection } from '../lib/rewrite';
+import { useJobStream } from '../hooks/useJobStream';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { Modal } from '../components/ui/Modal';
 import { PageError, PageLoading } from '../components/ui/PageState';
@@ -35,6 +37,14 @@ export default function Workbench() {
   const [localDraft, setLocalDraft] = useState<ChapterDraft | null>(null);
   const [draftNotice, setDraftNotice] = useState<'restored' | 'stale' | null>(null);
   const [summaryRefreshing, setSummaryRefreshing] = useState(false);
+  const [approving, setApproving] = useState(false);
+  const [rejectOpen, setRejectOpen] = useState(false);
+  const [rejectReason, setRejectReason] = useState('');
+  const [rejecting, setRejecting] = useState(false);
+  const [rejectError, setRejectError] = useState('');
+  const [chapterJobId, setChapterJobId] = useState<string | null>(null);
+  const [mobilePanel, setMobilePanel] = useState<'chapters' | 'review' | null>(null);
+  const chapterJob = useJobStream(chapterJobId);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const loadSeq = useRef(0);
   const skipDraftFlushRef = useRef(false);
@@ -165,7 +175,15 @@ export default function Workbench() {
       setLocalDraft(null);
       setDraftNotice(null);
       setChapter((prev) => (prev
-        ? { ...prev, updatedAt: result.updatedAt, wordCount: result.wordCount, summaryStale: result.summaryStale }
+        ? {
+          ...prev,
+          updatedAt: result.updatedAt,
+          wordCount: result.wordCount,
+          summaryStale: result.summaryStale,
+          qc: result.qc,
+          metrics: result.metrics,
+          humanEdited: true,
+        }
         : prev));
       if (result.summaryStale) void pollSummary(chapter.id);
       return true;
@@ -208,19 +226,77 @@ export default function Workbench() {
     setSelection({ start: node.selectionStart, end: node.selectionEnd, text });
   };
 
-  const applyRewrite = (text: string) => {
-    const next = `${content.slice(0, selection.start)}${text}${content.slice(selection.end)}`;
+  const applyRewrite = (text: string): boolean => {
+    const next = replaceSelection(content, selection, text);
+    if (next === null) {
+      setError('选区已变化，请重新选择要改写的段落');
+      return false;
+    }
     setContent(next);
     setDirty(true);
     setSelection({ start: 0, end: 0, text: '' });
+    return true;
   };
 
   const approve = async () => {
     if (!chapter) return;
     if (!(await save())) return;
-    await api.approve(chapter.id);
-    setChapter((prev) => (prev ? { ...prev, status: 'approved' } : prev));
+    setApproving(true);
+    setError('');
+    try {
+      await api.approve(chapter.id);
+      setChapter((prev) => (prev ? { ...prev, status: 'approved', reviewNote: '' } : prev));
+    } catch (caught) {
+      setError(caught instanceof ApiError ? caught.message : '批准失败，请稍后重试');
+    } finally {
+      setApproving(false);
+    }
   };
+
+  const reject = async () => {
+    if (!chapter) return;
+    if (!(await save())) return;
+    setRejecting(true);
+    setRejectError('');
+    try {
+      const result = await api.rejectChapter(chapter.id, rejectReason.trim());
+      setChapter((prev) => (prev ? { ...prev, status: 'needs_review', reviewNote: result.reviewNote } : prev));
+      setRejectOpen(false);
+      setRejectReason('');
+    } catch (caught) {
+      setRejectError(caught instanceof ApiError ? caught.message : '打回失败，请稍后重试');
+    } finally {
+      setRejecting(false);
+    }
+  };
+
+  const regenerate = async () => {
+    if (!chapter || dirty) return;
+    setError('');
+    try {
+      const result = await api.regenerateChapter(chapter.id);
+      setChapterJobId(result.jobId);
+    } catch (caught) {
+      setError(caught instanceof ApiError ? caught.message : '重生成失败，请稍后重试');
+    }
+  };
+
+  useEffect(() => {
+    if (!chapterJobId || !chapter || !chapterJob) return;
+    if (chapterJob.status === 'succeeded') {
+      clearChapterDraft(chapter.id);
+      void api.chapter(chapter.id).then((fresh) => {
+        hydrate(fresh);
+        setChapterJobId(null);
+      }).catch(() => {
+        setError('重生成完成，但刷新章节失败，请手动刷新');
+        setChapterJobId(null);
+      });
+    } else if (chapterJob.status === 'failed') {
+      setError(chapterJob.message || '重生成失败，请稍后重试');
+      setChapterJobId(null);
+    }
+  }, [chapterJob, chapterJobId, chapter, hydrate]);
 
   const reloadLatest = async () => {
     if (!chapter) return;
@@ -295,13 +371,22 @@ export default function Workbench() {
 
   return (
     <div className="flex h-[calc(100vh-4rem)] overflow-hidden">
-      <ChapterTree book={book} currentId={chapter.id} />
+      <div className="hidden shrink-0 lg:block">
+        <ChapterTree book={book} currentId={chapter.id} />
+      </div>
 
       <section className="flex min-w-0 flex-1 flex-col">
         <header className="flex flex-wrap items-center gap-3 border-b border-ink/8 bg-paper/80 px-5 py-2.5 backdrop-blur-sm">
           <Link to={`/app/books/${chapter.bookId}`} className="rounded-lg p-1.5 text-ink-soft transition hover:bg-ink/5">
             <ArrowLeft size={16} />
           </Link>
+          <button
+            onClick={() => setMobilePanel('chapters')}
+            aria-label="打开章节列表"
+            className="rounded-lg p-1.5 text-ink-soft transition hover:bg-ink/5 lg:hidden"
+          >
+            <ListTree size={16} />
+          </button>
           <div className="min-w-0">
             <h1 className="truncate text-[14px] font-medium">{chapter.title}</h1>
             <p className="mt-0.5 flex items-center gap-2 text-[11px] text-ink-faint">
@@ -317,6 +402,13 @@ export default function Workbench() {
           {chapter.summaryStale ? (
             <span className="chip border-clay/25 bg-clay/[0.07] text-clay">记忆待更新</span>
           ) : null}
+          <button
+            onClick={() => setMobilePanel('review')}
+            aria-label="打开审稿面板"
+            className="rounded-lg p-1.5 text-ink-soft transition hover:bg-ink/5 lg:hidden"
+          >
+            <MessageSquareText size={16} />
+          </button>
           <StatusChip status={status} />
           <button
             onClick={() => setShowDiff(true)}
@@ -325,10 +417,28 @@ export default function Workbench() {
             <GitCompare size={13} /> 版本
           </button>
           <button
-            onClick={approve}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-teal-600 px-2.5 text-[12px] font-medium text-white transition hover:bg-teal-500"
+            onClick={() => setRejectOpen(true)}
+            disabled={approving || Boolean(chapterJobId)}
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-clay/30 bg-white/70 px-2.5 text-[12px] text-clay transition hover:bg-clay/5 disabled:opacity-50"
           >
-            <Check size={13} /> 通过本章
+            <Undo2 size={13} /> 打回修改
+          </button>
+          <button
+            onClick={() => void regenerate()}
+            disabled={dirty || Boolean(conflict) || Boolean(chapterJobId)}
+            title={dirty ? '请先保存或放弃当前修改，再重生成' : '重新生成本章，会覆盖当前正文'}
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-ink/12 bg-white/70 px-2.5 text-[12px] transition hover:border-teal-500/40 disabled:opacity-50"
+          >
+            <RefreshCw size={13} className={chapterJobId ? 'animate-spin' : ''} />
+            {chapterJobId ? '重生成中' : '重生成'}
+          </button>
+          <button
+            onClick={() => void approve()}
+            disabled={approving}
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-teal-600 px-2.5 text-[12px] font-medium text-white transition hover:bg-teal-500 disabled:opacity-50"
+          >
+            {approving ? <RefreshCw size={13} className="animate-spin" /> : <Check size={13} />}
+            {approving ? '批准中' : '通过本章'}
           </button>
         </header>
 
@@ -420,18 +530,86 @@ export default function Workbench() {
         </div>
       </section>
 
-      <ReviewPanel
-        chapter={chapter}
-        summaryRefreshing={summaryRefreshing}
-        onRefreshSummary={() => void refreshSummary()}
-        onLocate={(text) => {
-          const index = content.indexOf(text);
-          if (index >= 0) {
-            textareaRef.current?.focus();
-            textareaRef.current?.setSelectionRange(index, index + text.length);
-          }
-        }}
-      />
+      <div className="hidden shrink-0 lg:block">
+        <ReviewPanel
+          chapter={chapter}
+          summaryRefreshing={summaryRefreshing}
+          onRefreshSummary={() => void refreshSummary()}
+          onLocate={(text) => {
+            const index = content.indexOf(text);
+            if (index >= 0) {
+              textareaRef.current?.focus();
+              textareaRef.current?.setSelectionRange(index, index + text.length);
+            }
+          }}
+        />
+      </div>
+
+      {mobilePanel === 'chapters' ? (
+        <div className="fixed inset-0 z-50 flex lg:hidden">
+          <button
+            className="absolute inset-0 bg-ink/30"
+            aria-label="关闭章节列表"
+            onClick={() => setMobilePanel(null)}
+          />
+          <div className="relative z-10 flex h-full w-[280px] max-w-[86vw] flex-col bg-paper shadow-lift">
+            <div className="flex items-center justify-between border-b border-ink/8 px-4 py-3">
+              <span className="text-[13px] font-medium">章节</span>
+              <button
+                onClick={() => setMobilePanel(null)}
+                aria-label="关闭"
+                className="rounded-lg p-1.5 text-ink-faint transition hover:bg-ink/5"
+              >
+                <X size={15} />
+              </button>
+            </div>
+            <div className="min-h-0 flex-1">
+              <ChapterTree
+                book={book}
+                currentId={chapter.id}
+                onNavigate={() => setMobilePanel(null)}
+              />
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {mobilePanel === 'review' ? (
+        <div className="fixed inset-0 z-50 flex justify-end lg:hidden">
+          <button
+            className="absolute inset-0 bg-ink/30"
+            aria-label="关闭审稿面板"
+            onClick={() => setMobilePanel(null)}
+          />
+          <div className="relative z-10 flex h-full w-[380px] max-w-[92vw] flex-col bg-white shadow-lift">
+            <div className="flex items-center justify-between border-b border-ink/8 px-4 py-3">
+              <span className="text-[13px] font-medium">审稿与指标</span>
+              <button
+                onClick={() => setMobilePanel(null)}
+                aria-label="关闭"
+                className="rounded-lg p-1.5 text-ink-faint transition hover:bg-ink/5"
+              >
+                <X size={15} />
+              </button>
+            </div>
+            <div className="min-h-0 flex-1 overflow-hidden">
+              <ReviewPanel
+                chapter={chapter}
+                summaryRefreshing={summaryRefreshing}
+                onRefreshSummary={() => void refreshSummary()}
+                onLocate={(text) => {
+                  const index = content.indexOf(text);
+                  if (index >= 0) {
+                    setMobilePanel(null);
+                    textareaRef.current?.focus();
+                    textareaRef.current?.setSelectionRange(index, index + text.length);
+                  }
+                }}
+              />
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       <DiffModal
         open={showDiff}
@@ -457,6 +635,49 @@ export default function Workbench() {
         selection={selection.text}
         onApply={applyRewrite}
       />
+      <Modal
+        open={rejectOpen}
+        onClose={() => {
+          if (!rejecting) {
+            setRejectOpen(false);
+            setRejectError('');
+          }
+        }}
+        title="打回修改"
+        subtitle="章节会回到「待复审」，原因会显示在审稿面板"
+        width="max-w-md"
+      >
+        <div className="space-y-3">
+          <textarea
+            value={rejectReason}
+            onChange={(event) => setRejectReason(event.target.value.slice(0, 300))}
+            placeholder="可选：告诉下一轮具体要改什么，例如「第 3 段视角漂移，统一到主角视角」"
+            className="h-28 w-full resize-none rounded-xl border border-ink/12 bg-white/80 p-3 text-[13px] leading-relaxed outline-hidden transition focus:border-clay/40"
+          />
+          <p className="text-right text-[11px] text-ink-faint">{rejectReason.length} / 300</p>
+          {rejectError ? (
+            <p className="rounded-lg border border-brick/20 bg-brick/5 px-3 py-2 text-[12px] text-brick">{rejectError}</p>
+          ) : null}
+          <div className="flex items-center justify-end gap-2">
+            <button
+              onClick={() => setRejectOpen(false)}
+              disabled={rejecting}
+              className="inline-flex h-9 items-center rounded-xl border border-ink/12 bg-white/70 px-4 text-[13px] text-ink-soft transition hover:border-ink/20 disabled:opacity-50"
+            >
+              取消
+            </button>
+            <button
+              onClick={() => void reject()}
+              disabled={rejecting}
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-clay px-4 text-[13px] font-medium text-white transition hover:bg-clay/90 disabled:opacity-50"
+            >
+              {rejecting ? <RefreshCw size={13} className="animate-spin" /> : <Undo2 size={13} />}
+              {rejecting ? '打回中' : '确认打回'}
+            </button>
+          </div>
+        </div>
+      </Modal>
+
       <Modal
         open={Boolean(pendingHref)}
         onClose={cancelLeave}

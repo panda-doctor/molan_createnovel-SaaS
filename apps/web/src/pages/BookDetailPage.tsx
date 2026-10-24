@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, BarChart3, ChevronRight, Download, Loader2, Pencil, Sparkles, Trash2 } from 'lucide-react';
-import { ApiError, api, exportUrl } from '../lib/api';
-import type { BookDetail, Job } from '../lib/types';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { ArrowLeft, BarChart3, ChevronRight, Download, Loader2, Pencil, RefreshCw, Sparkles, Trash2 } from 'lucide-react';
+import { ApiError, api, downloadBookExport } from '../lib/api';
+import type { BookDetail, ChapterItem } from '../lib/types';
 import { PLATFORM_LABEL, cn, formatWords, percent, statusMeta, timeAgo } from '../lib/format';
 import { useAuth } from '../hooks/useAuth';
 import { Modal } from '../components/ui/Modal';
@@ -23,7 +23,6 @@ function loadErrorMessage(caught: unknown): string {
 
 export default function BookDetailPage() {
   const { id = '' } = useParams();
-  const [params] = useSearchParams();
   const navigate = useNavigate();
   const { refresh } = useAuth();
   const [book, setBook] = useState<BookDetail | null>(null);
@@ -46,7 +45,17 @@ export default function BookDetailPage() {
   const [deleteConfirm, setDeleteConfirm] = useState('');
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState('');
+  const [actionError, setActionError] = useState('');
+  const [deleteChapterTarget, setDeleteChapterTarget] = useState<ChapterItem | null>(null);
+  const [deletingChapter, setDeletingChapter] = useState(false);
+  const [chapterJobId, setChapterJobId] = useState<string | null>(null);
+  const [regeneratingChapterId, setRegeneratingChapterId] = useState<string | null>(null);
+  const [exporting, setExporting] = useState<'txt' | 'docx' | null>(null);
+  const [exportConfirm, setExportConfirm] = useState<'txt' | 'docx' | null>(null);
+  const [exportError, setExportError] = useState('');
+  const [exportNotice, setExportNotice] = useState('');
   const job = useJobStream(jobId);
+  const chapterJob = useJobStream(chapterJobId);
 
   const load = useCallback(async () => {
     const detail = await api.book(id);
@@ -91,16 +100,83 @@ export default function BookDetailPage() {
     }
   };
 
+  const removeChapter = async () => {
+    if (!deleteChapterTarget) return;
+    setDeletingChapter(true);
+    setActionError('');
+    try {
+      await api.deleteChapter(deleteChapterTarget.id);
+      setDeleteChapterTarget(null);
+      void load().catch((caught) => setError(loadErrorMessage(caught)));
+    } catch (caught) {
+      setActionError(caught instanceof ApiError ? caught.message : '删除章节失败，请稍后重试');
+    } finally {
+      setDeletingChapter(false);
+    }
+  };
+
+  const regenerateChapter = async (chapter: ChapterItem) => {
+    if (chapterJobId) return;
+    setActionError('');
+    setRegeneratingChapterId(chapter.id);
+    try {
+      const result = await api.regenerateChapter(chapter.id);
+      setChapterJobId(result.jobId);
+    } catch (caught) {
+      setRegeneratingChapterId(null);
+      setActionError(caught instanceof ApiError ? caught.message : '重生成失败，请稍后重试');
+    }
+  };
+
+  const runExport = async (format: 'txt' | 'docx') => {
+    if (!book) return;
+    setExporting(format);
+    setExportError('');
+    setExportNotice('');
+    try {
+      await downloadBookExport(book.id, format, book.title);
+      setExportNotice(`${format.toUpperCase()} 已开始下载`);
+      void load().catch(() => undefined);
+    } catch (caught) {
+      setExportError(caught instanceof ApiError ? caught.message : '导出失败，请稍后重试');
+    } finally {
+      setExporting(null);
+    }
+  };
+
+  const beginExport = (format: 'txt' | 'docx') => {
+    if (!book || exporting) return;
+    if (book.quota.plan === 'trial' && !book.quota.exportedAt) {
+      setExportConfirm(format);
+      return;
+    }
+    void runExport(format);
+  };
+
+  // 进入详情页就恢复运行中的任务，不再依赖 URL 上的 ?job=1
   useEffect(() => {
-    if (params.get('job') !== '1') return;
-    fetch(`/api/jobs?bookId=${id}`, { credentials: 'include' })
-      .then((response) => response.json())
-      .then((jobs: Job[]) => {
-        const active = jobs.find((item) => item.status === 'running' || item.status === 'queued') ?? jobs[0];
-        if (active) setJobId(active.id);
-      })
-      .catch(() => undefined);
-  }, [params, id]);
+    let cancelled = false;
+    api.jobs(id).then((jobs) => {
+      if (cancelled) return;
+      const active = jobs.find((item) => (
+        (item.status === 'running' || item.status === 'queued') && item.type !== 'canon'
+      ));
+      if (active) setJobId(active.id);
+    }).catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [id]);
+
+  useEffect(() => {
+    if (!chapterJobId || !chapterJob) return;
+    if (chapterJob.status === 'succeeded' || chapterJob.status === 'failed') {
+      if (chapterJob.status === 'failed') {
+        setActionError(chapterJob.message || '章节重生成失败，请稍后重试');
+      }
+      setChapterJobId(null);
+      setRegeneratingChapterId(null);
+      void load().catch((caught) => setError(loadErrorMessage(caught)));
+    }
+  }, [chapterJob, chapterJobId, load]);
 
   useEffect(() => {
     if (job?.status === 'succeeded' || job?.status === 'failed') {
@@ -271,20 +347,22 @@ export default function BookDetailPage() {
           <Link to={`/app/books/${id}/metrics`} className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-ink/12 bg-white/70 px-3 text-[13px] text-ink hover:border-teal-500/40">
             <BarChart3 size={14} /> 质量看板
           </Link>
-          <a
-            href={exportUrl(id, 'txt')}
+          <button
+            onClick={() => beginExport('txt')}
+            disabled={Boolean(exporting)}
             title={book.aiDisclosure?.explicit ?? '导出文件包含 AI 生成声明'}
-            className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-ink/12 bg-white/70 px-3 text-[13px] text-ink hover:border-teal-500/40"
+            className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-ink/12 bg-white/70 px-3 text-[13px] text-ink transition hover:border-teal-500/40 disabled:opacity-50"
           >
-            <Download size={14} /> TXT
-          </a>
-          <a
-            href={exportUrl(id, 'docx')}
+            {exporting === 'txt' ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />} TXT
+          </button>
+          <button
+            onClick={() => beginExport('docx')}
+            disabled={Boolean(exporting)}
             title={book.aiDisclosure?.explicit ?? 'DOCX 含封面、目录、页码与 AI 标识'}
-            className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-ink/12 bg-white/70 px-3 text-[13px] text-ink hover:border-teal-500/40"
+            className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-ink/12 bg-white/70 px-3 text-[13px] text-ink transition hover:border-teal-500/40 disabled:opacity-50"
           >
-            <Download size={14} /> DOCX
-          </a>
+            {exporting === 'docx' ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />} DOCX
+          </button>
           <div className="flex items-center gap-1 rounded-xl border border-ink/12 bg-white/70 p-1">
             {isTrial ? null : (
               <select
@@ -310,9 +388,19 @@ export default function BookDetailPage() {
         </div>
       </header>
 
+      {exportNotice ? (
+        <p className="mt-4 rounded-xl border border-moss/20 bg-moss/5 px-4 py-2 text-[12.5px] text-moss">{exportNotice}</p>
+      ) : null}
+      {exportError ? (
+        <p className="mt-4 rounded-xl border border-brick/20 bg-brick/5 px-4 py-2 text-[12.5px] text-brick">{exportError}</p>
+      ) : null}
+      {actionError ? (
+        <p className="mt-4 rounded-xl border border-brick/20 bg-brick/5 px-4 py-2 text-[12.5px] text-brick">{actionError}</p>
+      ) : null}
+
       {quota.trialExpired ? (
         <div className="mt-4 flex flex-wrap items-center gap-3 rounded-xl border border-clay/25 bg-clay/[0.06] px-4 py-2.5 text-[12.5px] text-clay">
-          <span>免费试用已结束：已有书籍仍可阅读、手动改稿、查看审稿报告与导出 TXT；继续生成请升级方案。</span>
+          <span>免费试用已结束：已有书籍仍可阅读、手动改稿、查看审稿报告与导出 TXT/DOCX；继续生成请升级方案。</span>
           <button
             onClick={() => setUpgradeOpen(true)}
             className="inline-flex h-7 items-center rounded-lg bg-clay px-2.5 text-[12px] font-medium text-white transition hover:bg-clay/90"
@@ -323,7 +411,7 @@ export default function BookDetailPage() {
       ) : isTrial ? (
         <p className="mt-4 rounded-xl border border-teal-600/20 bg-teal-600/[0.05] px-4 py-2.5 text-[12.5px] text-teal-700">
           免费试用剩余 {quota.trialDaysLeft ?? 0} 天 · 今日还可生成 {quota.remainingToday ?? 0} 章（每天 1 章，逐章生成）
-          {quota.exportedAt ? ' · 已导出 TXT，重生成额度已关闭' : ' · 未导出 TXT 时每章可免费重生成 1 次'}
+          {quota.exportedAt ? ' · 已导出，重生成额度已关闭' : ' · 首次导出前每章可免费重生成 1 次'}
         </p>
       ) : quota.dailyLimit !== null ? (
         <p className="mt-4 rounded-xl border border-ink/10 bg-white/60 px-4 py-2.5 text-[12.5px] text-ink-soft">
@@ -404,10 +492,10 @@ export default function BookDetailPage() {
                 ) : (
                   <ul className="divide-y divide-ink/6">
                     {chapters.map((chapter) => (
-                      <li key={chapter.id}>
+                      <li key={chapter.id} className="group flex items-center gap-1 px-2 transition hover:bg-paper-warm/60">
                         <Link
                           to={`/app/chapters/${chapter.id}`}
-                          className="group flex items-center gap-3 px-5 py-3 transition hover:bg-paper-warm/60"
+                          className="flex min-w-0 flex-1 items-center gap-3 px-3 py-3"
                         >
                           <span className={cn('h-1.5 w-1.5 rounded-full', statusMeta(chapter.status).dot)} />
                           <span className="w-8 text-[11.5px] tabular-nums text-ink-faint">{chapter.chapterIndex}</span>
@@ -419,6 +507,29 @@ export default function BookDetailPage() {
                           <StatusChip status={chapter.status} />
                           <ChevronRight size={14} className="text-ink-faint transition group-hover:translate-x-0.5 group-hover:text-teal-700" />
                         </Link>
+                        <div className="flex shrink-0 items-center gap-1 pr-2 opacity-100 transition focus-within:opacity-100 sm:opacity-0 sm:group-hover:opacity-100">
+                          <button
+                            onClick={() => void regenerateChapter(chapter)}
+                            disabled={Boolean(chapterJobId) || jobRunning}
+                            title="重新生成本章，会覆盖正文并追加版本"
+                            className="rounded-lg p-1.5 text-ink-faint transition hover:bg-ink/5 hover:text-teal-700 disabled:cursor-not-allowed disabled:opacity-40"
+                          >
+                            {regeneratingChapterId === chapter.id
+                              ? <Loader2 size={13} className="animate-spin" />
+                              : <RefreshCw size={13} />}
+                          </button>
+                          <button
+                            onClick={() => {
+                              setDeleteChapterTarget(chapter);
+                              setActionError('');
+                            }}
+                            disabled={deletingChapter}
+                            title="删除本章"
+                            className="rounded-lg p-1.5 text-ink-faint transition hover:bg-brick/5 hover:text-brick disabled:cursor-not-allowed disabled:opacity-40"
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        </div>
                       </li>
                     ))}
                   </ul>
@@ -602,6 +713,75 @@ export default function BookDetailPage() {
             </div>
           </div>
         ) : null}
+      </Modal>
+
+      <Modal
+        open={Boolean(deleteChapterTarget)}
+        onClose={() => {
+          if (!deletingChapter) setDeleteChapterTarget(null);
+        }}
+        title={deleteChapterTarget ? `删除第 ${deleteChapterTarget.chapterIndex} 章` : '删除章节'}
+        subtitle="正文与版本链会一起删除"
+        width="max-w-md"
+      >
+        <div className="space-y-3">
+          <p className="text-[13px] leading-relaxed text-ink-soft">
+            删除后该章正文与全部历史版本不可恢复。之后重跑整卷只会补这一章，不会影响其他章节。
+          </p>
+          {actionError ? (
+            <p className="rounded-lg border border-brick/20 bg-brick/5 px-3 py-2 text-[12px] text-brick">{actionError}</p>
+          ) : null}
+          <div className="flex items-center justify-end gap-2">
+            <button
+              onClick={() => setDeleteChapterTarget(null)}
+              disabled={deletingChapter}
+              className="inline-flex h-9 items-center rounded-xl border border-ink/12 bg-white/70 px-4 text-[13px] text-ink-soft transition hover:border-ink/20 disabled:opacity-50"
+            >
+              取消
+            </button>
+            <button
+              onClick={() => void removeChapter()}
+              disabled={deletingChapter}
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-brick px-4 text-[13px] font-medium text-white transition hover:bg-brick/90 disabled:opacity-50"
+            >
+              {deletingChapter ? <Loader2 size={13} className="animate-spin" /> : <Trash2 size={13} />}
+              {deletingChapter ? '删除中' : '确认删除'}
+            </button>
+          </div>
+        </div>
+      </Modal>
+
+      <Modal
+        open={Boolean(exportConfirm)}
+        onClose={() => setExportConfirm(null)}
+        title="导出前确认"
+        subtitle="免费版首次导出会关闭重生成额度"
+        width="max-w-md"
+      >
+        <div className="space-y-4">
+          <p className="text-[13px] leading-relaxed text-ink-soft">
+            导出后，免费版每章 1 次的重生成额度会立即关闭；TXT 与 DOCX 都会触发该规则。
+            已生成的章节仍可阅读、改稿、回滚与再次导出。
+          </p>
+          <div className="flex items-center justify-end gap-2">
+            <button
+              onClick={() => setExportConfirm(null)}
+              className="inline-flex h-9 items-center rounded-xl border border-ink/12 bg-white/70 px-4 text-[13px] text-ink-soft transition hover:border-ink/20"
+            >
+              取消
+            </button>
+            <button
+              onClick={() => {
+                const format = exportConfirm;
+                setExportConfirm(null);
+                if (format) void runExport(format);
+              }}
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-teal-600 px-4 text-[13px] font-medium text-white transition hover:bg-teal-500"
+            >
+              <Download size={13} /> 确认导出 {exportConfirm?.toUpperCase()}
+            </button>
+          </div>
+        </div>
       </Modal>
 
       <Modal

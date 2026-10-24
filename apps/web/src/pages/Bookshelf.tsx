@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowUpRight, BookPlus, Plus } from 'lucide-react';
+import { ArrowUpRight, BookPlus, Plus, Search } from 'lucide-react';
 import { ApiError, api } from '../lib/api';
 import type { BookSummary } from '../lib/types';
 import { PLATFORM_LABEL, cn, formatWords, percent, timeAgo } from '../lib/format';
@@ -23,6 +23,8 @@ export default function Bookshelf() {
   const [loadError, setLoadError] = useState('');
   const [error, setError] = useState('');
   const [upgradeOpen, setUpgradeOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const [sort, setSort] = useState<'updated' | 'progress' | 'review'>('updated');
 
   const loadBooks = useCallback(async () => {
     setLoading(true);
@@ -53,8 +55,8 @@ export default function Bookshelf() {
     }
   };
 
-  const canCreate = !user?.trialExpired
-    && !(user?.plan === 'trial' && (user?.bookCount ?? 0) >= 1);
+  const bookLimit = user?.limits?.books ?? (user?.plan === 'trial' ? 1 : 99);
+  const canCreate = !user?.trialExpired && (user?.bookCount ?? 0) < bookLimit;
 
   const summary = useMemo(() => {
     const items = books ?? [];
@@ -64,6 +66,23 @@ export default function Bookshelf() {
       review: items.reduce((sum, book) => sum + book.needsReview, 0),
     };
   }, [books]);
+
+  const visibleBooks = useMemo(() => {
+    const items = books ?? [];
+    const needle = query.trim().toLowerCase();
+    const filtered = needle
+      ? items.filter((book) => book.title.toLowerCase().includes(needle) || book.genre.toLowerCase().includes(needle))
+      : items;
+    const next = [...filtered];
+    if (sort === 'progress') {
+      next.sort((a, b) => percent(b.chapterCount, b.totalChapters) - percent(a.chapterCount, a.totalChapters));
+    } else if (sort === 'review') {
+      next.sort((a, b) => b.needsReview - a.needsReview);
+    } else {
+      next.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+    }
+    return next;
+  }, [books, query, sort]);
 
   return (
     <div className="mx-auto max-w-6xl px-6 py-10">
@@ -85,11 +104,11 @@ export default function Bookshelf() {
         ) : (
           <button
             onClick={() => setUpgradeOpen(true)}
-            title={user?.trialExpired ? '免费试用已结束' : '免费版最多 1 本书，升级后可继续新建'}
+            title={user?.trialExpired ? '免费试用已结束' : `当前方案最多 ${bookLimit} 本书，升级或删除旧书后可继续新建`}
             className="inline-flex h-10 items-center gap-2 rounded-xl bg-teal-600 px-4 text-[13.5px] font-medium text-white transition hover:bg-teal-500"
           >
             <Plus size={15} />
-            {user?.trialExpired ? '试用已结束 · 升级' : '升级后继续新建'}
+            {user?.trialExpired ? '试用已结束 · 升级' : '已达上限 · 升级'}
           </button>
         )}
       </div>
@@ -106,6 +125,31 @@ export default function Bookshelf() {
           </div>
         ))}
       </div>
+
+      {books && books.length > 0 ? (
+        <div className="mt-5 flex flex-wrap items-center gap-2">
+          <div className="relative min-w-[220px] flex-1">
+            <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-faint" />
+            <input
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="搜索书名或题材"
+              aria-label="搜索书籍"
+              className="field h-9 pl-9 text-[12.5px]"
+            />
+          </div>
+          <select
+            value={sort}
+            onChange={(event) => setSort(event.target.value as 'updated' | 'progress' | 'review')}
+            aria-label="书架排序"
+            className="h-9 rounded-xl border border-ink/12 bg-white/70 px-3 text-[12.5px] text-ink-soft outline-hidden"
+          >
+            <option value="updated">最近更新</option>
+            <option value="progress">进度从高到低</option>
+            <option value="review">待复审优先</option>
+          </select>
+        </div>
+      ) : null}
 
       {error ? <p className="mt-6 rounded-xl border border-brick/20 bg-brick/5 px-4 py-3 text-[13px] text-brick">{error}</p> : null}
 
@@ -134,9 +178,20 @@ export default function Bookshelf() {
             <ArrowUpRight size={14} />
           </Link>
         </div>
+      ) : visibleBooks.length === 0 ? (
+        <div className="mt-12 rounded-2xl border border-dashed border-ink/15 bg-white/40 px-8 py-14 text-center">
+          <p className="font-serif text-[20px]">没有找到匹配的书</p>
+          <p className="mt-2 text-[13px] text-ink-soft">换个书名或题材关键词试试。</p>
+          <button
+            onClick={() => setQuery('')}
+            className="mt-5 inline-flex h-9 items-center rounded-xl border border-ink/12 bg-white px-4 text-[13px] text-ink-soft transition hover:border-teal-500/40"
+          >
+            清空搜索
+          </button>
+        </div>
       ) : (
         <div className="mt-10 grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
-          {books.map((book, index) => {
+          {visibleBooks.map((book, index) => {
             const done = percent(book.chapterCount, book.totalChapters);
             // planning = 设定卡未完成：给「继续设定/删除草稿」入口，而不是直接进正文页
             const isDraft = book.status === 'planning';

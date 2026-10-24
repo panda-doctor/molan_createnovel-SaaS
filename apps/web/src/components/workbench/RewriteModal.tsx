@@ -16,7 +16,7 @@ export function RewriteModal({
   onClose: () => void;
   chapterId: string;
   selection: string;
-  onApply: (text: string) => void;
+  onApply: (text: string) => boolean;
 }) {
   const [instruction, setInstruction] = useState(PRESETS[0]);
   const [result, setResult] = useState('');
@@ -28,11 +28,12 @@ export function RewriteModal({
       setResult('');
       setError('');
     }
-  }, [open]);
+  }, [open, selection]);
 
   const run = async () => {
     setLoading(true);
     setError('');
+    setResult('');
     try {
       const response = await api.rewrite(chapterId, selection, instruction);
       setResult(response.text);
@@ -89,17 +90,27 @@ export function RewriteModal({
 
       {error ? <p className="mt-3 rounded-lg border border-brick/20 bg-brick/5 px-3 py-2 text-[12px] text-brick">{error}</p> : null}
 
-      <div className="mt-5 flex items-center justify-end gap-2 border-t border-ink/8 pt-4">
+      <div className="mt-5 flex flex-wrap items-center justify-end gap-2 border-t border-ink/8 pt-4">
         <button className="inline-flex h-9 items-center rounded-lg px-3 text-[13px] text-ink-soft hover:bg-ink/5" onClick={onClose}>
-          取消
+          {result ? '放弃' : '取消'}
         </button>
         {result ? (
-          <button
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-teal-600 px-3.5 text-[13px] font-medium text-white hover:bg-teal-500"
-            onClick={() => { onApply(result); onClose(); }}
-          >
-            替换选区
-          </button>
+          <>
+            <button
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-ink/12 bg-white/70 px-3.5 text-[13px] text-ink-soft transition hover:border-teal-500/40 disabled:opacity-50"
+              disabled={loading}
+              onClick={run}
+            >
+              {loading ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />}
+              再来一版
+            </button>
+            <button
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-teal-600 px-3.5 text-[13px] font-medium text-white hover:bg-teal-500"
+              onClick={() => { if (onApply(result)) onClose(); }}
+            >
+              替换选区
+            </button>
+          </>
         ) : (
           <button
             className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-teal-600 px-3.5 text-[13px] font-medium text-white hover:bg-teal-500 disabled:opacity-50"

@@ -1,13 +1,12 @@
 import { Link } from 'react-router-dom';
 import { MarketingNav } from '../components/marketing/MarketingNav';
+import { Hero } from '../components/marketing/Hero';
+import { FeatureGrid } from '../components/marketing/FeatureGrid';
 import { HowItWorks } from '../components/marketing/HowItWorks';
 import { QualitySection } from '../components/marketing/QualitySection';
 import { WorkbenchPreview } from '../components/marketing/WorkbenchPreview';
 import { Pricing } from '../components/marketing/Pricing';
-import { CrmHero } from '../components/crm/CrmHero';
-import { FeatureGrid } from '../components/crm/FeatureGrid';
-import { IntegrationWall } from '../components/crm/IntegrationWall';
-import { TrialSection } from '../components/crm/TrialSection';
+import { CtaSection } from '../components/marketing/CtaSection';
 
 interface FooterItem {
   label: string;
@@ -21,7 +20,7 @@ const FAQ = [
   },
   {
     q: '生成的内容归谁？',
-    a: '归你。平台不参与署名、不用于训练、不做二次分发。导出为标准 TXT，可自行排版后投稿。',
+    a: '归你。平台不参与署名、不用于训练、不做二次分发。导出为 TXT 或 DOCX，可自行排版后投稿。',
   },
   {
     q: '能直接投稿吗？',
@@ -34,17 +33,25 @@ const FOOTER_LINKS: { title: string; items: FooterItem[] }[] = [
     title: '产品',
     items: [
       { label: '功能亮点', href: '#features' },
-      { label: '集成生态', href: '#integrations' },
+      { label: '工作方式', href: '#how' },
       { label: '质量门', href: '#quality' },
+      { label: '改稿台', href: '#workbench' },
+      { label: '定价', href: '#pricing' },
     ],
   },
   {
-    title: '解决方案',
-    items: [{ label: '直销团队' }, { label: '渠道管理' }, { label: '客户成功' }],
+    title: '资源',
+    items: [
+      { label: '常见问题', href: '#faq' },
+      { label: '开始写作', href: '#start' },
+    ],
   },
   {
-    title: '资源',
-    items: [{ label: '工作方式', href: '#how' }, { label: '帮助中心' }, { label: '更新日志' }],
+    title: '账号',
+    items: [
+      { label: '登录', href: '/login' },
+      { label: '注册', href: '/register' },
+    ],
   },
   {
     title: '公司法务',
@@ -62,10 +69,8 @@ export default function Landing() {
       <MarketingNav />
 
       <main>
-        <CrmHero />
+        <Hero />
         <FeatureGrid />
-        <IntegrationWall />
-
         <HowItWorks />
         <QualitySection />
         <WorkbenchPreview />
@@ -89,7 +94,7 @@ export default function Landing() {
           </div>
         </section>
 
-        <TrialSection />
+        <CtaSection />
       </main>
 
       <footer className="border-t border-ink/8 px-6 py-12">
@@ -99,8 +104,8 @@ export default function Landing() {
               <span className="grid h-7 w-7 place-items-center rounded-md bg-teal-600 font-serif text-[13px] text-paper">墨</span>
               <span className="text-[13.5px] font-medium">墨阑</span>
             </div>
-            <p className="mt-3 max-w-[220px] text-[12px] leading-relaxed text-ink-faint">
-              面向 B2B 销售团队的客户管道系统：线索归集、阶段推进、跟进记录与成交预测。
+            <p className="mt-3 max-w-[240px] text-[12px] leading-relaxed text-ink-faint">
+              给长篇网文作者的 AI 创作工作台：设定卡锁世界观，卷蓝图拆章节，质量门与版本链兜底。
             </p>
           </div>
 
@@ -131,8 +136,8 @@ export default function Landing() {
         </div>
 
         <div className="mx-auto mt-10 flex max-w-6xl flex-wrap items-center justify-between gap-3 border-t border-ink/8 pt-5 text-[11.5px] text-ink-faint">
-          <span>© 2026 Molan Studio</span>
-          <span>示例页面，客户与数据均为演示内容</span>
+          <span>© 2026 墨阑 · Molan Studio</span>
+          <span>AI 辅助生成，作者对最终内容负责</span>
         </div>
       </footer>
     </div>

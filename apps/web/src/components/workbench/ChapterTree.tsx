@@ -2,9 +2,17 @@ import { Link } from 'react-router-dom';
 import type { BookDetail } from '../../lib/types';
 import { cn, statusMeta } from '../../lib/format';
 
-export function ChapterTree({ book, currentId }: { book: BookDetail | null; currentId: string }) {
+export function ChapterTree({
+  book,
+  currentId,
+  onNavigate,
+}: {
+  book: BookDetail | null;
+  currentId: string;
+  onNavigate?: () => void;
+}) {
   if (!book) {
-    return <aside className="w-[268px] shrink-0 border-r border-ink/8 bg-paper/70" />;
+    return <aside className="h-full w-full shrink-0 border-r border-ink/8 bg-paper/70 lg:w-[268px]" />;
   }
 
   const groups = new Map<number, BookDetail['chapters']>();
@@ -15,7 +23,7 @@ export function ChapterTree({ book, currentId }: { book: BookDetail | null; curr
   }
 
   return (
-    <aside className="flex w-[268px] shrink-0 flex-col border-r border-ink/8 bg-paper/70">
+    <aside className="flex h-full w-full shrink-0 flex-col border-r border-ink/8 bg-paper/70 lg:w-[268px]">
       <div className="border-b border-ink/8 px-4 py-3">
         <Link to={`/app/books/${book.id}`} className="text-[11px] uppercase tracking-[0.16em] text-ink-faint hover:text-teal-700">
           ← {book.title.slice(0, 14)}
@@ -38,6 +46,7 @@ export function ChapterTree({ book, currentId }: { book: BookDetail | null; curr
                 <Link
                   key={chapter.id}
                   to={`/app/chapters/${chapter.id}`}
+                  onClick={onNavigate}
                   className={cn(
                     'mb-0.5 flex items-center gap-2 rounded-lg px-2.5 py-[7px] text-[12.5px] transition',
                     active ? 'bg-teal-600/8 text-teal-800' : 'text-ink-soft hover:bg-ink/5 hover:text-ink',

@@ -285,6 +285,8 @@ export interface ChapterDetail {
   qc: QcReport | null;
   review: ReviewReport | null;
   metrics: ProseMetrics | null;
+  /** 人工打回原因；空字符串表示没有待处理意见 */
+  reviewNote: string;
   updatedAt: string;
 }
 
@@ -342,6 +344,8 @@ export interface Notification {
   kind: string;
   title: string;
   body: string;
+  /** 站内跳转地址；只接受 /app/ 开头 */
+  link?: string | null;
   read: number;
   created_at: string;
 }

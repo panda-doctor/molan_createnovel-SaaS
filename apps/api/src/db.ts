@@ -90,6 +90,8 @@ CREATE TABLE IF NOT EXISTS chapters (
   human_edited INTEGER NOT NULL DEFAULT 0,
   -- 1 表示正文已改但摘要还是旧的，需要重算（改稿/回滚置位，重算成功清零）
   summary_stale INTEGER NOT NULL DEFAULT 0,
+  -- 人工打回原因；批准或重新提交后清空
+  review_note TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   UNIQUE (book_id, chapter_index)
@@ -137,6 +139,8 @@ CREATE TABLE IF NOT EXISTS notifications (
   kind TEXT NOT NULL,
   title TEXT NOT NULL,
   body TEXT NOT NULL DEFAULT '',
+  -- 站内跳转地址；历史数据为 NULL，前端只接受 /app/ 开头
+  link TEXT,
   read INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL
 );
@@ -419,6 +423,18 @@ try {
   `);
 } catch {
   // 索引已存在或清理失败时不阻塞启动；下单路由仍会串行取消旧单
+}
+
+// 轻量迁移：章节打回原因与通知站内跳转
+try {
+  db.exec('ALTER TABLE chapters ADD COLUMN review_note TEXT');
+} catch {
+  /* 列已存在 */
+}
+try {
+  db.exec('ALTER TABLE notifications ADD COLUMN link TEXT');
+} catch {
+  /* 列已存在 */
 }
 
 // 手机号唯一：历史账号 phone 为 NULL，不参与唯一约束

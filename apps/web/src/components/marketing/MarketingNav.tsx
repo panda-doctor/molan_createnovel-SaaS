@@ -6,7 +6,6 @@ import { cn } from '../../lib/format';
 // 顺序必须与 Landing 中的区块顺序一致，否则点导航会上下反复跳
 const items = [
   { href: '#features', label: '功能' },
-  { href: '#integrations', label: '集成' },
   { href: '#how', label: '工作方式' },
   { href: '#quality', label: '质量门' },
   { href: '#workbench', label: '改稿台' },
@@ -51,13 +50,13 @@ export function MarketingNav() {
           <Link to="/login" className="rounded-lg px-3 py-2 text-[13.5px] text-ink-soft transition hover:bg-ink/5 hover:text-ink">
             登录
           </Link>
-          <a
-            href="#trial"
+          <Link
+            to="/register"
             className="group inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-3.5 py-2 text-[13.5px] font-medium text-white transition hover:bg-teal-500"
           >
-            免费试用
+            免费开始
             <ArrowRight size={14} className="transition group-hover:translate-x-0.5" />
-          </a>
+          </Link>
         </div>
       </div>
     </header>

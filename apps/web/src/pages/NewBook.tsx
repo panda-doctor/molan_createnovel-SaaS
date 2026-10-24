@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle, ArrowLeft, ArrowRight, Check, Loader2, RotateCcw, Settings, Sparkles, Trash2,
 } from 'lucide-react';
@@ -90,10 +90,10 @@ export default function NewBook() {
   const volumes = useMemo(() => totalVolumes(form.totalChapters, volumeSize), [form.totalChapters, volumeSize]);
   const totalWords = Math.max(0, form.totalChapters) * Math.max(0, form.wordsPerChapter);
 
-  const trialAtLimit = Boolean(user?.trialExpired)
-    || (user?.plan === 'trial' && (user?.bookCount ?? 0) >= 1);
+  const bookLimit = user?.limits?.books ?? (user?.plan === 'trial' ? 1 : 99);
   // 已有草稿书时不拦：这本已经占用了额度，继续生成不新增书
-  const planBlocked = trialAtLimit && !bookId;
+  const planBlocked = !bookId
+    && (Boolean(user?.trialExpired) || (user?.bookCount ?? 0) >= bookLimit);
 
   const hasCanon = Boolean(canon);
 
@@ -417,11 +417,19 @@ export default function NewBook() {
       ) : null}
 
       {planBlocked ? (
-        <p className="mt-6 rounded-xl border border-clay/25 bg-clay/[0.06] px-4 py-3 text-[13px] text-clay">
-          {user?.trialExpired
-            ? '免费试用已结束：不能新建书籍，但已有书籍仍可阅读、改稿与导出。'
-            : '免费版最多创建 1 本书。继续新建请升级创作者方案。'}
-        </p>
+        <div className="mt-6 flex flex-wrap items-center gap-3 rounded-xl border border-clay/25 bg-clay/[0.06] px-4 py-3 text-[13px] text-clay">
+          <span>
+            {user?.trialExpired
+              ? '免费试用已结束：不能新建书籍，但已有书籍仍可阅读、改稿与导出。'
+              : `当前方案最多创建 ${bookLimit} 本书。升级方案或删除旧书后可继续新建。`}
+          </span>
+          <Link
+            to="/app/settings"
+            className="inline-flex h-7 items-center rounded-lg bg-clay px-2.5 text-[12px] font-medium text-white transition hover:bg-clay/90"
+          >
+            去升级
+          </Link>
+        </div>
       ) : null}
 
       {error ? <p className="mt-6 rounded-xl border border-brick/20 bg-brick/5 px-4 py-3 text-[13px] text-brick">{error}</p> : null}

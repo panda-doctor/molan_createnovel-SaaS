@@ -11,6 +11,7 @@ export default function AuthPage({ mode }: { mode: 'login' | 'register' }) {
   const [password, setPassword] = useState(mode === 'login' ? 'demo1234' : '');
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
+  const [agreed, setAgreed] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -155,13 +156,30 @@ export default function AuthPage({ mode }: { mode: 'login' | 'register' }) {
               </p>
             ) : null}
 
+            {mode === 'register' ? (
+              <label className="flex items-start gap-2 text-[12px] leading-relaxed text-ink-soft">
+                <input
+                  type="checkbox"
+                  checked={agreed}
+                  onChange={(event) => setAgreed(event.target.checked)}
+                  className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-teal-600"
+                />
+                <span>
+                  我已阅读并同意
+                  <a href="/terms" target="_blank" rel="noreferrer" className="mx-1 text-teal-700 hover:underline">《用户协议》</a>
+                  与
+                  <a href="/privacy" target="_blank" rel="noreferrer" className="mx-1 text-teal-700 hover:underline">《隐私政策》</a>
+                </span>
+              </label>
+            ) : null}
+
             {error ? (
               <p className="rounded-lg border border-brick/20 bg-brick/5 px-3 py-2 text-[12.5px] text-brick">{error}</p>
             ) : null}
 
             <button
               type="submit"
-              disabled={loading}
+              disabled={loading || (mode === 'register' && !agreed)}
               className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-teal-600 text-[14.5px] font-medium text-white transition hover:bg-teal-500 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {loading ? <Loader2 size={16} className="animate-spin" /> : null}

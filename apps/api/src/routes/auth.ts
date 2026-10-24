@@ -253,7 +253,7 @@ meRouter.use(requireAuth);
 
 meRouter.get('/notifications', asyncHandler(async (req, res) => {
   const rows = await store.many<Record<string, unknown>>(
-    'SELECT id, kind, title, body, read, created_at FROM notifications WHERE user_id = ? ORDER BY created_at DESC LIMIT 20',
+    'SELECT id, kind, title, body, link, read, created_at FROM notifications WHERE user_id = ? ORDER BY created_at DESC LIMIT 20',
     req.user!.id,
   );
   res.json(rows);
@@ -261,6 +261,19 @@ meRouter.get('/notifications', asyncHandler(async (req, res) => {
 
 meRouter.post('/notifications/read', asyncHandler(async (req, res) => {
   await store.exec('UPDATE notifications SET read = 1 WHERE user_id = ?', req.user!.id);
+  res.json({ ok: true });
+}));
+
+/** 单条已读：通知被点击时调用；越权或不存在统一 404，不泄露他人通知是否存在。 */
+meRouter.post('/notifications/:id/read', asyncHandler(async (req, res) => {
+  const notification = await store.one<{ id: string }>(
+    'SELECT id FROM notifications WHERE id = ? AND user_id = ?', req.params.id, req.user!.id,
+  );
+  if (!notification) {
+    res.status(404).json({ error: 'not_found', message: '通知不存在' });
+    return;
+  }
+  await store.exec('UPDATE notifications SET read = 1 WHERE id = ? AND user_id = ?', notification.id, req.user!.id);
   res.json({ ok: true });
 }));
 

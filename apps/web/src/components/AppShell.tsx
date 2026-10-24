@@ -1,10 +1,9 @@
-import { useEffect, useState } from 'react';
 import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
-import { Bell, BookOpen, LogOut, PenLine, Settings as SettingsIcon } from 'lucide-react';
+import { BookOpen, LogOut, PenLine, Settings as SettingsIcon } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
-import { api } from '../lib/api';
-import type { Notification } from '../lib/types';
-import { cn, timeAgo } from '../lib/format';
+import { cn } from '../lib/format';
+import { EmailVerificationBanner } from './EmailVerificationBanner';
+import { NotificationMenu } from './notifications/NotificationMenu';
 
 const links = [
   { to: '/app', label: '书架', icon: BookOpen, end: true },
@@ -15,14 +14,6 @@ const links = [
 export function AppShell() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
-  const [notifications, setNotifications] = useState<Notification[]>([]);
-  const [open, setOpen] = useState(false);
-
-  useEffect(() => {
-    api.notifications().then(setNotifications).catch(() => setNotifications([]));
-  }, []);
-
-  const unread = notifications.filter((item) => !item.read).length;
 
   return (
     <div className="min-h-screen">
@@ -53,42 +44,7 @@ export function AppShell() {
           </nav>
 
           <div className="ml-auto flex items-center gap-2">
-            <div className="relative">
-              <button
-                className="relative rounded-lg p-2 text-ink-soft transition hover:bg-ink/5 hover:text-ink"
-                onClick={() => setOpen((value) => !value)}
-              >
-                <Bell size={17} />
-                {unread > 0 ? <span className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-clay" /> : null}
-              </button>
-              {open ? (
-                <div className="absolute right-0 top-11 w-80 animate-fade-up overflow-hidden rounded-xl border border-ink/10 bg-white shadow-lift">
-                  <div className="flex items-center justify-between border-b border-ink/8 px-4 py-3">
-                    <span className="text-[13px] font-medium">通知</span>
-                    <button
-                      className="text-[12px] text-teal-600 hover:underline"
-                      onClick={() => {
-                        void api.readNotifications();
-                        setNotifications((items) => items.map((item) => ({ ...item, read: 1 })));
-                      }}
-                    >
-                      全部已读
-                    </button>
-                  </div>
-                  <div className="max-h-80 overflow-auto">
-                    {notifications.length === 0 ? (
-                      <p className="px-4 py-8 text-center text-[13px] text-ink-faint">暂无通知</p>
-                    ) : notifications.map((item) => (
-                      <div key={item.id} className="border-b border-ink/5 px-4 py-3 last:border-0">
-                        <p className="text-[13px] font-medium">{item.title}</p>
-                        <p className="mt-1 text-[12px] leading-relaxed text-ink-soft">{item.body}</p>
-                        <p className="mt-1 text-[11px] text-ink-faint">{timeAgo(item.created_at)}</p>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              ) : null}
-            </div>
+            <NotificationMenu />
 
             <div className="mx-1 h-6 w-px bg-ink/10" />
 
@@ -113,6 +69,7 @@ export function AppShell() {
       </header>
 
       <main className="pt-16">
+        <EmailVerificationBanner />
         <Outlet />
       </main>
     </div>

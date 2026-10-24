@@ -52,7 +52,7 @@ export function ReviewPanel({
   const dimensions = Object.entries(review?.dimensions ?? {});
 
   return (
-    <aside className="flex w-[380px] shrink-0 flex-col border-l border-ink/8 bg-white/60">
+    <aside className="flex h-full w-full shrink-0 flex-col border-l border-ink/8 bg-white/60 lg:w-[380px]">
       <div className="flex items-center gap-1 border-b border-ink/8 px-3 py-2">
         {[
           { id: 'review' as const, label: '审稿' },
@@ -123,6 +123,13 @@ export function ReviewPanel({
             </div>
             {review?.overall ? (
               <p className="mt-2 rounded-lg bg-paper-warm/70 px-3 py-2 text-[12px] leading-relaxed text-ink-soft">{review.overall}</p>
+            ) : null}
+
+            {chapter.reviewNote ? (
+              <div className="mt-2 rounded-lg border border-clay/25 bg-clay/[0.06] px-3 py-2 text-[12px] leading-relaxed text-clay">
+                <span className="font-medium">打回原因：</span>
+                {chapter.reviewNote}
+              </div>
             ) : null}
 
             <div className="mt-3 space-y-2">
