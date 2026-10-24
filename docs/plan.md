@@ -2,7 +2,7 @@
 
 > 进度更新：2026-10-24（第六轮）。生产化六项收口：内容审核与 AI 标识、SMTP 与 outbox、Sentry 与脱敏、DOCX 导出、微信 Native 支付（对账 + 到期降级）、Postgres 暂缓期监控与 runbook；用户端 P0/P1 与可落地 P2 收口。测试 184 例 / 26 文件全绿，typecheck 0 error。
 
-结论先行：**核心创作闭环、边界能力、记忆一致性与商业化闭环均已补齐（49 个端点）**。后端剩余缺口主要是「摘要人工编辑」与长程记忆；用户端 P0/P1 与可落地 P2 已收口，剩余 3 项产品决策见第九章。支付已接入微信 Native，未配置商户参数时仍可后台改 `users.plan` 手动开通。
+结论先行：**核心创作闭环、边界能力、记忆一致性与商业化闭环均已补齐（53 个端点）**。后端剩余缺口主要是「摘要人工编辑」与长程记忆；用户端 P0/P1 与可落地 P2 已收口，剩余 3 项产品决策见第九章。支付已接入微信 Native，未配置商户参数时仍可后台改 `users.plan` 手动开通。
 
 ### 0.2 本轮变更（2026-10-24，生产化六项）
 
@@ -41,27 +41,27 @@
 
 | 维度 | 状态 | 判断依据 |
 |---|---|---|
-| 接口完整性 | ✅ | 49 个端点覆盖注册（手机号唯一）→设定卡（可编辑）→建卷（蓝图可编辑）→逐章/整卷生成→审稿→改稿（防并发/记忆刷新）→重生成/删除→版本→导出→订阅支付 |
+| 接口完整性 | ✅ | 53 个端点覆盖注册（手机号唯一）→设定卡（可编辑）→建卷（蓝图可编辑）→逐章/整卷生成→审稿→改稿（防并发/记忆刷新）→重生成/删除→版本→导出→订阅支付 |
 | 数据存储 | ✅ | SQLite 单文件 + 18 张表（新增 `orders`/`billing_events`/`mail_outbox`/`moderation_logs` 等）+ 外键级联 + 唯一约束；备份/校验脚本就绪 |
 | 记忆存储 | ✅ 主链路 / ⚠️ 不可编辑 | 改稿/回滚置 `summary_stale` 并异步重算，生成前对近 3 章做 stale 补偿；摘要可查看、可重算，但不能手改 |
 | 三者联动 | ✅ | 记忆写入覆盖生成、重生成、人工改稿、回滚四条路径；stale 标记作为最终一致性兜底 |
 | 定价与配额 | ✅ | 14 天试用、免费每天 1 章、导出前每章可重生成 1 次、创作者每书每天 6 章；配额按东八区自然日预留/释放 |
-| 前端可用性 | ✅ 主链路 / ⚠️ 局部 | 定价文案、注册手机号、设置试用状态、书架/详情页配额提示均已接；删除/单章重生成仍缺页面按钮 |
-| 测试保障 | ✅ | 157 例测试（20 文件）全通过、typecheck 0 error；smoke 14/14（上次记录，未复跑） |
+| 前端可用性 | ✅ 主链路 / ⚠️ 局部 | 定价文案、注册手机号、设置试用状态、书架/详情页配额提示、章节删除与单章重生成入口均已接；剩余缺口为摘要人工编辑 |
+| 测试保障 | ✅ | 184 例测试（26 文件）全通过、typecheck 0 error；smoke 14/14（上次记录，未复跑） |
 
 ---
 
 ## 二、后端接口清单与完成状态
 
-### 2.1 端点总览（49 个）
+### 2.1 端点总览（53 个）
 
 | 模块 | 端点数 | 端点 | 状态 |
 |---|---|---|---|
 | 认证 `auth` | 7 | `POST /register`、`/login`、`/logout`、`/verify-email`、`/forgot-password`、`/reset-password`、`GET /me` | ✅ |
-| 账号 `me` | 5 | `GET /notifications`、`POST /notifications/read`、`POST /verification-email`、`GET /export`、`DELETE /` | ✅ |
+| 账号 `me` | 8 | `GET /notifications`、`POST /notifications/read`、**`POST /notifications/:id/read`**、**`PATCH /preferences`**、**`POST /accept-terms`**、`POST /verification-email`、`GET /export`、`DELETE /` | ✅ |
 | 凭据 `credentials` | 3 | `PUT /`、`DELETE /`、`POST /test` | ✅ |
 | 书籍 `books` | 12 | `GET /`、`POST /`、`GET /:id`、`PATCH /:id`、`DELETE /:id`、`POST /:id/plan`、`POST /:id/generate`、**`POST /:id/generate-next`**、`GET /:id/metrics`、`GET /:id/export`、**`PATCH /:id/canon`**、**`PATCH /:id/volumes/:volumeIndex`** | ✅ |
-| 章节 `chapters` | 11 | `GET /:id`、`PATCH /:id`、`GET /:id/versions`、`GET /:id/versions/:no`、`POST /:id/rollback`、`POST /:id/rewrite`、`POST /:id/approve`、`POST /:id/feedback`、**`DELETE /:id`**、**`POST /:id/regenerate`**、**`POST /:id/summary`** | ✅ |
+| 章节 `chapters` | 12 | `GET /:id`、`PATCH /:id`、`GET /:id/versions`、`GET /:id/versions/:no`、`POST /:id/rollback`、`POST /:id/rewrite`、`POST /:id/approve`、**`POST /:id/reject`**、`POST /:id/feedback`、**`DELETE /:id`**、**`POST /:id/regenerate`**、**`POST /:id/summary`** | ✅ |
 | 任务 `jobs` | 3 | `GET /`、`GET /:id`、`GET /:id/events`（SSE） | ✅ |
 | 留资 `leads` | 1 | `POST /` | ✅ |
 | 支付 `billing` | 6 | `GET /plans`、`POST /orders`、`GET /orders`、`GET /orders/:id`、`POST /wechat/notify`、`POST /orders/:id/mock-pay`（仅本地） | ✅ |
@@ -71,8 +71,8 @@
 
 | 能力 | 端点 | 后端 | 前端 | 说明 |
 |---|---|---|---|---|
-| 删除章节 | `DELETE /chapters/:id` | ✅ | ⚠️ 仅 `api.deleteChapter`，页面无按钮 | 级联删版本链，显式清 `feedback`；删除后重跑整卷只补该章 |
-| 单章重新生成 | `POST /chapters/:id/regenerate` | ✅ | ⚠️ 仅 `api.regenerateChapter`，页面无按钮 | 异步任务 + SSE；覆盖正文并追加版本，历史版本可回滚 |
+| 删除章节 | `DELETE /chapters/:id` | ✅ | ✅ 详情页章节行「删除」+ 二次确认 | 级联删版本链，显式清 `feedback`；删除后重跑整卷只补该章 |
+| 单章重新生成 | `POST /chapters/:id/regenerate` | ✅ | ✅ 详情页与工作台「重生成」入口 | 异步任务 + SSE；覆盖正文并追加版本，历史版本可回滚 |
 | 设定卡编辑 | `PATCH /books/:id/canon` | ✅ | ✅ 书籍详情页「编辑设定卡」 | JSON 编辑；校验 worldview/main_line/主角 ≥2/铁律 ≥3，不合法返回 422 `canon_invalid` |
 | 卷蓝图编辑 | `PATCH /books/:id/volumes/:volumeIndex` | ✅ | ✅ 书籍详情页「编辑蓝图」 | 可改卷标题/主题/卷末钩子/`chapterPlan`；章号越界 400，卷未生成 404 |
 
@@ -226,8 +226,8 @@ SQLite（WAL，18 表）
 | 单章生成 + QC + 重写 | ✅ | ✅ chapters/versions | ✅ L3 读 + 写 | ✅ 完成 |
 | 人工改稿 | ✅ | ✅ 版本链 + 乐观锁 | ✅ 自动重算摘要（stale → 后台刷新） | ✅ 完成 |
 | 回滚 | ✅ | ✅ 版本链 | ✅ 自动重算摘要 | ✅ 完成 |
-| 单章重生成 | ✅ | ✅ 覆盖正文 + 追加版本 | ✅ 生成时重算 summary 并清 stale | ✅ 完成（UI 按钮待接） |
-| 删除章节 | ✅ | ✅ 级联删版本链 | ✅ 删后重跑只补该章 | ✅ 完成（UI 按钮待接） |
+| 单章重生成 | ✅ | ✅ 覆盖正文 + 追加版本 | ✅ 生成时重算 summary 并清 stale | ✅ 完成 |
+| 删除章节 | ✅ | ✅ 级联删版本链 | ✅ 删后重跑只补该章 | ✅ 完成 |
 | 修改设定卡 | ✅ | ✅ canon_json | ✅ L1 可改，仅影响后续章节 | ✅ 完成 |
 | 修改卷蓝图 | ✅ | ✅ volumes.chapter_plan | ✅ L2 可改，仅影响后续章节 | ✅ 完成 |
 | 查看/重算记忆 | ✅（查看/重算） | ✅ 已存 | ✅ stale 可见，可手动重算 | ⚠️ 不可手改 |
@@ -239,8 +239,8 @@ SQLite（WAL，18 表）
 
 | 层面 | 判定 |
 |---|---|
-| **接口层** | 49 端点，核心闭环、边界能力、2.3 的 4 项缺陷、定价配额与订阅支付全部落地；剩余缺口只有摘要人工编辑与长程记忆，约占设计面 3% |
-| **前端层** | 主链路可用；设定卡/卷蓝图编辑、记忆状态与手动重算、冲突处置、失败明细、试用/配额提示均已接页面；删除章节与单章重生成仅有 API 封装 |
+| **接口层** | 53 端点，核心闭环、边界能力、2.3 的 4 项缺陷、定价配额与订阅支付全部落地；剩余缺口只有摘要人工编辑与长程记忆，约占设计面 3% |
+| **前端层** | 主链路可用；设定卡/卷蓝图编辑、记忆状态与手动重算、冲突处置、失败明细、试用/配额提示、章节删除与单章重生成均已接页面；剩余缺口为摘要人工编辑 |
 | **存储层** | 满足当前单机规模；缺 migration 版本管理；资金/履约已有 `transaction()`，其余写入按单条语句执行；并发写已有应用层乐观锁 |
 | **记忆层** | 写链路覆盖生成、单章重生成、人工改稿、回滚；stale 标记 + 生成前补偿保证"记忆不落后于正文"；仍缺人工修正与长程记忆 |
 
@@ -248,27 +248,11 @@ SQLite（WAL，18 表）
 
 ## 六、建议补齐顺序
 
-### 6.1 已完成（2026-10-23）
-
-| 事项 | 交付物 |
-|---|---|
-| `DELETE /chapters/:id` | 级联删版本链、显式清 `feedback`；测试覆盖「删除后重跑整卷只补该章」 |
-| `POST /chapters/:id/regenerate` | 异步任务 + SSE；覆盖正文、追加版本、重算 `summary` 并清 stale |
-| `PATCH /books/:id/canon` | 结构校验（worldview/主线/主角 ≥2/铁律 ≥3，不合法 422）+ 书籍详情页 JSON 编辑器 |
-| `PATCH /books/:id/volumes/:volumeIndex` | 章号范围校验（越界 400）、未生成卷 404 + 卷蓝图编辑器 |
-| 摘要随改稿刷新 | `summary_stale` 标记 + `setImmediate` 异步重算 + 生成前 `refreshStaleWindow()` 补偿 + `POST /chapters/:id/summary` 手动重试 |
-| 任务失败明细 | `jobs.failures` 落库（章节号/原因/时间，保留 20 条），`GET /jobs/:id` 与 SSE 均返回；详情页展示 |
-| 章节保存乐观锁 | `PATCH /chapters/:id` 支持 `updatedAt` 基线，冲突返回 409；工作台提供「载入最新版本 / 保留我的版本」 |
-| 工作台记忆面板 | 「记忆」标签展示摘要与 stale 状态，支持手动刷新；保存后自动轮询回填 |
-
-验证记录（截至 2026-10-23 第三轮）：`npm test` 83 例 / 9 文件全通过；`npm run typecheck`（engine → api → web）0 error。
-
-### 6.2 待补齐
+### 6.1 待补齐
 
 | 优先级 | 事项 | 理由 |
 |---|---|---|
 | **P1** | `PATCH /chapters/:id/summary`（摘要人工编辑）+ `GET /books/:id/memory`（全书记忆视图） | 校对后可直接修正措辞，而不只是重算 |
-| **P1** | 章节页接「删除章节」「单章重新生成」按钮（API 客户端已就绪） | 补齐前端边界能力 |
 | **P2** | 卷级摘要表 + 角色状态表（长程记忆） | 支撑 20 卷以上的书 |
 | **P2** | 生成队列外置（BullMQ + Redis）、限流外置 | 多实例部署的前提 |
 
@@ -301,7 +285,6 @@ SQLite（WAL，18 表）
 
 | 事项 | 说明 |
 |---|---|
-| 支付与自动升档 | 已接入微信 Native：服务端价目表、回调验签、幂等履约、主动查单与到期降级；未配置商户参数时保留后台修改 `users.plan` 的手动开通兜底。执行细则见第八章 |
 | 手机号归属验证 | 按确认口径只做格式 + 唯一；如需真正防批量注册，需接入短信验证码服务 |
 | 工作室配额 | 保持不限，未按席位做细分限额 |
 
