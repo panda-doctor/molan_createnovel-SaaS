@@ -274,8 +274,8 @@ describe('任务与限额契约', () => {
 
     await upgrade('limits@example.com');
     const creator = await call('/auth/me');
-    expect(creator.body.limits.volumeSize).toBe(30);
-    expect(creator.body.limits.books).toBe(3);
+    // 与 apps/api/src/plans.ts 的 PLAN_LIMITS 同步：售卖文案由它派生，这里锁死执法口径
+    expect(creator.body.limits).toEqual({ books: 3, volumeSize: 18, chaptersPerDay: 4 });
   });
 
   it('/jobs/:id 返回 type 与 errorCode', async () => {

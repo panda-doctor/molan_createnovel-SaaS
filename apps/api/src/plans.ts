@@ -1,8 +1,9 @@
 /**
  * 方案限额与试用状态：全站唯一口径。
- * 免费版：1 本书、每天 1 章、未导出 TXT 时每章可重生成 1 次、14 天试用。
- * 创作者：3 本书、每本每天 6 章、修改/重生成不限。
- * 工作室：不限。
+ * 售卖文案（apps/api/src/billing/plans.ts）从这里派生，前端定价页与之对齐。
+ * 试用：1 本书、每天 1 章、每卷 3 章、未导出时每章可重生成 1 次、14 天。
+ * 创作者：3 本书、每本每天 4 章、每卷 18 章、修改/重生成不限。
+ * 工作室：6 本书、每本每天 6 章、每卷 30 章、修改/重生成不限。
  */
 export const TRIAL_DAYS = 14;
 export const MS_PER_DAY = 86_400_000;
@@ -22,8 +23,8 @@ export interface PlanLimits {
 
 export const PLAN_LIMITS: Record<PlanId, PlanLimits> = {
   trial: { label: '试用', books: 1, chaptersPerDay: 1, volumeSize: 3, freeRegeneratePerChapter: 1 },
-  creator: { label: '创作者', books: 3, chaptersPerDay: 6, volumeSize: 30, freeRegeneratePerChapter: null },
-  studio: { label: '工作室', books: 99, chaptersPerDay: null, volumeSize: 30, freeRegeneratePerChapter: null },
+  creator: { label: '创作者', books: 3, chaptersPerDay: 4, volumeSize: 18, freeRegeneratePerChapter: null },
+  studio: { label: '工作室', books: 6, chaptersPerDay: 6, volumeSize: 30, freeRegeneratePerChapter: null },
 };
 
 export interface PlanUser {

@@ -101,6 +101,24 @@ describe('订阅与支付', () => {
     cookie = saved;
   });
 
+  it('售卖权益文案与限额口径一致（防止「说的」与「做的」再次漂移）', async () => {
+    const res = await call('/billing/plans');
+    const byId: Record<string, { features: string[] }> = Object.fromEntries(
+      res.body.plans.map((plan: { id: string; features: string[] }) => [plan.id, plan]),
+    );
+
+    // 数字必须与 apps/api/src/plans.ts 的 PLAN_LIMITS 一致（且由它派生）
+    expect(byId.creator.features).toEqual(expect.arrayContaining([
+      '最多 3 本书', '每本书每天 4 章', '每卷最多 18 章',
+    ]));
+    expect(byId.studio.features).toEqual(expect.arrayContaining([
+      '最多 6 本书', '每本书每天 6 章', '每卷最多 30 章',
+    ]));
+    // 未实现的功能只能标为排期，不得作为既成事实售卖
+    expect(byId.studio.features.join('|')).toContain('优先队列与批量导出（排期中）');
+    expect(byId.studio.features.join('|')).not.toContain('专属支持');
+  });
+
   it('价目表来自服务端，忽略客户端传来的金额', async () => {
     const plans = await call('/billing/plans');
     expect(plans.status).toBe(200);

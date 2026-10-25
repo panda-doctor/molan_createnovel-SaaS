@@ -281,7 +281,7 @@ describe('试用到期：停生成、保留改稿与导出', () => {
   });
 });
 
-describe('创作者：每本每天 6 章，修改不限', () => {
+describe('创作者：每本每天 4 章，修改不限', () => {
   let bookA = '';
   let bookB = '';
   let bookC = '';
@@ -290,35 +290,36 @@ describe('创作者：每本每天 6 章，修改不限', () => {
     expect((await register('creator@example.com', '13911110005')).status).toBe(201);
     exec("UPDATE users SET plan = 'creator', trial_ends_at = NULL WHERE email = ?", 'creator@example.com');
 
-    bookA = await createBook('创作者书 A', 60, 5);
+    // 创作者每天 4 章：A 书用 3 章的卷跑整卷，再用逐章生成把当日额度打满
+    bookA = await createBook('创作者书 A', 60, 3);
     bookB = await createBook('创作者书 B', 12, 5);
     bookC = await createBook('创作者书 C', 12, 5);
     await planBook(bookA);
     await planBook(bookB);
   });
 
-  it('整卷生成 5 章后，当天只剩 1 章', async () => {
+  it('整卷生成 3 章后，当天只剩 1 章', async () => {
     const job = await call(`/books/${bookA}/generate`, {
       method: 'POST',
       body: JSON.stringify({ volumeIndex: 1 }),
     });
     expect(job.status).toBe(202);
-    expect(job.body.plannedChapters).toBe(5);
+    expect(job.body.plannedChapters).toBe(3);
 
     const finished = await waitJob(job.body.jobId);
     expect(finished.status).toBe('succeeded');
-    expect(finished.completed).toBe(5);
+    expect(finished.completed).toBe(3);
 
     const detail = await call(`/books/${bookA}`);
-    expect(detail.body.quota.dailyLimit).toBe(6);
-    expect(detail.body.quota.generatedToday).toBe(5);
+    expect(detail.body.quota.dailyLimit).toBe(4);
+    expect(detail.body.quota.generatedToday).toBe(3);
     expect(detail.body.quota.remainingToday).toBe(1);
   });
 
   it('再用逐章生成 1 章后，当天额度用尽', async () => {
     const next = await call(`/books/${bookA}/generate-next`, { method: 'POST' });
     expect(next.status).toBe(202);
-    expect(next.body.chapterIndex).toBe(6);
+    expect(next.body.chapterIndex).toBe(4);
     expect((await waitJob(next.body.jobId)).status).toBe('succeeded');
 
     const blocked = await call(`/books/${bookA}/generate-next`, { method: 'POST' });
@@ -333,7 +334,7 @@ describe('创作者：每本每天 6 章，修改不限', () => {
 
     const detailA = await call(`/books/${bookA}`);
     const detailB = await call(`/books/${bookB}`);
-    expect(detailA.body.quota.generatedToday).toBe(6);
+    expect(detailA.body.quota.generatedToday).toBe(4);
     expect(detailB.body.quota.generatedToday).toBe(1);
   });
 

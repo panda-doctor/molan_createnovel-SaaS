@@ -1,7 +1,12 @@
 /**
  * 价目表：金额一律以“分”为单位，服务端是唯一事实源。
  * 前端只展示 quote 接口返回的价格，不参与计算，防止篡改金额。
+ *
+ * 权益文案同样只有这一个事实源：档位数字由 PLAN_LIMITS 派生，不再手写。
+ * 历史上这里写过「20 本书 / 每本书每天 20 章 / 专属支持」，既与执法口径（99 本 / 不限）
+ * 不一致，也包含根本不存在的功能 —— 现改为派生，改 plans.ts 即自动跟随。
  */
+import { PLAN_LIMITS } from '../plans';
 
 export type PaidPlan = 'creator' | 'studio';
 
@@ -20,13 +25,23 @@ export interface PlanDefinition {
   periods: PlanPeriod[];
 }
 
+/** 三条额度文案直接由限额口径生成。 */
+function quotaFeatures(plan: PaidPlan): string[] {
+  const limits = PLAN_LIMITS[plan];
+  return [
+    `最多 ${limits.books} 本书`,
+    limits.chaptersPerDay == null ? '每本书每天不限章数' : `每本书每天 ${limits.chaptersPerDay} 章`,
+    `每卷最多 ${limits.volumeSize} 章`,
+  ];
+}
+
 export const PAID_PLANS: PlanDefinition[] = [
   {
     id: 'creator',
     name: '创作者',
     tagline: '稳定日更，按书管理额度',
     monthlyCents: 3900,
-    features: ['最多 3 本书', '每本书每天 6 章', '每卷最多 30 章', '不限次修改与重生成', 'TXT / DOCX 导出'],
+    features: [...quotaFeatures('creator'), '不限次修改与重生成', '版本历史与选区重写', 'TXT / DOCX 导出'],
     periods: [
       { months: 1, amountCents: 3900, label: '1 个月' },
       { months: 3, amountCents: 10500, label: '3 个月 · 省 12 元' },
@@ -38,7 +53,13 @@ export const PAID_PLANS: PlanDefinition[] = [
     name: '工作室',
     tagline: '多书并行与更高额度',
     monthlyCents: 19900,
-    features: ['最多 20 本书', '每本书每天 20 章', '每卷最多 30 章', '优先队列与批量导出', '专属支持'],
+    features: [
+      ...quotaFeatures('studio'),
+      // 尚未实现：按「承诺实现」标注排期，不以既成事实售卖（原「专属支持」已删除）
+      '优先队列与批量导出（排期中）',
+      '不限次修改与重生成',
+      'TXT / DOCX 导出',
+    ],
     periods: [
       { months: 1, amountCents: 19900, label: '1 个月' },
       { months: 3, amountCents: 53700, label: '3 个月 · 省 600 元' },

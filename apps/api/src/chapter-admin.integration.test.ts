@@ -76,8 +76,9 @@ beforeAll(async () => {
     }),
   });
   expect(registered.status).toBe(201);
-  // 本文件覆盖整卷能力，切到创作者方案；免费版逐章规则由 plan-limits 用例覆盖
-  exec("UPDATE users SET plan = 'creator', trial_ends_at = NULL WHERE email = ?", 'chapter-admin@example.com');
+  // 本文件覆盖整卷能力（样书每卷 5 章）。创作者档每天 4 章会把整卷截断，
+  // 故用额度更宽的工作室档；免费版与创作者的逐章规则由 plan-limits 用例覆盖。
+  exec("UPDATE users SET plan = 'studio', trial_ends_at = NULL WHERE email = ?", 'chapter-admin@example.com');
 
   const created = await call('/books', {
     method: 'POST',
@@ -112,6 +113,9 @@ beforeAll(async () => {
 
 beforeEach(() => {
   __resetRateLimit();
+  // 每个用例重置当日额度台账：本文件测的是整卷/记忆行为，不应被「每日几章」卡住
+  // （临时库按文件隔离，清空 generation_logs 不影响其他用例）
+  exec('DELETE FROM generation_logs');
 });
 
 afterAll(async () => {
