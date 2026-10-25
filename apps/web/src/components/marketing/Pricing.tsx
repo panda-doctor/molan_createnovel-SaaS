@@ -113,7 +113,7 @@ export function Pricing() {
         </div>
 
         <p className="mt-8 text-center text-[12px] text-ink-faint">
-          免费版含 14 天试用期，到期后仍可阅读、改稿、查看审稿报告与导出 TXT。价格为人民币含税参考价。
+          免费版含 14 天试用期，到期后仍可阅读、改稿、查看审稿报告与导出 TXT / DOCX。价格为人民币含税参考价。
         </p>
       </div>
     </section>
