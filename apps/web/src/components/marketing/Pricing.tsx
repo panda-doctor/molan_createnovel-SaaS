@@ -1,6 +1,11 @@
 import { Link } from 'react-router-dom';
 import { Check } from 'lucide-react';
 
+/**
+ * 落地页定价卡。数字必须与 apps/api/src/plans.ts 的 PLAN_LIMITS 一致
+ * （应用内购买弹窗的文案由 apps/api/src/billing/plans.ts 从同一份限额派生）。
+ * 改档位时：plans.ts → billing/plans.ts（自动跟随）→ 本文件。
+ */
 const plans = [
   {
     name: '试用',
@@ -10,9 +15,10 @@ const plans = [
     features: [
       '1 本在写作品',
       '每天生成 1 章',
-      '未导出 TXT 可重生成 1 次',
-      '完整审稿报告',
-      'TXT 导出',
+      '每卷最多 3 章',
+      '未导出前每章可重生成 1 次',
+      '完整审稿报告与质量看板',
+      'TXT / DOCX 导出',
     ],
     cta: '免费开始',
     highlight: false,
@@ -24,22 +30,29 @@ const plans = [
     desc: '一个作者，同时维护 1–3 本书',
     features: [
       '3 本在写作品',
-      '每本每天 6 章 · 不限总章数',
-      '无限次修改与版本回滚',
-      '选区重写与版本历史',
-      '质量看板与投稿包',
-      '优先任务队列',
+      '每本每天 4 章',
+      '每卷最多 18 章',
+      '不限次修改与重生成',
+      '版本历史与选区重写',
+      'TXT / DOCX 导出',
     ],
     cta: '选择创作者',
     highlight: true,
   },
   {
     name: '工作室',
-    price: '面议',
-    unit: '按席位',
-    desc: '多人协作与批量排产',
-    features: ['不限作品', '成员与角色权限', '批次排产与成本报表', '私有题材模板', '专属支持'],
-    cta: '联系我们',
+    price: '199',
+    unit: '每月',
+    desc: '多书并行，额度更高',
+    features: [
+      '6 本在写作品',
+      '每本每天 6 章',
+      '每卷最多 30 章',
+      '优先队列与批量导出（排期中）',
+      '不限次修改与重生成',
+      'TXT / DOCX 导出',
+    ],
+    cta: '选择工作室',
     highlight: false,
   },
 ];
@@ -74,7 +87,7 @@ export function Pricing() {
               <h3 className="text-[15px] font-semibold">{plan.name}</h3>
               <p className="mt-1 text-[12.5px] text-ink-faint">{plan.desc}</p>
               <div className="mt-5 flex items-baseline gap-1.5">
-                <span className="font-serif text-[38px] leading-none">{plan.price === '面议' ? '¥' : `¥${plan.price}`}</span>
+                <span className="font-serif text-[38px] leading-none">{`¥${plan.price}`}</span>
                 <span className="text-[12.5px] text-ink-faint">{plan.unit}</span>
               </div>
               <ul className="mt-6 flex-1 space-y-2.5 border-t border-ink/8 pt-5">
@@ -86,7 +99,7 @@ export function Pricing() {
                 ))}
               </ul>
               <Link
-                to={plan.name === '工作室' ? '/register' : '/register'}
+                to="/register"
                 className={`mt-6 inline-flex h-10 items-center justify-center rounded-xl text-[13.5px] font-medium transition ${
                   plan.highlight
                     ? 'bg-teal-600 text-white hover:bg-teal-500'

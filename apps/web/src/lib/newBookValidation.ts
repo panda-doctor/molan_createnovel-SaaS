@@ -41,7 +41,7 @@ export function clampNumber(value: number, min: number, max: number): number {
 }
 
 /**
- * 方案允许的每卷章数：试用档 3 章，创作者/工作室 30 章。
+ * 方案允许的每卷章数：试用 3 章、创作者 18 章、工作室 30 章（来源 apps/api/src/plans.ts）。
  * 前端据此计算总卷数，避免展示「每卷五章」这类与服务端不一致的文案。
  */
 export function effectiveVolumeSize(volumeSize: number, planLimit?: number | null): number {

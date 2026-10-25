@@ -101,7 +101,8 @@ export default function NewBook() {
   const volumes = useMemo(() => totalVolumes(form.totalChapters, volumeSize), [form.totalChapters, volumeSize]);
   const totalWords = Math.max(0, form.totalChapters) * Math.max(0, form.wordsPerChapter);
 
-  const bookLimit = user?.limits?.books ?? (user?.plan === 'trial' ? 1 : 99);
+  // 上限的唯一事实源在服务端（plans.ts）；拿不到 limits 时不猜数字，交给服务端裁决
+  const bookLimit = user?.limits?.books ?? Number.POSITIVE_INFINITY;
   // 已有草稿书时不拦：这本已经占用了额度，继续生成不新增书
   const planBlocked = !bookId
     && (Boolean(user?.trialExpired) || (user?.bookCount ?? 0) >= bookLimit);
