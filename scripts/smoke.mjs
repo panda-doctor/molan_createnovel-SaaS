@@ -72,11 +72,17 @@ for (let i = 0; i < 40; i += 1) {
   if (snapshot.status === 'succeeded' || snapshot.status === 'failed') break;
   await new Promise((resolve) => setTimeout(resolve, 500));
 }
-check('卷任务完成', snapshot?.status === 'succeeded' && snapshot.completed === 5, `${snapshot?.completed}/${snapshot?.total} failed=${snapshot?.failed}`);
+check('卷任务完成', snapshot?.status === 'succeeded' && snapshot.completed === snapshot.total && snapshot.failed === 0, `${snapshot?.completed}/${snapshot?.total} failed=${snapshot?.failed}`);
 
 const again = await call(`/books/${bookId}/generate`, { method: 'POST', body: JSON.stringify({ volumeIndex: targetVolume }) });
-const againJob = await call(`/jobs/${again.body.jobId}`);
-check('重复触发幂等', againJob.body.total === 0 && againJob.body.status === 'succeeded', againJob.body.message);
+let againJob = await call(`/jobs/${again.body.jobId}`);
+// 上一轮若被当日额度截断，本次触发会补齐剩余章节：等到终态再断言「不重复写入章节」
+for (let i = 0; i < 40 && againJob.body.status !== 'succeeded' && againJob.body.status !== 'failed'; i += 1) {
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  againJob = await call(`/jobs/${again.body.jobId}`);
+}
+const chapterIndexes = (await call(`/books/${bookId}`)).body.chapters.map((item) => item.chapterIndex);
+check('重复触发不产生重复章节', againJob.body.status === 'succeeded' && chapterIndexes.length === new Set(chapterIndexes).size, `共 ${chapterIndexes.length} 章`);
 
 const badJson = await fetch(`${BASE}/api/books`, {
   method: 'POST',
