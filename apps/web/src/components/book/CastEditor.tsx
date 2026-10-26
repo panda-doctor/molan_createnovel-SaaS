@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronDown, Plus, Trash2 } from 'lucide-react';
 import type { CanonCharacter } from '../../lib/types';
 import { cn } from '../../lib/format';
 
@@ -40,8 +40,20 @@ export function canRemoveCharacter(team: CanonCharacter[]): boolean {
   return team.length > MIN_CAST;
 }
 
+/**
+ * 定位词表。role 会被整段注入每一章（apps/api/src/generation.ts#castFor），
+ * 固定成四个可选项，避免「女主 / 重要同伴 / 同伴」这类同义异形越积越多。
+ */
+export const CHARACTER_ROLES = ['主角', '配角', '反派', '路人'] as const;
+
+/** 存量 canon 里存在「女主」「重要同伴」等旧写法：不在词表内时插到最前，绝不显示为空。 */
+export function roleOptions(current?: string): string[] {
+  const value = (current ?? '').trim();
+  if (!value || (CHARACTER_ROLES as readonly string[]).includes(value)) return [...CHARACTER_ROLES];
+  return [value, ...CHARACTER_ROLES];
+}
+
 const TEXT_FIELDS: Array<{ key: keyof CanonCharacter; label: string; placeholder: string }> = [
-  { key: 'role', label: '定位', placeholder: '主角 / 女主 / 同伴' },
   { key: 'personality', label: '性格', placeholder: '嘴硬心软、遇事果断' },
   { key: 'speech_style', label: '说话方式', placeholder: '短句，少解释，偶尔贫嘴' },
   { key: 'deep_motivation', label: '深层动机', placeholder: '守住身边的人' },
@@ -74,7 +86,7 @@ export function CastEditor({ value, onChange, disabled = false }: CastEditorProp
 
   const add = () => {
     if (value.length >= MAX_CAST) return;
-    onChange([...value, { id: nextCharacterId(value), role: '同伴', name: '' }]);
+    onChange([...value, { id: nextCharacterId(value), role: '配角', name: '' }]);
   };
 
   const removable = canRemoveCharacter(value);
@@ -133,6 +145,23 @@ export function CastEditor({ value, onChange, disabled = false }: CastEditorProp
             </div>
 
             <div className="mt-2.5 grid gap-2.5 sm:grid-cols-2">
+              <label className="block">
+                <span className="mb-1 block text-[11px] text-ink-faint">定位</span>
+                <div className="relative">
+                  <select
+                    className="field h-9 appearance-none pr-9"
+                    value={character.role ?? ''}
+                    disabled={disabled}
+                    aria-label={`第 ${index + 1} 位角色的定位`}
+                    onChange={(event) => patch(index, 'role', event.target.value)}
+                  >
+                    {roleOptions(character.role).map((role) => (
+                      <option key={role} value={role}>{role}</option>
+                    ))}
+                  </select>
+                  <ChevronDown size={14} className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-ink-faint" />
+                </div>
+              </label>
               {TEXT_FIELDS.map((field) => (
                 <label key={field.key} className="block">
                   <span className="mb-1 block text-[11px] text-ink-faint">{field.label}</span>

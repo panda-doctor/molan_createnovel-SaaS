@@ -1,10 +1,32 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_CAST, MIN_CAST, arcToText, canRemoveCharacter, nextCharacterId, textToArc } from './CastEditor';
+import {
+  CHARACTER_ROLES, MAX_CAST, MIN_CAST, arcToText, canRemoveCharacter, nextCharacterId, roleOptions, textToArc,
+} from './CastEditor';
 import type { CanonCharacter } from '../../lib/types';
 
 function team(...ids: string[]): CanonCharacter[] {
-  return ids.map((id) => ({ id, role: '同伴', name: id }));
+  return ids.map((id) => ({ id, role: '配角', name: id }));
 }
+
+describe('定位词表', () => {
+  it('固定四项且顺序稳定', () => {
+    expect(CHARACTER_ROLES).toEqual(['主角', '配角', '反派', '路人']);
+  });
+
+  it('存量旧写法（女主/重要同伴）插到最前，不显示为空', () => {
+    expect(roleOptions('女主')).toEqual(['女主', '主角', '配角', '反派', '路人']);
+    expect(roleOptions('重要同伴')[0]).toBe('重要同伴');
+  });
+
+  it('已在词表内的值不重复插入', () => {
+    expect(roleOptions('配角')).toEqual(['主角', '配角', '反派', '路人']);
+  });
+
+  it('空值只回四项（新建人物的默认态）', () => {
+    expect(roleOptions(undefined)).toEqual(['主角', '配角', '反派', '路人']);
+    expect(roleOptions('   ')).toEqual(['主角', '配角', '反派', '路人']);
+  });
+});
 
 describe('nextCharacterId', () => {
   it('空名单从 C01 开始', () => {
