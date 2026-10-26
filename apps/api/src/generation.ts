@@ -14,6 +14,7 @@ import {
   formatIssues,
   parseReview,
   parseSummary,
+  pickCast,
   PLATFORM_BLOCKS,
   runQc,
   type QcReport,
@@ -58,9 +59,8 @@ function canonSlim(canon: Record<string, unknown>): string {
 function castFor(canon: Record<string, unknown>, chapterIndex: number): string {
   const heroes = (canon.protagonist_team as Array<Record<string, unknown>> | undefined) ?? [];
   const villains = (canon.antagonist_profiles as Array<Record<string, unknown>> | undefined) ?? [];
-  const picked = [...heroes.slice(0, 2), ...(chapterIndex % 3 === 0 ? villains.slice(0, 1) : heroes.slice(2, 3))]
-    .filter(Boolean);
-  return JSON.stringify(picked);
+  // 注入前按定位排序（主角 → 配角 → 反派 → 路人），避免路人/反派占据每章必注入的席位
+  return JSON.stringify(pickCast(heroes, villains, chapterIndex));
 }
 
 function redlineFor(canon: Record<string, unknown>): string {

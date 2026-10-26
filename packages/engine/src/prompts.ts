@@ -1,3 +1,4 @@
+import { CHARACTER_ROLES } from './cast';
 import { DEFAULT_STYLE_BLOCK, PLATFORM_BLOCKS } from './constants';
 import type { ChapterPromptInput } from './types';
 
@@ -101,7 +102,7 @@ export function buildCanonPrompt(args: {
 3. invariant_rules 必须包含"能力的代价"和"绝不能做的事"各一条。
 4. main_line.stages 的 volume_range 必须覆盖 1 到 ${Math.ceil(totalChapters / volumeSize)} 全部卷。
 5. 所有名字使用中文，同一实体全书只有一个名字。
-6. protagonist_team 至少 2 人（1 名主角 + 至少 1 名配角）；role 只能取「主角」「配角」「反派」「路人」之一；每人的 personality / speech_style / deep_motivation / appearance_signature / growth_arc 都必须填写，不得留空。
+6. protagonist_team 至少 2 人（1 名主角 + 至少 1 名配角）；role 只能取「${CHARACTER_ROLES.join('」「')}」之一；每人的 personality / speech_style / deep_motivation / appearance_signature / growth_arc 都必须填写，不得留空。
 ${cast ? `\n【用户指定人物（必须严格采用，不得改名或增删）】${cast}` : ''}`;
 }
 
