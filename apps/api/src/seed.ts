@@ -6,6 +6,7 @@ import { aggregateMetrics, analyzeProse, runQc } from '@novel/engine';
 import { exec, now, one, uid } from './db';
 import { hashPassword } from './crypto';
 import { composeChapter, mockCanon, mockReview } from './mock';
+import { castFromCanon } from './mock-cast';
 
 const EMAIL = 'demo@molan.app';
 const PASSWORD = 'demo1234';
@@ -40,6 +41,8 @@ function main(): void {
   const volumeSize = 5;
   const wordsPerChapter = 2200;
   const canon = mockCanon(TOPIC);
+  // 样书正文的人名必须与它自己的 canon 一致
+  const cast = castFromCanon(canon, TOPIC);
   const totalVolumes = Math.ceil(totalChapters / volumeSize);
   const volumes = {
     volumes: Array.from({ length: totalVolumes }, (_, i) => ({
@@ -68,10 +71,10 @@ function main(): void {
   );
 
   for (let index = 1; index <= 5; index += 1) {
-    let text = composeChapter(index);
+    let text = composeChapter(index, cast);
     if (index === 4) {
       // 故意保留一版"不合格"稿件，用于演示审稿与重写闭环
-      text = `我站在走廊里，看着窗外的雨，仿佛一切都与我无关。${text}`.replace(/陈默/g, '我')
+      text = `我站在走廊里，看着窗外的雨，仿佛一切都与我无关。${text}`.split(cast.hero.name).join('我')
         .replace(/。$/g, '。仿佛命运在低声呢喃。');
     }
     const qc = runQc(text);
@@ -91,7 +94,7 @@ function main(): void {
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
       chapterId, bookId, 1, index, `第${index}章 ${['意外的账单', '未盖章的合同', '楼下的面包车', '别多管闲事', '旧实验楼'][index - 1]}`,
       text, qc.wordCount,
-      `本章推进第${index}个调查节点：陈默与温柚在图书馆核对账本，逐步确认保证金流向私人账户，并首次遭遇来自校外的施压。`,
+      `本章推进第${index}个调查节点：${cast.hero.name}与${cast.partner.name}在图书馆核对账本，逐步确认保证金流向私人账户，并首次遭遇来自校外的施压。`,
       pass ? 'generated' : 'needs_review',
       JSON.stringify(qc), JSON.stringify(review), JSON.stringify(metrics),
       pass ? (index === 3 ? 2 : 1) : 3, now(), now(),

@@ -17,6 +17,7 @@ import {
   pickCast,
   PLATFORM_BLOCKS,
   runQc,
+  resolveStyleBlock,
   type QcReport,
   type ReviewReport,
 } from '@novel/engine';
@@ -31,6 +32,7 @@ import { assertContentAllowed, isModerationBlocked } from './moderation';
 import { callLlm, extractJson } from './llm';
 import { logger } from './logger';
 import { composeChapter, mockBlueprint, mockCanon, mockReview, mockSummary } from './mock';
+import { castFromCanon } from './mock-cast';
 
 // 保持既有 import 路径可用（chapters.ts 等仍从 generation 取 apiKeyFor）
 export { apiKeyFor } from './api-key';
@@ -40,7 +42,7 @@ export const jobEvents = new EventEmitter();
 interface BookRow {
   id: string; user_id: string; title: string; genre: string; platform: string; topic: string;
   core_setting: string; total_chapters: number; volume_size: number; words_per_chapter: number;
-  canon_json: string | null; volumes_json: string | null;
+  canon_json: string | null; volumes_json: string | null; style_preset: string | null;
 }
 interface VolumeRow { id: string; book_id: string; volume_index: number; title: string; theme: string; cliffhanger: string; chapter_plan: string; }
 
@@ -414,14 +416,18 @@ async function produceChapter(
     redlineText: redlineFor(canon),
     ledgerText: ledgerFor(canon),
     platformBlock: PLATFORM_BLOCKS[book.platform] ?? PLATFORM_BLOCKS.generic,
+    // 文风预设：未知/为空时 resolveStyleBlock 回落到默认块，历史书行为不变
+    styleBlock: resolveStyleBlock(book.style_preset),
     targetWords,
   });
 
   const key = apiKeyFor(userId);
   const usedMock: boolean[] = [];
+  // 演示模式的人名取自这本书的 canon：正文必须与设定卡一致（作者改过名字也要跟着变）
+  const demoCast = castFromCanon(canon, book.topic);
   const draft = await callLlm({
     userId, apiKey: key, prompt, temperature: 0.7, maxTokens: 8192, jobId, chapterIndex,
-    mock: () => { usedMock[0] = true; return composeChapter(chapterIndex); },
+    mock: () => { usedMock[0] = true; return composeChapter(chapterIndex, demoCast); },
   });
 
   let text = draft.content;
@@ -457,7 +463,7 @@ async function produceChapter(
         chapterIndex, previousText: text, qcBlock: buildQcBlock(qc), p0Block: buildP0Block(report),
         reviewIssues: formatIssues(report, qc), outlineText, redlineText: redlineFor(canon), targetWords,
       }),
-      mock: () => composeChapter(chapterIndex),
+      mock: () => composeChapter(chapterIndex, demoCast),
     });
     text = rewrite.content;
     qc = runQc(text);
@@ -469,7 +475,7 @@ async function produceChapter(
   const summaryResult = await callLlm({
     userId, apiKey: key, model: 'deepseek-chat', temperature: 0.3, maxTokens: 800, jobId, chapterIndex,
     prompt: buildSummaryPrompt(text),
-    mock: () => mockSummary(text, chapterIndex),
+    mock: () => mockSummary(text, chapterIndex, demoCast),
   });
 
   const parsedSummary = parseSummary(summaryResult.content, `第${chapterIndex}章`);

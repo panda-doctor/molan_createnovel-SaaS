@@ -2,6 +2,7 @@
  * 演示模式（未绑定 API Key 时使用），产出结构合法的假数据，便于本地体验完整交互。
  * 生产环境必须走真实 DeepSeek 调用；UI 会显示"演示模式"标记。
  */
+import { applyCast, defaultCast, mockCast, villainProfile, type MockCast } from './mock-cast';
 
 const NARRATION = [
   '走廊尽头的窗户开着，风把公告栏上的纸吹得翻卷。',
@@ -90,8 +91,10 @@ function chunkSentences(sentences: string[], perParagraph: number): string[] {
   return paragraphs;
 }
 
-/** 生成 2000 字以上的演示章节正文（第三人称、无违禁词，不含标题行）。 */
-export function composeChapter(chapterIndex: number): string {
+/** 生成 2000 字以上的演示章节正文（第三人称、无违禁词，不含标题行）。
+ * cast 用于把语料里写死的人名换成这本书的人物；省略时保持语料原样。
+ */
+export function composeChapter(chapterIndex: number, cast: MockCast = defaultCast()): string {
   const offset = (chapterIndex * 7) % NARRATION.length;
   const rotated = [...NARRATION.slice(offset), ...NARRATION.slice(0, offset)];
   const dialogueOffset = (chapterIndex * 3) % DIALOGUE.length;
@@ -114,10 +117,11 @@ export function composeChapter(chapterIndex: number): string {
     text = `${text}\n\n${extra}`;
     guard += 1;
   }
-  return text;
+  return applyCast(text, cast);
 }
 
 export function mockCanon(topic: string) {
+  const cast = mockCast(topic);
   return {
     worldview: {
       era_and_region: { era: '当代', region: '江海市大学城', society: '普通工薪与校园阶层并存', atmosphere: '日常之下暗流涌动' },
@@ -137,26 +141,21 @@ export function mockCanon(topic: string) {
       ],
       social_networks: [
         { org: '校学生会', stance: '表面中立', power: '掌握评优与活动资源' },
-        { org: '四海人力', stance: '敌对', power: '校外兼职与借贷渠道' },
+        { org: cast.villain.org, stance: '敌对', power: '校外兼职与借贷渠道' },
       ],
       tone: { narrative: '冷静克制', pacing: '快节奏强冲突', suspense_style: '压迫—反打—留钩' },
     },
     protagonist_team: [
       {
-        id: 'C01', role: '主角', name: '陈默', personality: '平凡、嘴硬心软、遇事果断',
-        speech_style: '短句，少解释，偶尔贫嘴', deep_motivation: '守住身边的人',
-        appearance_signature: '左手食指有一道旧伤', growth_arc: ['被动卷入', '主动承担', '学会取舍'],
+        id: 'C01', role: '主角', ...cast.hero,
       },
       {
-        id: 'C02', role: '女主', name: '温柚', personality: '隐忍、清醒、护短',
-        speech_style: '语速慢，句子短', deep_motivation: '替家人还清一笔不该存在的债',
-        appearance_signature: '手腕常年戴着手编平安结', growth_arc: ['独自硬扛', '学会求助', '并肩而立'],
+        id: 'C02', role: '配角', ...cast.partner,
       },
     ],
     antagonist_profiles: [
       {
-        id: 'C90', role: '反派', name: '钱四海', motivation_table: { 想要: '把校园兼职渠道做成稳定现金牛', 害怕: '账本落到警方手里', 软肋: '早年的一桩合同纠纷' },
-        mask_identity: '四海人力老板、校友创业导师', vulnerability: '所有收款都走同一个私人账户',
+        id: 'C90', role: '反派', ...villainProfile(cast.villain),
       },
     ],
     main_line: {
@@ -206,8 +205,8 @@ export function mockReview() {
 
 const MOCK_TITLES = ['旧实验楼', '未盖章的合同', '楼下的面包车', '别多管闲事', '失联的证人'];
 
-export function mockSummary(text: string, chapterIndex = 1): string {
+export function mockSummary(text: string, chapterIndex = 1, cast: MockCast = defaultCast()): string {
   const compact = text.replace(/\s/g, '');
   const title = MOCK_TITLES[chapterIndex % MOCK_TITLES.length];
-  return `${title}\n本章围绕一次兼职骗局展开：陈默在自习区拿到被反复涂改的账本，确认所谓培训费实为保证金；温柚提供了未盖章的合同与收据线索。两人约定次日去后勤处取证，却在楼道与宿舍区连续遭遇跟踪与警告。章末出现匿名纸条与旧实验楼的约定，危机由个人纠纷升级为有组织的施压。人物状态：陈默决定介入并开始留证；温柚从独自硬扛转为有限度求助。伏笔：未盖章合同、私人收款账户、旧实验楼地下室。全章约 ${compact.length} 字。`;
+  return applyCast(`${title}\n本章围绕一次兼职骗局展开：陈默在自习区拿到被反复涂改的账本，确认所谓培训费实为保证金；温柚提供了未盖章的合同与收据线索。两人约定次日去后勤处取证，却在楼道与宿舍区连续遭遇跟踪与警告。章末出现匿名纸条与旧实验楼的约定，危机由个人纠纷升级为有组织的施压。人物状态：陈默决定介入并开始留证；温柚从独自硬扛转为有限度求助。伏笔：未盖章合同、私人收款账户、旧实验楼地下室。全章约 ${compact.length} 字。`, cast);
 }

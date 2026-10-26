@@ -1,9 +1,10 @@
 import { buildSummaryPrompt, parseSummary } from '@novel/engine';
 import { apiKeyFor } from './api-key';
-import { many, one, run } from './db';
+import { many, one, parseJson, run } from './db';
 import { callLlm } from './llm';
 import { logger } from './logger';
 import { mockSummary } from './mock';
+import { castFromCanon } from './mock-cast';
 
 interface SummaryRow {
   id: string;
@@ -12,6 +13,8 @@ interface SummaryRow {
   summary: string;
   updated_at: string;
   user_id: string;
+  canon_json: string | null;
+  topic: string;
 }
 
 /**
@@ -21,7 +24,7 @@ interface SummaryRow {
  */
 export async function refreshChapterSummary(chapterId: string, jobId?: string): Promise<string> {
   const row = one<SummaryRow>(
-    `SELECT c.id, c.chapter_index, c.content, c.summary, c.updated_at, b.user_id
+    `SELECT c.id, c.chapter_index, c.content, c.summary, c.updated_at, b.user_id, b.canon_json, b.topic
      FROM chapters c JOIN books b ON b.id = c.book_id
      WHERE c.id = ?`,
     chapterId,
@@ -38,7 +41,7 @@ export async function refreshChapterSummary(chapterId: string, jobId?: string): 
     jobId,
     chapterIndex: row.chapter_index,
     prompt: buildSummaryPrompt(row.content),
-    mock: () => mockSummary(row.content, row.chapter_index),
+    mock: () => mockSummary(row.content, row.chapter_index, castFromCanon(parseJson(row.canon_json, null), row.topic)),
   });
 
   const summary = parseSummary(result.content, `第${row.chapter_index}章`).summary;
