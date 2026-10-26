@@ -43,6 +43,8 @@ export function canRemoveCharacter(team: CanonCharacter[]): boolean {
 /**
  * 定位词表。role 会被整段注入每一章（apps/api/src/generation.ts#castFor），
  * 固定成四个可选项，避免「女主 / 重要同伴 / 同伴」这类同义异形越积越多。
+ * 必须与 packages/engine/src/cast.ts 的 CHARACTER_ROLES 保持一致（前端目前未依赖 @novel/engine，
+ * 两侧各有测试钉住同一组值）。
  */
 export const CHARACTER_ROLES = ['主角', '配角', '反派', '路人'] as const;
 
