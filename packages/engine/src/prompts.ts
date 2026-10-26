@@ -85,7 +85,10 @@ export function buildCanonPrompt(args: {
     "social_networks": [{"org": "势力名", "stance": "对主线态度", "power": "势力范围"}],
     "tone": {"narrative": "叙事基调", "pacing": "节奏", "suspense_style": "爽点/情绪风格"}
   },
-  "protagonist_team": [{"id": "C01", "role": "主角", "name": "姓名", "personality": "性格", "speech_style": "说话方式", "deep_motivation": "深层动机", "appearance_signature": "一个标志性外貌细节", "growth_arc": ["起点", "转折", "终点"]}],
+  "protagonist_team": [
+    {"id": "C01", "role": "主角", "name": "姓名", "personality": "性格", "speech_style": "说话方式", "deep_motivation": "深层动机", "appearance_signature": "一个标志性外貌细节", "growth_arc": ["起点", "转折", "终点"]},
+    {"id": "C02", "role": "重要同伴", "name": "姓名", "personality": "性格", "speech_style": "说话方式", "deep_motivation": "深层动机", "appearance_signature": "一个标志性外貌细节", "growth_arc": ["起点", "转折", "终点"]}
+  ],
   "antagonist_profiles": [{"id": "C90", "role": "反派", "name": "姓名", "motivation_table": {"想要": "", "害怕": "", "软肋": ""}, "mask_identity": "公开身份", "vulnerability": "弱点"}],
   "main_line": {"overall_goal": "全书总目标", "stages": [{"volume_range": [1, 5], "stage_goal": "阶段目标"}]},
   "invariant_rules": ["至少 4 条不可违背的世界观/行为禁则"],
@@ -98,6 +101,7 @@ export function buildCanonPrompt(args: {
 3. invariant_rules 必须包含"能力的代价"和"绝不能做的事"各一条。
 4. main_line.stages 的 volume_range 必须覆盖 1 到 ${Math.ceil(totalChapters / volumeSize)} 全部卷。
 5. 所有名字使用中文，同一实体全书只有一个名字。
+6. protagonist_team 至少 2 人（1 名主角 + 至少 1 名重要同伴，如女主/搭档/亦敌亦友者），每人的 personality / speech_style / deep_motivation / appearance_signature / growth_arc 都必须填写，不得留空。
 ${cast ? `\n【用户指定人物（必须严格采用，不得改名或增删）】${cast}` : ''}`;
 }
 
