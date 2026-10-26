@@ -5,6 +5,7 @@ import type { ChapterPromptInput } from './types';
 /** 单章正文提示词。等价于 novel-volume-prod.js:394-403，但书名/账本/平台块全部参数化。 */
 export function buildChapterPrompt(input: ChapterPromptInput): string {
   const platform = input.platformBlock ?? PLATFORM_BLOCKS.generic;
+  const style = input.styleBlock ?? DEFAULT_STYLE_BLOCK;
   const ledger = input.ledgerText
     ? `\n【金手指账本（严格一致，不得虚构结算）】${input.ledgerText}`
     : '';
@@ -13,7 +14,7 @@ export function buildChapterPrompt(input: ChapterPromptInput): string {
     input.chapterIndex <= 3
       ? '【黄金三章·硬性】前 100 字必须出现冲突、异常或强动作；禁止环境铺陈开场；本章必须让读者明确主角想要什么、阻力是什么。'
       : '',
-    DEFAULT_STYLE_BLOCK,
+    style,
     platform,
     `【全书设定（精简，必须遵守）】${input.canonText}`,
     `【本章出场人物·完整档案（性格/说话方式/关系/背景必须严格贴合，不得写成类型模板）】${input.castText}`,
@@ -64,8 +65,10 @@ export function buildCanonPrompt(args: {
   volumeSize: number;
   wordsPerChapter: number;
   cast?: string;
+  /** 本次人设取向（见 orientation.ts）；不传则不加该段 */
+  orientation?: string;
 }): string {
-  const { topic, genre, platform, coreSetting, totalChapters, volumeSize, wordsPerChapter, cast } = args;
+  const { topic, genre, platform, coreSetting, totalChapters, volumeSize, wordsPerChapter, cast, orientation } = args;
   return `你是签约级网文世界观架构师，擅长「${genre}」题材。请基于输入设计全书不可变设定卡（canon），严格只输出一个合法 JSON 对象，不要任何解释或 markdown 代码块。
 
 【主题】${topic}
@@ -75,6 +78,8 @@ export function buildCanonPrompt(args: {
 【总章数】${totalChapters}
 【每卷章数】${volumeSize}
 【单章目标字数】${wordsPerChapter}
+
+${orientation ? `【本次人设取向】在满足全部硬性要求的前提下，本次生成请侧重：${orientation}` : ''}
 
 输出结构（字段名完全一致，值用中文，每项一句话）：
 {
@@ -103,6 +108,7 @@ export function buildCanonPrompt(args: {
 4. main_line.stages 的 volume_range 必须覆盖 1 到 ${Math.ceil(totalChapters / volumeSize)} 全部卷。
 5. 所有名字使用中文，同一实体全书只有一个名字。
 6. protagonist_team 至少 2 人（1 名主角 + 至少 1 名配角）；role 只能取「${CHARACTER_ROLES.join('」「')}」之一；每人的 personality / speech_style / deep_motivation / appearance_signature / growth_arc 都必须填写，不得留空。
+7. 人物必须具体到不可替换：每人的 personality 至少含 1 个可观察的行为习惯或自相矛盾之处；appearance_signature 必须与其身份/处境/经历绑定（换个角色就不成立）；speech_style 必须给出可直接辨认的口头禅、句长或称呼习惯。
 ${cast ? `\n【用户指定人物（必须严格采用，不得改名或增删）】${cast}` : ''}`;
 }
 

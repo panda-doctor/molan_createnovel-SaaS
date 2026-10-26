@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildCanonPrompt } from './prompts';
+import { buildCanonPrompt, buildChapterPrompt } from './prompts';
 
 const base = {
   topic: '校园兼职渠道背后的产业链',
@@ -38,6 +38,22 @@ describe('buildCanonPrompt', () => {
     expect(prompt).toContain('role 只能取「主角」「配角」「反派」「路人」之一');
   });
 
+  it('要求人物具体到不可替换（跨书同质化的主要对策）', () => {
+    const prompt = buildCanonPrompt(base);
+    expect(prompt).toContain('人物必须具体到不可替换');
+    // 三条都要在：性格的可观察性、外貌与身份的绑定、说话方式的可辨认性
+    expect(prompt).toContain('可观察的行为习惯或自相矛盾之处');
+    expect(prompt).toContain('换个角色就不成立');
+    expect(prompt).toContain('口头禅、句长或称呼习惯');
+  });
+
+  it('传入人设取向时注入该段，不传时完全不加', () => {
+    const withOrientation = buildCanonPrompt({ ...base, orientation: '悬疑驱动：把动机藏进信息差' });
+    expect(withOrientation).toContain('【本次人设取向】');
+    expect(withOrientation).toContain('悬疑驱动：把动机藏进信息差');
+    expect(buildCanonPrompt(base)).not.toContain('【本次人设取向】');
+  });
+
   it('stages 覆盖要求按总章数与每卷章数算出卷数', () => {
     const prompt = buildCanonPrompt({ ...base, totalChapters: 60, volumeSize: 20 });
     expect(prompt).toContain('必须覆盖 1 到 3 全部卷');
@@ -50,5 +66,28 @@ describe('buildCanonPrompt', () => {
 
     const without = buildCanonPrompt(base);
     expect(without).not.toContain('用户指定人物');
+  });
+});
+
+describe('buildChapterPrompt 的文风块', () => {
+  const chapterBase = {
+    bookTitle: '测试书',
+    chapterIndex: 5,
+    canonText: '设定',
+    castText: '人物',
+    prevSummaries: '前情',
+    outlineText: '细纲',
+    redlineText: '红线',
+    targetWords: { min: 1800, max: 2800 },
+  };
+
+  it('不传 styleBlock 时使用默认风格块（存量行为不变）', () => {
+    expect(buildChapterPrompt(chapterBase)).toContain('签约级男频/女频通用');
+  });
+
+  it('传入预设块时替换默认风格块', () => {
+    const custom = buildChapterPrompt({ ...chapterBase, styleBlock: '【风格基准·测试】只有这一行' });
+    expect(custom).toContain('【风格基准·测试】只有这一行');
+    expect(custom).not.toContain('签约级男频/女频通用');
   });
 });

@@ -53,6 +53,8 @@ export interface ChapterPromptInput {
   ledgerText?: string;
   /** 平台风格块（番茄/七猫/起点） */
   platformBlock?: string;
+  /** 文风预设块（见 style.ts）；不传则用 DEFAULT_STYLE_BLOCK */
+  styleBlock?: string;
 }
 
 export interface ReviewPromptInput {
