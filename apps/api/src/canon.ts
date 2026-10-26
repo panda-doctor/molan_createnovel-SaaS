@@ -55,6 +55,25 @@ export function validateCanon(canon: unknown): CanonValidation {
   return { ok: issues.length === 0, issues };
 }
 
+/**
+ * 模型产出结构不合格时，把它保留成「草稿」而不是丢弃。
+ * 作者据此在新建页补齐人物（补到 ≥2 人）后走 PATCH /books/:id/canon 保存，
+ * 不必再付一次模型调用 —— 单次生成失败不再是死胡同。
+ * 只写 canon_draft_json、不动 canon_json：后者为空仍是「设定卡未建立」的唯一判据，
+ * 因此 draft-cleanup 的 24 小时兜底清理口径不变。
+ */
+export function salvageCanonDraft(bookId: string, canon: unknown): void {
+  try {
+    exec(
+      'UPDATE books SET canon_draft_json = ?, updated_at = ? WHERE id = ?',
+      JSON.stringify(canon ?? {}), now(), bookId,
+    );
+  } catch (error) {
+    // 草稿只是补救手段，落库失败不能掩盖真正的失败原因
+    logger.warn('canon_draft_save_failed', { bookId, message: (error as Error).message.slice(0, 160) });
+  }
+}
+
 /** 生成占位卷结构：明细蓝图在首次触发某一卷时再补写。 */
 export function buildVolumes(totalChapters: number, volumeSize: number): { volumes: Array<Record<string, unknown>> } {
   const size = Math.max(1, volumeSize);
@@ -186,9 +205,11 @@ export async function runCanonJob(jobId: string): Promise<void> {
     const canon = extractJson<Record<string, unknown>>(result.content);
     const validation = validateCanon(canon);
     if (!validation.ok) {
+      // 保留半成品：作者可以在新建页直接补齐人物后保存，不必重掷模型
+      salvageCanonDraft(book.id, canon);
       throw new CanonJobError(
         'canon_invalid',
-        `设定卡结构不完整（${validation.issues.join('、')}），请重试或补充核心设定`,
+        `设定卡结构不完整（${validation.issues.join('、')}），可手动补齐后保存，或重试生成`,
       );
     }
 
@@ -202,7 +223,7 @@ export async function runCanonJob(jobId: string): Promise<void> {
     updateJob(jobId, { stage: '写入卷结构' });
     const volumes = buildVolumes(book.total_chapters, book.volume_size);
     exec(
-      "UPDATE books SET canon_json = ?, volumes_json = ?, status = 'ready', updated_at = ? WHERE id = ?",
+      "UPDATE books SET canon_json = ?, volumes_json = ?, canon_draft_json = NULL, status = 'ready', updated_at = ? WHERE id = ?",
       JSON.stringify(canon), JSON.stringify(volumes), now(), book.id,
     );
     updateJob(jobId, {

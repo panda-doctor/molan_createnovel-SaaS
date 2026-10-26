@@ -55,6 +55,8 @@ CREATE TABLE IF NOT EXISTS books (
   words_per_chapter INTEGER NOT NULL,
   canon_json TEXT,
   volumes_json TEXT,
+  -- 模型产出但结构不合格、被保留下来供人工修补的半成品设定卡（canon_json 仍为空时才有值）
+  canon_draft_json TEXT,
   -- 首次导出 TXT 的时间：免费版导出后不再允许重生成
   exported_at TEXT,
   -- 建书幂等键：同一用户重复提交只产生一本书
@@ -442,6 +444,13 @@ try {
 // 轻量迁移：协议同意留痕（NULL 表示历史账号未记录，可在合规页补签）
 try {
   db.exec('ALTER TABLE users ADD COLUMN terms_accepted_at TEXT');
+} catch {
+  /* 列已存在 */
+}
+
+// 轻量迁移：保留结构不合格的设定卡半成品，供人工补齐人物后走 PATCH /books/:id/canon
+try {
+  db.exec('ALTER TABLE books ADD COLUMN canon_draft_json TEXT');
 } catch {
   /* 列已存在 */
 }

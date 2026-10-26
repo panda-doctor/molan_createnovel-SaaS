@@ -4,7 +4,7 @@ import { aggregateMetrics, analyzeProse, buildCanonPrompt, PLATFORM_BLOCKS } fro
 import { exec, logEvent, many, now, one, parseJson, uid } from '../db';
 import { requireAuth } from '../auth';
 import { apiKeyFor, enqueueChapter, enqueueVolume } from '../generation';
-import { enqueueCanon, latestCanonJob, validateCanon } from '../canon';
+import { buildVolumes, enqueueCanon, latestCanonJob, salvageCanonDraft, validateCanon } from '../canon';
 import { assertContentAllowed, isModerationBlocked } from '../moderation';
 import { buildAiDisclosure, modelSummary } from '../ai-label';
 import { MAX_EXPORT_CHARS, loadExportBundle, renderTxt } from '../export/book-export';
@@ -22,7 +22,8 @@ booksRouter.use(requireAuth);
 interface BookRow {
   id: string; user_id: string; title: string; genre: string; platform: string; topic: string;
   core_setting: string; status: string; total_chapters: number; volume_size: number;
-  words_per_chapter: number; canon_json: string | null; volumes_json: string | null;
+  words_per_chapter: number; canon_json: string | null; canon_draft_json: string | null;
+  volumes_json: string | null;
   exported_at: string | null;
   created_at: string; updated_at: string;
 }
@@ -200,6 +201,10 @@ booksRouter.get('/:id', (req, res) => {
     volumeSize: book.volume_size,
     wordsPerChapter: book.words_per_chapter,
     canon: parseJson<Record<string, unknown> | null>(book.canon_json, null),
+    // 结构不合格但被保留的半成品：仅在设定卡尚未建立时返回，供前端「补齐人物」预填
+    canonDraft: book.canon_json
+      ? null
+      : parseJson<Record<string, unknown> | null>(book.canon_draft_json, null),
     // 最近一次设定卡任务：刷新页面后据此恢复「排队中/生成中/失败」
     canonJob: latestCanonJob(book.id),
     volumes: volumes.map((volume) => {
@@ -365,12 +370,12 @@ booksRouter.patch('/:id/canon', asyncHandler(async (req, res) => {
   }
 
   const canon = parsed.data.canon;
-  const heroes = Array.isArray(canon.protagonist_team) ? canon.protagonist_team : [];
-  const rules = Array.isArray(canon.invariant_rules) ? canon.invariant_rules : [];
-  if (!canon.worldview || !canon.main_line || heroes.length < 2 || rules.length < 3) {
+  // 复用 canon.ts#validateCanon：与生成路径同一口径，并且能列出具体差哪几项
+  const validation = validateCanon(canon);
+  if (!validation.ok) {
     res.status(422).json({
       error: 'canon_invalid',
-      message: '设定卡结构不完整（需要世界观/主线/至少 2 名主角/至少 3 条铁律）',
+      message: `设定卡结构不完整（${validation.issues.join('、')}）`,
     });
     return;
   }
@@ -389,8 +394,22 @@ booksRouter.patch('/:id/canon', asyncHandler(async (req, res) => {
     throw error;
   }
 
-  exec('UPDATE books SET canon_json = ?, updated_at = ? WHERE id = ?', JSON.stringify(canon), now(), book.id);
-  logEvent(req.user!.id, 'canon_updated', { bookId: book.id });
+  // 设定卡尚未建立 ⇒ 这条是「模型产出不合格后的人工补齐」路径。
+  // 必须一并完成 canon 任务本该做的状态迁移（volumes_json + status），
+  // 否则书会卡在 planning，后续建卷与生成都会受影响。
+  if (!book.canon_json) {
+    const volumes = buildVolumes(book.total_chapters, book.volume_size);
+    exec(
+      "UPDATE books SET canon_json = ?, volumes_json = ?, canon_draft_json = NULL, status = 'ready', updated_at = ? WHERE id = ?",
+      JSON.stringify(canon), JSON.stringify(volumes), now(), book.id,
+    );
+    logEvent(req.user!.id, 'canon_ready', {
+      bookId: book.id, volumes: volumes.volumes.length, manual: true,
+    });
+  } else {
+    exec('UPDATE books SET canon_json = ?, updated_at = ? WHERE id = ?', JSON.stringify(canon), now(), book.id);
+    logEvent(req.user!.id, 'canon_updated', { bookId: book.id });
+  }
   res.json({ ok: true, canon });
 }));
 
@@ -576,9 +595,11 @@ booksRouter.post('/:id/plan', asyncHandler(async (req, res) => {
   const canon = extractJson<Record<string, unknown>>(result.content);
   const validation = validateCanon(canon);
   if (!validation.ok) {
+    // 与异步路径一致：保留半成品供人工补齐，而不是让作者只能重掷模型
+    salvageCanonDraft(book.id, canon);
     res.status(422).json({
       error: 'canon_invalid',
-      message: `设定卡结构不完整（${validation.issues.join('、')}），请重试`,
+      message: `设定卡结构不完整（${validation.issues.join('、')}），可手动补齐后保存，或重试`,
     });
     return;
   }
@@ -605,7 +626,7 @@ booksRouter.post('/:id/plan', asyncHandler(async (req, res) => {
   })) };
 
   exec(
-    "UPDATE books SET canon_json = ?, volumes_json = ?, status = 'ready', updated_at = ? WHERE id = ?",
+    "UPDATE books SET canon_json = ?, volumes_json = ?, canon_draft_json = NULL, status = 'ready', updated_at = ? WHERE id = ?",
     JSON.stringify(canon), JSON.stringify(volumes), now(), book.id,
   );
   logEvent(req.user!.id, 'canon_ready', { bookId: book.id, mock: result.mock, volumes: totalVolumes, async: false });
