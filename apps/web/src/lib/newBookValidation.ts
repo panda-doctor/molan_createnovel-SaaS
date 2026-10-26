@@ -20,6 +20,8 @@ export interface BookForm {
   totalChapters: number;
   volumeSize: number;
   wordsPerChapter: number;
+  /** 文风预设 id（取值来自 @novel/engine 的 STYLE_PRESETS；前端未依赖 engine，故为 string） */
+  stylePreset: string;
 }
 
 export type BookFormErrors = Partial<Record<keyof BookForm, string>>;
@@ -33,6 +35,7 @@ export const DEFAULT_BOOK_FORM: BookForm = {
   totalChapters: 20,
   volumeSize: 5,
   wordsPerChapter: 2000,
+  stylePreset: 'default',
 };
 
 export function clampNumber(value: number, min: number, max: number): number {

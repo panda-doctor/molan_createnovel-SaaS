@@ -1,4 +1,4 @@
-import { buildCanonPrompt, PLATFORM_BLOCKS } from '@novel/engine';
+import { buildCanonPrompt, PLATFORM_BLOCKS, randomOrientation } from '@novel/engine';
 import { exec, logEvent, now, one, uid } from './db';
 import { apiKeyFor } from './api-key';
 import { callLlm, classifyLlmError, extractJson, type LlmFailureCode } from './llm';
@@ -178,6 +178,8 @@ export async function runCanonJob(jobId: string): Promise<void> {
 
   try {
     updateJob(jobId, { status: 'running', stage: '准备提示词' });
+    // 每次生成随机挑一条人设取向：降低跨书同质化（取向会随 canon 一起落库，便于追溯）
+    const orientation = randomOrientation();
     const prompt = buildCanonPrompt({
       topic: book.topic,
       genre: book.genre,
@@ -186,6 +188,7 @@ export async function runCanonJob(jobId: string): Promise<void> {
       totalChapters: book.total_chapters,
       volumeSize: book.volume_size,
       wordsPerChapter: book.words_per_chapter,
+      orientation,
     });
 
     updateJob(jobId, { stage: '生成设定卡' });
@@ -203,6 +206,8 @@ export async function runCanonJob(jobId: string): Promise<void> {
 
     updateJob(jobId, { stage: '校验结构' });
     const canon = extractJson<Record<string, unknown>>(result.content);
+    // 记录本次取向：作者能在「JSON 高级」里看到，也解释了不同书的人设为何不同
+    if (canon && typeof canon === 'object') canon.orientation = orientation;
     const validation = validateCanon(canon);
     if (!validation.ok) {
       // 保留半成品：作者可以在新建页直接补齐人物后保存，不必重掷模型

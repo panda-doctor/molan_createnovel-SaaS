@@ -7,6 +7,7 @@ import { api, ApiError } from '../lib/api';
 import type { BookDetail, Canon, Platform } from '../lib/types';
 import { cn, formatWords } from '../lib/format';
 import { CUSTOM_GENRE, genreHint, genreOptions } from '../lib/genres';
+import { DEFAULT_STYLE_PRESET, STYLE_PRESET_OPTIONS } from '../lib/stylePresets';
 import { CanonPreview } from '../components/book/CanonPreview';
 import { CastEditor } from '../components/book/CastEditor';
 import { useAuth } from '../hooks/useAuth';
@@ -58,6 +59,7 @@ function formOf(book: BookDetail): BookForm {
     totalChapters: book.totalChapters,
     volumeSize: book.volumeSize,
     wordsPerChapter: book.wordsPerChapter,
+    stylePreset: book.stylePreset ?? DEFAULT_STYLE_PRESET,
   };
 }
 
@@ -253,7 +255,7 @@ export default function NewBook() {
       submitting.current = true;
       setError('');
       try {
-        await api.updateBook(bookId, { title: form.title.trim() });
+        await api.updateBook(bookId, { title: form.title.trim(), stylePreset: form.stylePreset });
         await syncBook(bookId);
       } catch (caught) {
         setError(messageOf(caught, '保存失败，请稍后重试'));
@@ -603,6 +605,31 @@ export default function NewBook() {
                     </button>
                   ))}
                 </div>
+              </div>
+
+              <div>
+                <p className="mb-2 text-[12.5px] text-ink-soft">文风预设</p>
+                <div className="grid grid-cols-2 gap-2">
+                  {STYLE_PRESET_OPTIONS.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => update({ stylePreset: item.id })}
+                      className={cn(
+                        'rounded-xl border px-3.5 py-3 text-left transition',
+                        form.stylePreset === item.id
+                          ? 'border-teal-600/40 bg-teal-600/[0.06] shadow-[0_0_0_1px_rgba(42,107,124,0.15)]'
+                          : 'border-ink/10 bg-white/60 hover:border-ink/20',
+                      )}
+                    >
+                      <p className="text-[13px] font-medium">{item.label}</p>
+                      <p className="mt-0.5 text-[11.5px] text-ink-faint">{item.hint}</p>
+                    </button>
+                  ))}
+                </div>
+                <p className="mt-1.5 text-[11.5px] leading-relaxed text-ink-faint">
+                  决定正文的文风取向；AI 套话、字数、引号外第一人称等硬质量门不受预设影响。设定卡生成后仍可调整，只作用于后续章节。
+                </p>
               </div>
 
               <div>

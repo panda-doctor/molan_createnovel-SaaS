@@ -10,6 +10,13 @@ export function CanonPreview({ canon }: { canon: Canon }) {
 
   return (
     <div className="space-y-4">
+      {canon.orientation ? (
+        <p className="flex flex-wrap items-center gap-2 text-[11.5px] leading-relaxed text-ink-soft">
+          <span className="chip border-teal-600/20 bg-teal-600/[0.06] text-teal-700">本次人设取向</span>
+          {canon.orientation}
+        </p>
+      ) : null}
+
       <section className="rounded-xl border border-ink/10 bg-white/80 p-4">
         <div className="flex items-center gap-2 text-teal-700">
           <Globe2 size={15} />

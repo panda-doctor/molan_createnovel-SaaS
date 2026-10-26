@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { aggregateMetrics, analyzeProse, buildCanonPrompt, PLATFORM_BLOCKS } from '@novel/engine';
+import { aggregateMetrics, analyzeProse, buildCanonPrompt, PLATFORM_BLOCKS, randomOrientation, stylePresetIds } from '@novel/engine';
 import { exec, logEvent, many, now, one, parseJson, uid } from '../db';
 import { requireAuth } from '../auth';
 import { apiKeyFor, enqueueChapter, enqueueVolume } from '../generation';
@@ -23,12 +23,16 @@ interface BookRow {
   id: string; user_id: string; title: string; genre: string; platform: string; topic: string;
   core_setting: string; status: string; total_chapters: number; volume_size: number;
   words_per_chapter: number; canon_json: string | null; canon_draft_json: string | null;
+  style_preset: string | null;
   volumes_json: string | null;
   exported_at: string | null;
   created_at: string; updated_at: string;
 }
 
 const PLATFORMS = ['fanqie', 'qimao', 'qidian', 'generic'] as const;
+
+/** 文风预设必须来自 engine 的预设表，避免拼错 id 后静默回落到默认文风。 */
+const stylePresetSchema = z.string().refine((value) => stylePresetIds().includes(value), '文风预设不存在');
 
 const createSchema = z.object({
   title: z.string().min(1).max(40),
@@ -39,6 +43,8 @@ const createSchema = z.object({
   totalChapters: z.number().int().min(5).max(1000).default(60),
   volumeSize: z.number().int().min(3).max(30).default(5),
   wordsPerChapter: z.number().int().min(1800).max(2600).default(2200),
+  /** 文风预设；不计入 settingsKeys，设定卡生成后仍可改（只影响后续章节） */
+  stylePreset: stylePresetSchema.default('default'),
   /** 建书幂等键：同一 token 重试只返回同一本书 */
   clientToken: z.string().min(8).max(64).optional(),
 });
@@ -53,6 +59,7 @@ const updateSchema = z.object({
   totalChapters: z.number().int().min(5).max(1000).optional(),
   volumeSize: z.number().int().min(3).max(30).optional(),
   wordsPerChapter: z.number().int().min(1800).max(2600).optional(),
+  stylePreset: stylePresetSchema.optional(),
 });
 
 function ownBook(userId: string, bookId: string): BookRow | undefined {
@@ -148,10 +155,10 @@ booksRouter.post('/', asyncHandler(async (req, res) => {
   try {
     exec(
       `INSERT INTO books (id, user_id, title, genre, platform, topic, core_setting, status,
-        total_chapters, volume_size, words_per_chapter, canon_json, volumes_json, client_token, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'planning', ?, ?, ?, NULL, NULL, ?, ?, ?)`,
+        total_chapters, volume_size, words_per_chapter, style_preset, canon_json, volumes_json, client_token, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'planning', ?, ?, ?, ?, NULL, NULL, ?, ?, ?)`,
       id, req.user!.id, input.title, input.genre, input.platform, input.topic, input.coreSetting,
-      input.totalChapters, volumeSize, input.wordsPerChapter, clientToken, now(), now(),
+      input.totalChapters, volumeSize, input.wordsPerChapter, input.stylePreset, clientToken, now(), now(),
     );
   } catch (error) {
     // 并发重复提交：唯一索引拦下第二条，返回已经创建的那本
@@ -200,6 +207,7 @@ booksRouter.get('/:id', (req, res) => {
     totalChapters: book.total_chapters,
     volumeSize: book.volume_size,
     wordsPerChapter: book.words_per_chapter,
+    stylePreset: book.style_preset ?? 'default',
     canon: parseJson<Record<string, unknown> | null>(book.canon_json, null),
     // 结构不合格但被保留的半成品：仅在设定卡尚未建立时返回，供前端「补齐人物」预填
     canonDraft: book.canon_json
@@ -324,7 +332,7 @@ booksRouter.patch('/:id', asyncHandler(async (req, res) => {
 
   exec(
     `UPDATE books SET title = ?, genre = ?, platform = ?, topic = ?, core_setting = ?,
-      total_chapters = ?, volume_size = ?, words_per_chapter = ?, updated_at = ? WHERE id = ?`,
+      total_chapters = ?, volume_size = ?, words_per_chapter = ?, style_preset = ?, updated_at = ? WHERE id = ?`,
     patch.title ?? book.title,
     patch.genre ?? book.genre,
     patch.platform ?? book.platform,
@@ -333,6 +341,7 @@ booksRouter.patch('/:id', asyncHandler(async (req, res) => {
     patch.totalChapters ?? book.total_chapters,
     nextVolumeSize,
     patch.wordsPerChapter ?? book.words_per_chapter,
+    patch.stylePreset ?? book.style_preset ?? 'default',
     now(),
     book.id,
   );
@@ -571,6 +580,8 @@ booksRouter.post('/:id/plan', asyncHandler(async (req, res) => {
     return;
   }
 
+  // 同步生成路径同样注入人设取向，与异步任务保持一致
+  const orientation = randomOrientation();
   const prompt = buildCanonPrompt({
     topic: book.topic,
     genre: book.genre,
@@ -579,6 +590,7 @@ booksRouter.post('/:id/plan', asyncHandler(async (req, res) => {
     totalChapters: book.total_chapters,
     volumeSize: book.volume_size,
     wordsPerChapter: book.words_per_chapter,
+    orientation,
   });
 
   const result = await callLlm({
@@ -593,6 +605,7 @@ booksRouter.post('/:id/plan', asyncHandler(async (req, res) => {
   });
 
   const canon = extractJson<Record<string, unknown>>(result.content);
+  if (canon && typeof canon === 'object') canon.orientation = orientation;
   const validation = validateCanon(canon);
   if (!validation.ok) {
     // 与异步路径一致：保留半成品供人工补齐，而不是让作者只能重掷模型

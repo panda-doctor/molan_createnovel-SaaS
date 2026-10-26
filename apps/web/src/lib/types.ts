@@ -132,6 +132,8 @@ export interface Canon {
   main_line?: { overall_goal?: string; stages?: Array<{ volume_range: number[]; stage_goal: string }> };
   invariant_rules?: string[];
   behavior_principles?: string[];
+  /** 本次生成时随机注入的人设取向，仅用于展示与追溯 */
+  orientation?: string;
 }
 
 export interface VolumeItem {
@@ -215,6 +217,8 @@ export interface BookDetail {
   totalChapters: number;
   volumeSize: number;
   wordsPerChapter: number;
+  /** 文风预设 id（见 lib/stylePresets.ts） */
+  stylePreset: string;
   canon: Canon | null;
   /** 模型产出但不合格、被保留下来供人工修补的半成品（canon_json 仍为空时才有值） */
   canonDraft: Canon | null;

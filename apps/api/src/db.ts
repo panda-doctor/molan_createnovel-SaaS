@@ -57,6 +57,8 @@ CREATE TABLE IF NOT EXISTS books (
   volumes_json TEXT,
   -- 模型产出但结构不合格、被保留下来供人工修补的半成品设定卡（canon_json 仍为空时才有值）
   canon_draft_json TEXT,
+  -- 文风预设 id（packages/engine/src/style.ts）；NULL 视为 default
+  style_preset TEXT,
   -- 首次导出 TXT 的时间：免费版导出后不再允许重生成
   exported_at TEXT,
   -- 建书幂等键：同一用户重复提交只产生一本书
@@ -451,6 +453,13 @@ try {
 // 轻量迁移：保留结构不合格的设定卡半成品，供人工补齐人物后走 PATCH /books/:id/canon
 try {
   db.exec('ALTER TABLE books ADD COLUMN canon_draft_json TEXT');
+} catch {
+  /* 列已存在 */
+}
+
+// 轻量迁移：文风预设（NULL 视为 default，存量书行为不变）
+try {
+  db.exec('ALTER TABLE books ADD COLUMN style_preset TEXT');
 } catch {
   /* 列已存在 */
 }
