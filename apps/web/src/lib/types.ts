@@ -114,6 +114,8 @@ export interface CanonCharacter {
   speech_style?: string;
   deep_motivation?: string;
   appearance_signature?: string;
+  /** 成长弧线：起点 / 转折 / 终点，提示词与演示数据都产出该字段 */
+  growth_arc?: string[];
 }
 
 export interface Canon {
@@ -214,6 +216,8 @@ export interface BookDetail {
   volumeSize: number;
   wordsPerChapter: number;
   canon: Canon | null;
+  /** 模型产出但不合格、被保留下来供人工修补的半成品（canon_json 仍为空时才有值） */
+  canonDraft: Canon | null;
   /** 最近一次设定卡任务：刷新后据此恢复运行中/失败状态 */
   canonJob: CanonJobView | null;
   /** AI 标识：页面与导出共用 */

@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  AlertTriangle, ArrowLeft, ArrowRight, Check, Loader2, RotateCcw, Settings, Sparkles, Trash2,
+  AlertTriangle, ArrowLeft, ArrowRight, Check, ChevronDown, Loader2, RotateCcw, Settings, Sparkles, Trash2, Users,
 } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
 import type { BookDetail, Canon, Platform } from '../lib/types';
 import { cn, formatWords } from '../lib/format';
+import { CUSTOM_GENRE, genreHint, genreOptions } from '../lib/genres';
 import { CanonPreview } from '../components/book/CanonPreview';
+import { CastEditor } from '../components/book/CastEditor';
 import { useAuth } from '../hooks/useAuth';
 import { useJobStream } from '../hooks/useJobStream';
 import {
@@ -80,6 +82,15 @@ export default function NewBook() {
   const [error, setError] = useState('');
   const [deleting, setDeleting] = useState(false);
   const [confirmAction, setConfirmAction] = useState<'leave' | 'delete' | null>(null);
+  /** 题材下拉切到自定义输入 */
+  const [customGenre, setCustomGenre] = useState(false);
+  /** 设定卡人工编辑：草稿副本 + 展开态 + 保存态（生成成功后与失败修补共用） */
+  const [canonDraftOpen, setCanonDraftOpen] = useState(false);
+  const [canonDraft, setCanonDraft] = useState<Canon | null>(null);
+  const [canonSaving, setCanonSaving] = useState(false);
+  const [canonError, setCanonError] = useState('');
+  /** 模型产出不合格时保留的半成品（服务端 canon_draft_json） */
+  const [salvage, setSalvage] = useState<Canon | null>(null);
 
   const job = useJobStream(jobId);
   const restored = useRef(false);
@@ -115,6 +126,8 @@ export default function NewBook() {
       const detail = await api.book(id);
       setForm(formOf(detail));
       setBookId(detail.id);
+      // 模型产出不合格时保留的半成品：失败态据此提供「手动补齐人物」
+      setSalvage(detail.canonDraft ?? null);
 
       if (detail.canon) {
         setCanon(detail.canon);
@@ -288,6 +301,54 @@ export default function NewBook() {
       setPhase('canonFailed');
     } finally {
       submitting.current = false;
+    }
+  };
+
+  /** 打开设定卡编辑器：以传入的 canon 为初值做副本，取消不影响原值。 */
+  const openCanonEditor = (source: Canon) => {
+    setCanonDraft(structuredClone(source));
+    setCanonError('');
+    setCanonDraftOpen(true);
+  };
+
+  const closeCanonEditor = () => {
+    setCanonDraftOpen(false);
+    setCanonError('');
+  };
+
+  /** 本地先按服务端同一口径拦一遍（apps/api/src/canon.ts#validateCanon），避免白跑一次请求。 */
+  const canonIssues = (draft: Canon): string[] => {
+    const issues: string[] = [];
+    if (!draft.worldview) issues.push('缺少世界观');
+    if (!draft.main_line) issues.push('缺少主线');
+    if ((draft.protagonist_team ?? []).length < 2) issues.push('主角团至少 2 人');
+    if ((draft.invariant_rules ?? []).length < 3) issues.push('铁律至少 3 条');
+    if ((draft.protagonist_team ?? []).some((item) => !item.name?.trim())) issues.push('每位人物都要有姓名');
+    return issues;
+  };
+
+  /** 保存设定卡：已建卡时是普通编辑；未建卡时（模型失败后补齐）服务端会一并完成状态迁移。 */
+  const saveCanonEdit = async () => {
+    if (!bookId || !canonDraft) return;
+    const issues = canonIssues(canonDraft);
+    if (issues.length > 0) {
+      setCanonError(`还差：${issues.join('、')}`);
+      return;
+    }
+    setCanonSaving(true);
+    setCanonError('');
+    try {
+      const saved = await api.updateCanon(bookId, canonDraft as unknown as Record<string, unknown>);
+      setCanon(saved.canon as Canon);
+      setSalvage(null);
+      setCanonDraftOpen(false);
+      setFailure(null);
+      setPhase('canonPreview');
+      setStep(2);
+    } catch (caught) {
+      setCanonError(messageOf(caught, '保存失败，请稍后重试'));
+    } finally {
+      setCanonSaving(false);
     }
   };
 
@@ -468,17 +529,56 @@ export default function NewBook() {
                 </div>
                 <div>
                   <label className="mb-1.5 block text-[12.5px] text-ink-soft" htmlFor="genre">题材</label>
-                  <input
-                    id="genre"
-                    className="field"
-                    value={form.genre}
-                    maxLength={BOOK_LIMITS.genre.max}
-                    disabled={hasCanon}
-                    aria-invalid={Boolean(errors.genre)}
-                    aria-describedby={errors.genre ? 'genre-error' : undefined}
-                    onChange={(event) => update({ genre: event.target.value })}
-                    placeholder="都市校园·系统流"
-                  />
+                  {customGenre ? (
+                    <>
+                      <input
+                        id="genre"
+                        className="field"
+                        value={form.genre}
+                        maxLength={BOOK_LIMITS.genre.max}
+                        disabled={hasCanon}
+                        aria-invalid={Boolean(errors.genre)}
+                        aria-describedby={errors.genre ? 'genre-error' : undefined}
+                        onChange={(event) => update({ genre: event.target.value })}
+                        placeholder="自定义题材，例如：星际拓荒·种田"
+                      />
+                      <button
+                        type="button"
+                        disabled={hasCanon}
+                        onClick={() => setCustomGenre(false)}
+                        className="mt-1.5 text-[11.5px] text-teal-700 hover:underline disabled:opacity-50"
+                      >
+                        从预设里选
+                      </button>
+                    </>
+                  ) : (
+                    <div className="relative">
+                      <select
+                        id="genre"
+                        className="field appearance-none pr-9"
+                        value={form.genre}
+                        disabled={hasCanon}
+                        aria-invalid={Boolean(errors.genre)}
+                        aria-describedby={errors.genre ? 'genre-error' : undefined}
+                        onChange={(event) => {
+                          if (event.target.value === CUSTOM_GENRE) {
+                            setCustomGenre(true);
+                            return;
+                          }
+                          update({ genre: event.target.value });
+                        }}
+                      >
+                        {genreOptions(form.genre).map((item) => (
+                          <option key={item.value} value={item.value}>{item.value}</option>
+                        ))}
+                        <option value={CUSTOM_GENRE}>自定义…</option>
+                      </select>
+                      <ChevronDown size={15} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-ink-faint" />
+                    </div>
+                  )}
+                  <p className="mt-1.5 text-[11.5px] leading-relaxed text-ink-faint">
+                    {customGenre ? '自定义题材会作为【类型】写进生成提示词。' : genreHint(form.genre)}
+                  </p>
                   {errors.genre ? <p id="genre-error" className="mt-1 text-[11.5px] text-brick">{errors.genre}</p> : null}
                 </div>
               </div>
@@ -674,10 +774,28 @@ export default function NewBook() {
                   <p className="mt-4 text-[12px] leading-relaxed text-ink-faint">
                     这本书已保留为草稿，不会重复占用方案额度；如果 24 小时内不处理，系统会自动清理。
                   </p>
+                  {salvage ? (
+                    <p className="mt-3 rounded-lg border border-teal-600/20 bg-teal-600/[0.04] px-3 py-2 text-[12px] leading-relaxed text-ink-soft">
+                      模型这次的输出结构不完整，已保留成草稿。点「手动补齐人物」把它改好直接保存即可，不用再消耗一次模型调用。
+                    </p>
+                  ) : null}
                   <div className="mt-5 flex flex-wrap gap-2.5 border-t border-ink/8 pt-5">
+                    {salvage ? (
+                      <button
+                        onClick={() => openCanonEditor(salvage)}
+                        className="inline-flex h-10 items-center gap-2 rounded-xl bg-teal-600 px-4 text-[13.5px] font-medium text-white hover:bg-teal-500"
+                      >
+                        <Users size={14} /> 手动补齐人物
+                      </button>
+                    ) : null}
                     <button
                       onClick={() => { void retry(); }}
-                      className="inline-flex h-10 items-center gap-2 rounded-xl bg-teal-600 px-4 text-[13.5px] font-medium text-white hover:bg-teal-500"
+                      className={cn(
+                        'inline-flex h-10 items-center gap-2 rounded-xl px-4 text-[13.5px] font-medium',
+                        salvage
+                          ? 'border border-ink/12 bg-white text-ink hover:border-teal-500/40'
+                          : 'bg-teal-600 text-white hover:bg-teal-500',
+                      )}
                     >
                       <RotateCcw size={14} /> 重试生成
                     </button>
@@ -706,26 +824,93 @@ export default function NewBook() {
                       <p className="label">设定卡已建立</p>
                       <h2 className="mt-1.5 font-serif text-[22px]">{form.title}</h2>
                     </div>
-                    <span className="chip border-moss/25 bg-moss/10 text-moss"><Check size={12} /> 已锁定</span>
+                    <span className="chip border-moss/25 bg-moss/10 text-moss"><Check size={12} /> 已建立</span>
                   </div>
-                  <div className="mt-5 max-h-[520px] overflow-auto pr-1">
-                    <CanonPreview canon={canon} />
-                  </div>
+
+                  {canonDraftOpen && canonDraft ? (
+                    <div className="mt-5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Users size={15} className="text-teal-700" />
+                        <h3 className="text-[13px] font-medium">主角团</h3>
+                        <span className="text-[11px] text-ink-faint">模型已生成，可改设定、增删与调序</span>
+                      </div>
+                      <div className="mt-3">
+                        <CastEditor
+                          value={canonDraft.protagonist_team ?? []}
+                          onChange={(next) => setCanonDraft({ ...canonDraft, protagonist_team: next })}
+                          disabled={canonSaving}
+                        />
+                      </div>
+                      <label className="mt-4 block">
+                        <span className="mb-1 block text-[12.5px] text-ink-soft">不可违背的铁律（一行一条，至少 3 条）</span>
+                        <textarea
+                          className="field min-h-[96px] resize-y py-2 leading-relaxed"
+                          value={(canonDraft.invariant_rules ?? []).join('\n')}
+                          disabled={canonSaving}
+                          onChange={(event) => setCanonDraft({
+                            ...canonDraft,
+                            invariant_rules: event.target.value.split('\n').map((line) => line.trim()).filter(Boolean),
+                          })}
+                          placeholder={'能力的代价必须写清\n绝不能背叛同伴'}
+                        />
+                      </label>
+                      {canonError ? (
+                        <p role="alert" className="mt-3 rounded-lg border border-brick/25 bg-brick/[0.05] px-3 py-2 text-[12px] leading-relaxed text-brick">
+                          {canonError}
+                        </p>
+                      ) : null}
+                      <div className="mt-4 flex flex-wrap items-center gap-2.5">
+                        <button
+                          onClick={() => { void saveCanonEdit(); }}
+                          disabled={canonSaving}
+                          className="inline-flex h-10 items-center gap-2 rounded-xl bg-teal-600 px-4 text-[13.5px] font-medium text-white hover:bg-teal-500 disabled:opacity-60"
+                        >
+                          {canonSaving ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}
+                          {canonSaving ? '保存中' : '保存设定卡'}
+                        </button>
+                        <button
+                          onClick={closeCanonEditor}
+                          disabled={canonSaving}
+                          className="inline-flex h-10 items-center rounded-xl border border-ink/12 bg-white px-4 text-[13.5px] text-ink hover:border-teal-500/40 disabled:opacity-60"
+                        >
+                          取消
+                        </button>
+                        <p className="text-[11px] leading-relaxed text-ink-faint">
+                          保存后立即生效；已生成的章节不受影响，只作用于后续章节。
+                        </p>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="mt-5 max-h-[520px] overflow-auto pr-1">
+                      <CanonPreview canon={canon} />
+                    </div>
+                  )}
+
                   <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-ink/8 pt-5">
                     <div className="flex items-center gap-2">
                       <button
                         onClick={() => { setStep(1); setPhase('form'); }}
-                        className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-ink/12 bg-white px-3.5 text-[13px] text-ink-soft hover:border-teal-500/40"
+                        disabled={canonDraftOpen}
+                        className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-ink/12 bg-white px-3.5 text-[13px] text-ink-soft hover:border-teal-500/40 disabled:opacity-50"
                       >
                         <ArrowLeft size={14} /> 上一步
                       </button>
-                      <p className="max-w-[280px] text-[11.5px] leading-relaxed text-ink-faint">
-                        设定卡会注入每一章的写作与审稿，生成后只允许修改书名。
+                      {!canonDraftOpen ? (
+                        <button
+                          onClick={() => openCanonEditor(canon)}
+                          className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-ink/12 bg-white px-3.5 text-[13px] text-ink-soft hover:border-teal-500/40"
+                        >
+                          <Users size={14} /> 编辑人物
+                        </button>
+                      ) : null}
+                      <p className="max-w-[260px] text-[11.5px] leading-relaxed text-ink-faint">
+                        设定卡会注入每一章的写作与审稿；人物与铁律可随时修改。
                       </p>
                     </div>
                     <button
                       onClick={() => setStep(3)}
-                      className="inline-flex h-10 items-center gap-2 rounded-xl bg-teal-600 px-4 text-[13.5px] font-medium text-white hover:bg-teal-500"
+                      disabled={canonDraftOpen}
+                      className="inline-flex h-10 items-center gap-2 rounded-xl bg-teal-600 px-4 text-[13.5px] font-medium text-white hover:bg-teal-500 disabled:opacity-60"
                     >
                       下一步
                       <ArrowRight size={15} />

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, BarChart3, ChevronRight, Download, Loader2, Pencil, RefreshCw, Sparkles, Trash2 } from 'lucide-react';
+import { ArrowLeft, BarChart3, ChevronRight, Download, Loader2, Pencil, RefreshCw, Sparkles, Trash2, Users } from 'lucide-react';
 import { ApiError, api, downloadBookExport } from '../lib/api';
 import type { BookDetail, Canon, ChapterItem } from '../lib/types';
 import { PLATFORM_LABEL, cn, formatWords, percent, statusMeta, timeAgo } from '../lib/format';
@@ -8,6 +8,7 @@ import { useAuth } from '../hooks/useAuth';
 import { Modal } from '../components/ui/Modal';
 import { PageError, PageLoading } from '../components/ui/PageState';
 import { CanonPreview } from '../components/book/CanonPreview';
+import { CastEditor } from '../components/book/CastEditor';
 import { UpgradeDialog } from '../components/billing/UpgradeDialog';
 import { ProgressRing } from '../components/ui/ProgressRing';
 import { StatusChip } from '../components/ui/StatusChip';
@@ -717,6 +718,19 @@ export default function BookDetailPage() {
                 <div className="max-h-[34vh] overflow-auto pr-1">
                   <CanonPreview canon={canonParsed} />
                 </div>
+                <div>
+                  <div className="flex items-center gap-1.5 text-[12px] text-ink-soft">
+                    <Users size={13} className="text-teal-700" />
+                    主角团（可改名、改设定、增删与调序）
+                  </div>
+                  <div className="mt-2">
+                    <CastEditor
+                      value={canonParsed.protagonist_team ?? []}
+                      onChange={(next) => patchCanon((canon) => ({ ...canon, protagonist_team: next }))}
+                      disabled={savingCanon}
+                    />
+                  </div>
+                </div>
                 <label className="block text-[12px] text-ink-soft">
                   主线目标
                   <textarea
@@ -740,7 +754,7 @@ export default function BookDetailPage() {
                   />
                 </label>
                 <p className="text-[11.5px] leading-relaxed text-ink-faint">
-                  角色、世界观与反派等完整结构可在「JSON 高级」中编辑；保存后只影响后续生成。
+                  世界观与反派等完整结构可在「JSON 高级」中编辑；保存后只影响后续生成。
                 </p>
               </div>
             ) : (
