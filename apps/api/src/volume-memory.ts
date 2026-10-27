@@ -16,8 +16,8 @@
 import { buildVolumeSummaryPrompt } from '@novel/engine';
 import { apiKeyFor } from './api-key';
 import { config } from './config';
-import { exec, logEvent, many, now, one, uid } from './db';
-import { callLlm } from './llm';
+import { exec, logEvent, many, now, one, transaction, uid } from './db';
+import { callLlm, extractJson } from './llm';
 import { logger } from './logger';
 import { mockVolumeSummary } from './mock';
 
@@ -25,6 +25,76 @@ import { mockVolumeSummary } from './mock';
 export const MAX_VOLUME_SUMMARIES = 5;
 /** 注入的卷概要总字数上限，避免挤掉细纲与红线的注意力 */
 export const MAX_VOLUME_SUMMARY_CHARS = 2000;
+/** 注入的人物状态总字数上限 */
+export const MAX_CHARACTER_STATE_CHARS = 800;
+/** 人物状态的四个字段 → 注入时的中文标签 */
+const STATE_LABELS: Record<string, string> = {
+  status: '当前处境',
+  knows: '已知信息',
+  relations: '关系',
+  goals: '目标与阻力',
+};
+
+export interface CharacterStateRow {
+  character_id: string;
+  volume_index: number;
+  state_json: string;
+}
+
+export function listCharacterStates(bookId: string): CharacterStateRow[] {
+  return many<CharacterStateRow>(
+    `SELECT character_id, volume_index, state_json FROM character_states
+     WHERE book_id = ? ORDER BY character_id ASC, volume_index ASC`,
+    bookId,
+  );
+}
+
+/**
+ * 「差异注入」文本：每个角色取**最新**状态行，只输出与上一卷不同的字段。
+ *
+ * 为什么只注入差异：canon 段（canonSlim）已经占了 570+ 字符，如果每章再把人物档案整份
+ * 重复一遍，就会挤掉细纲与红线的注意力。只有"变了的部分"才是这一章真正需要的信息。
+ * 首次出现（没有上一卷）时输出全部字段；与上一卷完全相同则整条不注入。
+ * 没有任何状态记录时返回空串 —— 调用方据此不注入该段（存量书输出不变）。
+ */
+export function characterStatesText(bookId: string): string {
+  const rows = listCharacterStates(bookId);
+  if (!rows.length) return '';
+
+  // 按角色归并，保留最后两卷用于比对
+  const byCharacter = new Map<string, Array<{ volume: number; state: Record<string, unknown> }>>();
+  for (const row of rows) {
+    const state = JSON.parse(row.state_json) as Record<string, unknown>;
+    const list = byCharacter.get(row.character_id) ?? [];
+    list.push({ volume: row.volume_index, state });
+    byCharacter.set(row.character_id, list);
+  }
+
+  const lines: string[] = [];
+  let used = 0;
+  for (const characterId of [...byCharacter.keys()].sort()) {
+    const history = byCharacter.get(characterId)!;
+    const latest = history[history.length - 1].state;
+    const previous = history.length > 1 ? history[history.length - 2].state : null;
+    const name = String(latest.name ?? characterId);
+
+    const parts: string[] = [];
+    for (const [field, label] of Object.entries(STATE_LABELS)) {
+      const value = String(latest[field] ?? '').trim();
+      if (!value) continue;
+      // 与上一卷相同 → 不是"差异"，不注入
+      if (previous && String(previous[field] ?? '').trim() === value) continue;
+      parts.push(`${label}：${value}`);
+    }
+    if (!parts.length) continue;
+
+    const line = `${name}（${parts.join('；')}）`;
+    if (used + line.length > MAX_CHARACTER_STATE_CHARS) break;
+    lines.push(line);
+    used += line.length;
+  }
+  return lines.join('\n');
+}
 
 export interface VolumeSummaryRow {
   volume_index: number;
@@ -82,6 +152,10 @@ export async function compressVolume(
   if (!chapters.length) return false;
 
   const joined = chapters.map((row) => `ch${row.chapter_index}：${row.summary}`).join('\n');
+  // 演示模式需要人名来造人物状态；真实模型从摘要里自己读，不依赖这个
+  const canon = one<{ canon_json: string | null }>('SELECT canon_json FROM books WHERE id = ?', bookId);
+  const heroNames = ((JSON.parse(canon?.canon_json ?? '{}') as { protagonist_team?: Array<{ name?: string }> })
+    .protagonist_team ?? []).map((item) => String(item.name ?? '')).filter(Boolean);
   try {
     const result = await callLlm({
       userId,
@@ -89,23 +163,49 @@ export async function compressVolume(
       prompt: buildVolumeSummaryPrompt({ bookTitle, volumeIndex, chapterSummaries: joined }),
       temperature: 0.3,
       maxTokens: 800,
-      mock: () => mockVolumeSummary(volumeIndex, chapters),
+      json: true,
+      mock: () => mockVolumeSummary(volumeIndex, chapters, heroNames),
     });
-    const summary = result.content.trim();
+
+    // 结构化输出：散文概要 + 本卷发生变化的人物状态。
+    // 解析失败**降级**为「把原文当概要」（= P2a 行为）——人物状态是增强项，不该拖垮卷概要。
+    const parsed = extractJson<{ volume_summary?: unknown; character_states?: unknown }>(result.content);
+    const structured = parsed && typeof parsed.volume_summary === 'string' && parsed.volume_summary.trim()
+      ? parsed.volume_summary.trim()
+      : result.content.trim();
+    const states = Array.isArray(parsed?.character_states)
+      ? (parsed!.character_states as Array<Record<string, unknown>>).filter((item) => item && typeof item === 'object')
+      : [];
+
     // 空输出不写半成品：宁可没有卷概要，也不要往记忆里塞一条空记录
-    if (!summary) {
+    if (!structured) {
       logger.warn('volume_summary_empty', { bookId, volumeIndex });
       return false;
     }
-    exec(
-      `INSERT INTO volume_summaries (id, book_id, volume_index, summary, source, chars, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT (book_id, volume_index) DO NOTHING`,
-      uid(), bookId, volumeIndex, summary, apiKeyFor(userId) ? 'compressed' : 'mock',
-      summary.length, now(),
-    );
-    logEvent(userId, 'volume_summary_ready', { bookId, volumeIndex, chars: summary.length });
-    logger.info('volume_summary_ready', { bookId, volumeIndex, chars: summary.length });
+
+    // 概要与人状态一起落库：要么都成功，要么都不写（避免只剩半条记忆）
+    transaction(() => {
+      exec(
+        `INSERT INTO volume_summaries (id, book_id, volume_index, summary, source, chars, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (book_id, volume_index) DO NOTHING`,
+        uid(), bookId, volumeIndex, structured, apiKeyFor(userId) ? 'compressed' : 'mock',
+        structured.length, now(),
+      );
+      for (const state of states) {
+        const characterId = String(state.id ?? '').trim();
+        if (!characterId) continue;
+        exec(
+          `INSERT INTO character_states (id, book_id, character_id, volume_index, state_json, created_at)
+           VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT (book_id, character_id, volume_index) DO NOTHING`,
+          uid(), bookId, characterId, volumeIndex, JSON.stringify(state), now(),
+        );
+      }
+    });
+
+    logEvent(userId, 'volume_summary_ready', { bookId, volumeIndex, chars: structured.length, characterStates: states.length });
+    logger.info('volume_summary_ready', { bookId, volumeIndex, chars: structured.length, characterStates: states.length });
     return true;
   } catch (error) {
     // 长程记忆是增强项：失败只记录，不影响本卷结果与后续章节生成

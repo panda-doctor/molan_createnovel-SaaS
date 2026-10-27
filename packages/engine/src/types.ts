@@ -57,6 +57,8 @@ export interface ChapterPromptInput {
   styleBlock?: string;
   /** 已完成卷的卷级概要（跨卷长程记忆）；不传或为空时不注入该段 */
   volumeSummaries?: string;
+  /** 人物当前状态（只列与初始设定的差异）；不传或为空时不注入该段 */
+  characterStates?: string;
 }
 
 export interface ReviewPromptInput {
@@ -74,6 +76,8 @@ export interface ReviewPromptInput {
   redlineText: string;
   roleText: string;
   structText: string;
+  /** 人物当前状态；审稿据此判"信息链断裂"。不传或为空时不注入该段 */
+  characterStatesText?: string;
 }
 
 export interface GenerationVerdict {

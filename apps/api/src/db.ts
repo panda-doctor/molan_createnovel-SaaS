@@ -191,6 +191,17 @@ CREATE TABLE IF NOT EXISTS volume_summaries (
   UNIQUE(book_id, volume_index)
 );
 
+-- 人物状态时间线：逐卷一行，只记本卷实际发生变化的人物（从卷概要的结构化输出落库）
+CREATE TABLE IF NOT EXISTS character_states (
+  id TEXT PRIMARY KEY,
+  book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+  character_id TEXT NOT NULL,
+  volume_index INTEGER NOT NULL,
+  state_json TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE(book_id, character_id, volume_index)
+);
+
 CREATE TABLE IF NOT EXISTS events (
   id TEXT PRIMARY KEY,
   user_id TEXT,

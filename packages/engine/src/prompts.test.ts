@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
-  buildBlueprintPrompt, buildCanonPrompt, buildChapterPrompt, buildSummaryPrompt, buildVolumeSummaryPrompt,
+  buildBlueprintPrompt, buildCanonPrompt, buildChapterPrompt,
+  buildSummaryPrompt, buildVolumeSummaryPrompt,
 } from './prompts';
+import { buildReviewPrompt } from './review';
 import { DEFAULT_CANON_SKELETON, validateSegmentText } from './segments';
 
 const base = {
@@ -155,16 +157,52 @@ describe('buildChapterPrompt 的文风块', () => {
     // 空串与不传等价：调用方拿到空文本时可以直接传下去，不必额外判空
     expect(buildChapterPrompt({ ...chapterBase, volumeSummaries: '' })).toBe(withoutSummaries);
   });
+
+  it('人物当前状态：注入正文提示词；缺失时不留痕', () => {
+    const without = buildChapterPrompt(chapterBase);
+    expect(without).not.toContain('人物当前状态');
+
+    const withStates = buildChapterPrompt({ ...chapterBase, characterStates: '陈默（关系：与温柚决裂）' });
+    expect(withStates).toContain('【人物当前状态（仅列与初始设定的差异，以此为准）】陈默（关系：与温柚决裂）');
+    expect(withStates).not.toContain('\n\n\n');
+    expect(buildChapterPrompt({ ...chapterBase, characterStates: '' })).toBe(without);
+  });
 });
 
 describe('buildVolumeSummaryPrompt', () => {
-  it('带上卷号与各章摘要，并给出四段式压缩要求', () => {
+  it('要求结构化输出：散文概要 + 只列发生变化的人物状态', () => {
     const prompt = buildVolumeSummaryPrompt({
       bookTitle: '济世积分', volumeIndex: 2, chapterSummaries: 'ch6：新的阻力出现。\nch7：主角付出代价。',
     });
     expect(prompt).toContain('《济世积分》第2卷');
     expect(prompt).toContain('ch6：新的阻力出现。');
     expect(prompt).toContain('仍未回收的伏笔');
+    expect(prompt).toContain('volume_summary');
+    expect(prompt).toContain('character_states');
+    // 只列发生变化的人物：避免把静态设定重复抄一遍
+    expect(prompt).toContain('只列本卷**实际发生变化**的人物');
     expect(prompt).toContain('200-300 字');
+  });
+});
+
+describe('buildReviewPrompt 的人物状态段', () => {
+  const reviewBase = {
+    chapterIndex: 5, content: '正文', wordCount: 2, chapterTask: '任务',
+    outlineText: '细纲', canonText: '设定', castText: '人物', prevSummaries: '前情',
+    redlineText: '红线', roleText: '角色', structText: '结构',
+  };
+
+  it('不传人物状态时与改造前一致（无多余空行）', () => {
+    const prompt = buildReviewPrompt(reviewBase);
+    expect(prompt).not.toContain('人物当前状态');
+    expect(prompt).not.toContain('\n\n\n');
+    expect(buildReviewPrompt({ ...reviewBase, characterStatesText: '' })).toBe(prompt);
+  });
+
+  it('传入人物状态时注入，并说明它用于判信息链断裂', () => {
+    const prompt = buildReviewPrompt({ ...reviewBase, characterStatesText: '陈默（已知信息：账本存在）' });
+    expect(prompt).toContain('【人物当前状态（判断"人物说出了他此刻还不该知道的信息"→ P0 信息链断裂）】');
+    expect(prompt).toContain('陈默（已知信息：账本存在）');
+    expect(prompt).not.toContain('\n\n\n');
   });
 });

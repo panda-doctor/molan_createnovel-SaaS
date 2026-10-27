@@ -90,10 +90,15 @@ export function buildReviewPrompt(input: ReviewPromptInput): string {
     `【本章细纲】${input.outlineText}`,
     `【本章相关设定】${input.canonText}`,
     `【本章出场人物档案】${input.castText}`,
+    // 人物当前状态：让审稿能判"人物说出了他此刻还不该知道的信息"（信息链断裂）。
+    // filter(Boolean) 兜住空段，缺失时输出与改造前逐字一致。
+    input.characterStatesText
+      ? `【人物当前状态（判断"人物说出了他此刻还不该知道的信息"→ P0 信息链断裂）】${input.characterStatesText}`
+      : '',
     `【前文摘要（最近3章）】${input.prevSummaries}`,
     `【红线要求】${input.redlineText}`,
     input.structText,
-  ].join('\n\n');
+  ].filter(Boolean).join('\n\n');
 }
 
 /** 重写提示词：只改被指出的问题，不偏离细纲与红线，不改剧情骨架。 */

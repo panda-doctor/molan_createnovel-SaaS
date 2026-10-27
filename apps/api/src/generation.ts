@@ -30,7 +30,7 @@ import { logger } from './logger';
 import { composeChapter, mockBlueprint, mockCanon, mockReview, mockSummary } from './mock';
 import { castFromCanon } from './mock-cast';
 import { normalizeBookPolicies } from './book-policies';
-import { compressVolume, volumeSummariesText } from './volume-memory';
+import { characterStatesText, compressVolume, volumeSummariesText } from './volume-memory';
 import {
   platformBlockFor, promptOverrides, reviewRoleText, reviewStructText, segmentSnapshot, styleBlockFor,
 } from './prompt-store';
@@ -404,15 +404,18 @@ function memoryTraceOf(input: {
   castText: string;
   outlineText: string;
   redlineText: string;
+  characterStates: string;
 }): string {
   return JSON.stringify({
     volumeSummaries: input.volumeSummaries ? input.volumeSummaries.split('\n').length : 0,
     recentChapters: input.prevSummaries && input.prevSummaries !== '无' ? input.prevSummaries.split('\n').length : 0,
+    characterStates: input.characterStates ? input.characterStates.split('\n').length : 0,
     chars: {
       canon: input.canonText.length,
       cast: input.castText.length,
       previous: input.prevSummaries.length,
       volumeSummaries: input.volumeSummaries.length,
+      characterStates: input.characterStates.length,
       outline: input.outlineText.length,
       redline: input.redlineText.length,
     },
@@ -458,8 +461,11 @@ async function produceChapter(
   const castText = castFor(canon, chapterIndex, policies.cast);
   const redlineText = redlineFor(canon);
   const volumeText = volumeSummariesText(book.id);
+  // 人物当前状态（只含与上一卷不同的字段）：缺失时为空串，两处提示词都不产生该段
+  const statesText = characterStatesText(book.id);
   const memoryTrace = memoryTraceOf({
     volumeSummaries: volumeText, prevSummaries, canonText, castText, outlineText, redlineText,
+    characterStates: statesText,
   });
   const prompt = buildChapterPrompt({
     bookTitle: book.title,
@@ -477,6 +483,8 @@ async function produceChapter(
     styleBlock: styleBlockFor(book.style_preset),
     // 跨卷长程记忆：没有卷概要时为空串，提示词不产生该段（存量书输出不变）
     volumeSummaries: volumeText,
+    // 人物当前状态只列差异；没有状态记录时同样不产生该段
+    characterStates: statesText,
     targetWords,
   });
 
@@ -506,6 +514,7 @@ async function produceChapter(
         outlineText, canonText, castText,
         prevSummaries, redlineText,
         roleText: reviewRoleText(), structText: reviewStructText(),
+        characterStatesText: statesText,
       }),
       mock: () => JSON.stringify(mockReview()),
     });

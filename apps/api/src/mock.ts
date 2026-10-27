@@ -193,12 +193,13 @@ export function mockBlueprint(volumeIndex: number, start: number, count: number)
 }
 
 /**
- * 演示模式的卷级概要（确定性，无随机）：按章序抽取每条摘要的首句，
- * 拼成一段不超过 300 字的概要，形态与真实模型输出一致（一段、无标题）。
+ * 演示模式的卷级概要（确定性，无随机）：形态与真实模型的 JSON 输出一致——
+ * 一段散文概要 + 本卷发生变化的人物状态，让无 Key 时也能跑通结构化链路。
  */
 export function mockVolumeSummary(
   volumeIndex: number,
   chapters: Array<{ chapter_index: number; summary: string }>,
+  names: string[] = [],
 ): string {
   const parts: string[] = [];
   let used = 0;
@@ -211,7 +212,18 @@ export function mockVolumeSummary(
     used += piece.length;
   }
   const body = parts.join('；') || '本卷按主线推进';
-  return `第${volumeIndex}卷概要：${body}。主要人物的关系与处境在本卷内发生变化，仍有伏笔未回收。`;
+  const states = names.slice(0, 2).map((name, index) => ({
+    id: `C0${index + 1}`,
+    name,
+    status: `第${volumeIndex}卷结束时仍在校内，处境比开局更紧张`,
+    knows: `已确认第${volumeIndex}卷的关键线索，但未掌握幕后指使者`,
+    relations: index === 0 ? '与同伴建立了互信，与对手结怨' : '与主角的配合更默契',
+    goals: '查清产业链上游，同时避免暴露自己',
+  }));
+  return JSON.stringify({
+    volume_summary: `第${volumeIndex}卷概要：${body}。主要人物的关系与处境在本卷内发生变化，仍有伏笔未回收。`,
+    character_states: states,
+  });
 }
 
 export function mockReview() {

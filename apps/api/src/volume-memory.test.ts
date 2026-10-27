@@ -20,6 +20,7 @@ const BOOK_ID = 'b-p2a';
 
 function seedBook(): void {
   db.exec('DELETE FROM events');
+  db.exec('DELETE FROM character_states');
   db.exec('DELETE FROM volume_summaries');
   db.exec('DELETE FROM chapters');
   db.exec('DELETE FROM books');
@@ -141,5 +142,75 @@ describe('卷概要生成', () => {
     await mem.compressVolume(USER_ID, BOOK_ID, '长程记忆样书', 2);
     const row = db.one<{ n: number }>("SELECT COUNT(*) AS n FROM events WHERE name = 'volume_summary_ready'");
     expect(row?.n).toBe(1);
+  });
+});
+
+describe('人物状态（P2b：卷概要的结构化副产物）', () => {
+  function writeState(characterId: string, volumeIndex: number, state: Record<string, unknown>): void {
+    db.exec(
+      'INSERT INTO character_states (id, book_id, character_id, volume_index, state_json, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+      `${characterId}-v${volumeIndex}`, BOOK_ID, characterId, volumeIndex, JSON.stringify(state), new Date().toISOString(),
+    );
+  }
+
+  it('没有状态记录时注入文本为空串（提示词不产生该段）', () => {
+    expect(mem.characterStatesText(BOOK_ID)).toBe('');
+  });
+
+  it('首卷输出全部字段；与上一卷相同的字段不再重复注入（只注入差异）', () => {
+    writeState('C01', 1, {
+      id: 'C01', name: '陈默', status: '在校内被盯上', knows: '知道账本存在', relations: '与温柚互信', goals: '查上游',
+    });
+    const first = mem.characterStatesText(BOOK_ID);
+    expect(first).toContain('陈默（');
+    expect(first).toContain('当前处境：在校内被盯上');
+    expect(first).toContain('已知信息：知道账本存在');
+
+    // 第二卷只改了 relations，其余三个字段与上一卷相同
+    writeState('C01', 2, {
+      id: 'C01', name: '陈默', status: '在校内被盯上', knows: '知道账本存在', relations: '与温柚决裂', goals: '查上游',
+    });
+    const second = mem.characterStatesText(BOOK_ID);
+    expect(second).toContain('关系：与温柚决裂');
+    expect(second).not.toContain('当前处境');
+    expect(second).not.toContain('已知信息');
+    expect(second).not.toContain('目标与阻力');
+  });
+
+  it('与上一卷完全相同的角色整条不注入（省预算）', () => {
+    const same = { id: 'C02', name: '温柚', status: '旁观', knows: '无', relations: '同班', goals: '考试' };
+    writeState('C02', 1, same);
+    writeState('C02', 2, same);
+    expect(mem.characterStatesText(BOOK_ID)).toBe('');
+  });
+
+  it('总字数超上限时截断', () => {
+    for (let index = 1; index <= 6; index += 1) {
+      writeState(`C1${index}`, 1, {
+        id: `C1${index}`, name: `角色${index}`, status: 'x'.repeat(200), knows: 'y'.repeat(200),
+        relations: 'z'.repeat(200), goals: 'w'.repeat(200),
+      });
+    }
+    expect(mem.characterStatesText(BOOK_ID).length).toBeLessThanOrEqual(mem.MAX_CHARACTER_STATE_CHARS);
+  });
+
+  it('压缩卷概要时一并落库人物状态（同一次模型调用，零额外成本）', async () => {
+    db.exec(
+      'UPDATE books SET canon_json = ? WHERE id = ?',
+      JSON.stringify({ protagonist_team: [{ id: 'C01', name: '陈默' }, { id: 'C02', name: '温柚' }] }),
+      BOOK_ID,
+    );
+    addChapter(1, 1, '第1章：陈默拆穿了收费套路。');
+    addChapter(1, 2, '第2章：温柚拿到名单。');
+
+    expect(await mem.compressVolume(USER_ID, BOOK_ID, '长程记忆样书', 1)).toBe(true);
+
+    const states = mem.listCharacterStates(BOOK_ID);
+    expect(states).toHaveLength(2);
+    expect(states.map((row) => row.character_id).sort()).toEqual(['C01', 'C02']);
+    expect(states[0].volume_index).toBe(1);
+    // 概要与人状态同时可用
+    expect(mem.volumeSummariesText(BOOK_ID)).toContain('第1卷概要');
+    expect(mem.characterStatesText(BOOK_ID)).toContain('陈默（');
   });
 });

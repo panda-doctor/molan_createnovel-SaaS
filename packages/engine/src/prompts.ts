@@ -22,6 +22,10 @@ export function buildChapterPrompt(input: ChapterPromptInput): string {
     platform,
     `【全书设定（精简，必须遵守）】${input.canonText}`,
     `【本章出场人物·完整档案（性格/说话方式/关系/背景必须严格贴合，不得写成类型模板）】${input.castText}`,
+    // 人物当前状态只列"与初始设定的差异"，避免与 canon 段重复占预算；缺失时不留痕
+    input.characterStates
+      ? `【人物当前状态（仅列与初始设定的差异，以此为准）】${input.characterStates}`
+      : '',
     // 跨卷长程记忆：没有卷摘要时渲染为空串，被 filter(Boolean) 去掉，输出与改造前逐字一致
     input.volumeSummaries
       ? `【已完成卷的概要（更早的剧情，禁止与之矛盾或重演）】${input.volumeSummaries}`
@@ -118,8 +122,11 @@ export function buildSummaryPrompt(chapterText: string, overrides?: PromptOverri
 }
 
 /**
- * 卷级概要提示词：把该卷各章摘要压缩成一段，供后续卷做长程记忆。
- * 这是「跨卷防重演」的关键——原先的记忆窗口只有最近 3 章，跨卷重演没有任何机制保障。
+ * 卷级概要提示词：把该卷各章摘要压缩成「散文概要 + 人物状态」的结构化输出。
+ *
+ * 为什么要结构化：状态表如果单独再调一次模型，就是同一事实两个来源（迟早漂移）+ 翻倍成本。
+ * 让它在同一次调用里产出，既零额外成本，又保证概要与人物的状态描述互相一致。
+ * character_states 只列**本卷实际发生变化**的人物，避免把静态设定重复抄一遍。
  */
 export function buildVolumeSummaryPrompt(args: {
   bookTitle: string;
@@ -128,8 +135,10 @@ export function buildVolumeSummaryPrompt(args: {
 }): string {
   const { bookTitle, volumeIndex, chapterSummaries } = args;
   return [
-    `下面是《${bookTitle}》第${volumeIndex}卷各章的摘要。请压缩成一段卷级概要，供后续卷作为长程记忆使用。`,
-    '要求：1) 客观陈述，不评价不抒情；2) 写清本卷主线推进到哪一步、关键转折是什么；3) 记录主要人物的状态变化（关系、处境、已知信息）；4) 列出仍未回收的伏笔；5) 200-300 字，只输出这一段，不要标题与编号。',
+    `下面是《${bookTitle}》第${volumeIndex}卷各章的摘要。请输出一段卷级概要 + 本卷人物状态，供后续卷作为长程记忆使用。`,
+    '卷级概要要求：1) 客观陈述，不评价不抒情；2) 写清本卷主线推进到哪一步、关键转折是什么；3) 列出仍未回收的伏笔；4) 200-300 字。',
+    '人物状态要求：只列本卷**实际发生变化**的人物（没有变化的人物不要出现）；每人四个字段各自一句话，写"此刻"的状态而不是人物简介。',
+    '严格只输出 JSON，不要解释或代码块：{"volume_summary":"卷级概要","character_states":[{"id":"C01","name":"姓名","status":"当前处境","knows":"此刻已知的关键信息","relations":"关系的当前状态","goals":"当前目标与阻力"}]}',
     `【第${volumeIndex}卷各章摘要】\n${chapterSummaries}`,
   ].join('\n\n');
 }
