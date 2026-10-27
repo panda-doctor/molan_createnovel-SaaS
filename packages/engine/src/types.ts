@@ -55,6 +55,8 @@ export interface ChapterPromptInput {
   platformBlock?: string;
   /** 文风预设块（见 style.ts）；不传则用 DEFAULT_STYLE_BLOCK */
   styleBlock?: string;
+  /** 已完成卷的卷级概要（跨卷长程记忆）；不传或为空时不注入该段 */
+  volumeSummaries?: string;
 }
 
 export interface ReviewPromptInput {

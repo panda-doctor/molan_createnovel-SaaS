@@ -179,6 +179,18 @@ CREATE TABLE IF NOT EXISTS prompt_segments (
   UNIQUE(key, version)
 );
 
+-- 卷级概要：跨卷长程记忆，每卷一条（供后续卷注入，防跨卷重演）
+CREATE TABLE IF NOT EXISTS volume_summaries (
+  id TEXT PRIMARY KEY,
+  book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+  volume_index INTEGER NOT NULL,
+  summary TEXT NOT NULL,
+  source TEXT NOT NULL DEFAULT 'compressed',
+  chars INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  UNIQUE(book_id, volume_index)
+);
+
 CREATE TABLE IF NOT EXISTS events (
   id TEXT PRIMARY KEY,
   user_id TEXT,

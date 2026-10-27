@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  buildBlueprintPrompt, buildCanonPrompt, buildChapterPrompt, buildSummaryPrompt,
+  buildBlueprintPrompt, buildCanonPrompt, buildChapterPrompt, buildSummaryPrompt, buildVolumeSummaryPrompt,
 } from './prompts';
 import { DEFAULT_CANON_SKELETON, validateSegmentText } from './segments';
 
@@ -141,5 +141,30 @@ describe('buildChapterPrompt 的文风块', () => {
     const custom = buildChapterPrompt({ ...chapterBase, styleBlock: '【风格基准·测试】只有这一行' });
     expect(custom).toContain('【风格基准·测试】只有这一行');
     expect(custom).not.toContain('签约级男频/女频通用');
+  });
+
+  it('卷级概要：有则注入，无则完全不留痕（含不留空行）', () => {
+    const withoutSummaries = buildChapterPrompt(chapterBase);
+    expect(withoutSummaries).not.toContain('已完成卷的概要');
+    expect(withoutSummaries).not.toContain('\n\n\n');
+
+    const withSummaries = buildChapterPrompt({ ...chapterBase, volumeSummaries: '第1卷：主角拿到账本。' });
+    expect(withSummaries).toContain('【已完成卷的概要（更早的剧情，禁止与之矛盾或重演）】第1卷：主角拿到账本。');
+    expect(withSummaries).not.toContain('\n\n\n');
+
+    // 空串与不传等价：调用方拿到空文本时可以直接传下去，不必额外判空
+    expect(buildChapterPrompt({ ...chapterBase, volumeSummaries: '' })).toBe(withoutSummaries);
+  });
+});
+
+describe('buildVolumeSummaryPrompt', () => {
+  it('带上卷号与各章摘要，并给出四段式压缩要求', () => {
+    const prompt = buildVolumeSummaryPrompt({
+      bookTitle: '济世积分', volumeIndex: 2, chapterSummaries: 'ch6：新的阻力出现。\nch7：主角付出代价。',
+    });
+    expect(prompt).toContain('《济世积分》第2卷');
+    expect(prompt).toContain('ch6：新的阻力出现。');
+    expect(prompt).toContain('仍未回收的伏笔');
+    expect(prompt).toContain('200-300 字');
   });
 });

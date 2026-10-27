@@ -30,6 +30,7 @@ import { logger } from './logger';
 import { composeChapter, mockBlueprint, mockCanon, mockReview, mockSummary } from './mock';
 import { castFromCanon } from './mock-cast';
 import { normalizeBookPolicies } from './book-policies';
+import { compressVolume, volumeSummariesText } from './volume-memory';
 import {
   platformBlockFor, promptOverrides, reviewRoleText, reviewStructText, segmentSnapshot, styleBlockFor,
 } from './prompt-store';
@@ -302,6 +303,12 @@ async function runVolumeJob(jobId: string, chapterIndexes: number[]): Promise<vo
     stage: '完成',
     message: failed ? `本卷完成：${completed} 章，失败 ${failed} 章` : `本卷完成：${completed} 章`,
   });
+
+  // 整卷写完后压缩出卷级概要，供后续卷做长程记忆（跨卷防重演）。
+  // 刻意放在收尾之后且捕获全部异常：长程记忆是增强项，失败不能让本卷白跑。
+  if (failed < completed) {
+    await compressVolume(job.user_id, book.id, book.title, job.volume_index).catch(() => false);
+  }
   exec(
     'INSERT INTO notifications (id, user_id, kind, title, body, link, read, created_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?)',
     uid(), job.user_id, 'job', '本卷生成完成', `《${book.title}》第${job.volume_index}卷，共 ${completed} 章`,
@@ -433,6 +440,8 @@ async function produceChapter(
     platformBlock: platformBlockFor(book.platform),
     // 文风预设：未知/为空时回落到默认块；有覆盖时优先用覆盖文本（历史书行为不变）
     styleBlock: styleBlockFor(book.style_preset),
+    // 跨卷长程记忆：没有卷概要时为空串，提示词不产生该段（存量书输出不变）
+    volumeSummaries: volumeSummariesText(book.id),
     targetWords,
   });
 

@@ -192,6 +192,28 @@ export function mockBlueprint(volumeIndex: number, start: number, count: number)
   return { title: `第${volumeIndex}卷 暗流`, theme: '从个人困境走向组织对抗', chapters, volume_cliffhanger: '关键证人突然失联' };
 }
 
+/**
+ * 演示模式的卷级概要（确定性，无随机）：按章序抽取每条摘要的首句，
+ * 拼成一段不超过 300 字的概要，形态与真实模型输出一致（一段、无标题）。
+ */
+export function mockVolumeSummary(
+  volumeIndex: number,
+  chapters: Array<{ chapter_index: number; summary: string }>,
+): string {
+  const parts: string[] = [];
+  let used = 0;
+  for (const row of chapters) {
+    const first = (row.summary ?? '').split(/[。；\n]/)[0]?.trim() ?? '';
+    if (!first) continue;
+    const piece = `第${row.chapter_index}章${first}`;
+    if (used + piece.length > 260) break;
+    parts.push(piece);
+    used += piece.length;
+  }
+  const body = parts.join('；') || '本卷按主线推进';
+  return `第${volumeIndex}卷概要：${body}。主要人物的关系与处境在本卷内发生变化，仍有伏笔未回收。`;
+}
+
 export function mockReview() {
   return {
     verdict: 'pass',
