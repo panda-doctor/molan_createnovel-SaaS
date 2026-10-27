@@ -17,6 +17,12 @@ export const config = {
   isProd: process.env.NODE_ENV === 'production',
   /** canon 默认走异步任务；设为 0 可回退到同步生成 */
   canonAsync: process.env.CANON_ASYNC !== '0',
+  /**
+   * 同时运行的任务数上限（1-8，默认 2）。
+   * 改造前是「入队即执行、无上限」，工作室档 6 本书会同时跑 6 个卷任务，
+   * 共用同一把 DeepSeek Key 很容易撞上自己的限流。
+   */
+  maxConcurrentJobs: Number(process.env.MAX_CONCURRENT_JOBS ?? 2),
   /** 草稿清理首日建议只观察不删除：DRAFT_CLEANUP_DRY_RUN=1 */
   draftCleanupDryRun: process.env.DRAFT_CLEANUP_DRY_RUN === '1' || process.env.DRAFT_CLEANUP_DRY_RUN === 'true',
   /** 内容审核：aliyun（需 AccessKey）| keyword | off */

@@ -31,6 +31,7 @@ import { composeChapter, mockBlueprint, mockCanon, mockReview, mockSummary } fro
 import { castFromCanon } from './mock-cast';
 import { normalizeBookPolicies } from './book-policies';
 import { characterStatesText, compressVolume, volumeSummariesText } from './volume-memory';
+import { enqueueJob, planRank } from './job-queue';
 import {
   platformBlockFor, promptOverrides, reviewRoleText, reviewStructText, segmentSnapshot, styleBlockFor,
 } from './prompt-store';
@@ -164,13 +165,15 @@ export function enqueueVolume(
     id, userId, bookId, volumeIndex, chapterIndexes.length, now(), now(),
   );
   reserveNew(userId, bookId, chapterIndexes, id);
-  setImmediate(() => {
-    void runVolumeJob(id, chapterIndexes).catch((error) => {
-      logger.error('job_crashed', { jobId: id, message: (error as Error).message });
-      failJob(id, (error as Error).message);
-    });
-  });
+  // 交给调度器：全局并发上限 + 按方案优先（工作室 > 创作者 > 试用），不再入队即执行
+  enqueueJob(id, planOfUser(userId), () => runVolumeJob(id, chapterIndexes));
   return id;
+}
+
+/** 任务优先级取用户当前方案；查不到用户时按最低优先级处理（不阻塞、不报错）。 */
+function planOfUser(userId: string): number {
+  const row = one<{ plan: string }>('SELECT plan FROM users WHERE id = ?', userId);
+  return planRank(row?.plan);
 }
 
 /**
@@ -195,12 +198,7 @@ export function enqueueChapter(
   if (kind === 'new') reserveNew(userId, bookId, [chapterIndex], id);
   else reserveRegen(userId, bookId, chapterIndex, id);
 
-  setImmediate(() => {
-    void runChapterJob(id, kind).catch((error) => {
-      logger.error('chapter_job_crashed', { jobId: id, message: (error as Error).message });
-      failJob(id, (error as Error).message, chapterIndex, isModerationBlocked(error) ? 'moderation_blocked' : null);
-    });
-  });
+  enqueueJob(id, planOfUser(userId), () => runChapterJob(id, kind));
   return id;
 }
 
@@ -634,20 +632,53 @@ export async function regenerateChapter(
 }
 
 /**
- * 服务重启后清理"僵尸任务"：章节是否已落库才是唯一进度事实源。
- * queued 也要收敛：进程退出时还没轮到执行的任务不会有人再消费。
+ * 服务重启后的收敛：**能续跑的续跑，不能的才判失败**。
+ *
+ * 剩余工作的唯一事实源是 `generation_logs` 里状态仍为 reserved 的记录：
+ * 已完成的章节被标为 done，天然被排除，所以卷任务能从断点续跑（章节写入本身是幂等的）。
+ * 改造前这里把 queued/running 一律判为 interrupted，用户必须手动重触发。
  */
 export function recoverStaleJobs(): void {
   const message = '服务重启中断，可重新触发（已生成章节会自动跳过）';
-  const stale = many<{ id: string }>("SELECT id FROM jobs WHERE status IN ('queued', 'running')");
+  const stale = many<{ id: string; user_id: string; type: string }>(
+    "SELECT id, user_id, type FROM jobs WHERE status IN ('queued', 'running')",
+  );
+  let resumed = 0;
+  let failed = 0;
+
   for (const job of stale) {
-    appendJobFailure(job.id, null, message);
-    markJobLogs(job.id, 'failed');
-    exec(
-      "UPDATE jobs SET status = 'failed', error = ?, error_code = 'interrupted', stage = '失败', updated_at = ? WHERE id = ?",
-      message, now(), job.id,
-    );
+    const remaining = many<{ chapter_index: number | null; kind: string }>(
+      "SELECT chapter_index, kind FROM generation_logs WHERE job_id = ? AND status = 'reserved' ORDER BY chapter_index ASC",
+      job.id,
+    ).filter((row) => row.chapter_index !== null);
+
+    if (remaining.length === 0) {
+      // 没有剩余工作（或该任务类型没有预留记录）→ 保持原有语义，收敛为失败并释放额度
+      appendJobFailure(job.id, null, message);
+      markJobLogs(job.id, 'failed');
+      exec(
+        "UPDATE jobs SET status = 'failed', error = ?, error_code = 'interrupted', stage = '失败', updated_at = ? WHERE id = ?",
+        message, now(), job.id,
+      );
+      failed += 1;
+      continue;
+    }
+
+    const priority = planOfUser(job.user_id);
+    if (job.type === 'volume') {
+      const indexes = remaining.map((row) => row.chapter_index as number);
+      updateJob(job.id, {
+        status: 'queued', total: indexes.length, completed: 0, failed: 0, stage: '排队中（重启后续跑）',
+      });
+      enqueueJob(job.id, priority, () => runVolumeJob(job.id, indexes));
+    } else {
+      const kind = remaining[0].kind === 'regen' ? 'regen' : 'new';
+      updateJob(job.id, { status: 'queued', stage: '排队中（重启后续跑）' });
+      enqueueJob(job.id, priority, () => runChapterJob(job.id, kind));
+    }
+    resumed += 1;
   }
-  if (stale.length) logger.warn('stale_jobs_recovered', { count: stale.length });
+
+  if (stale.length) logger.warn('stale_jobs_recovered', { total: stale.length, resumed, failed });
 }
 
