@@ -1,4 +1,4 @@
-export type ModerationScene = 'book_input' | 'canon_output' | 'chapter_output' | 'rewrite_output';
+export type ModerationScene = 'book_input' | 'canon_output' | 'chapter_output' | 'rewrite_output' | 'prompt_override';
 
 export type ModerationDecision = 'pass' | 'review' | 'block';
 

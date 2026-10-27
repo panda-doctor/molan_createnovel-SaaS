@@ -5,6 +5,7 @@ import { callLlm } from './llm';
 import { logger } from './logger';
 import { mockSummary } from './mock';
 import { castFromCanon } from './mock-cast';
+import { promptOverrides } from './prompt-store';
 
 interface SummaryRow {
   id: string;
@@ -40,7 +41,7 @@ export async function refreshChapterSummary(chapterId: string, jobId?: string): 
     maxTokens: 800,
     jobId,
     chapterIndex: row.chapter_index,
-    prompt: buildSummaryPrompt(row.content),
+    prompt: buildSummaryPrompt(row.content, promptOverrides()),
     mock: () => mockSummary(row.content, row.chapter_index, castFromCanon(parseJson(row.canon_json, null), row.topic)),
   });
 

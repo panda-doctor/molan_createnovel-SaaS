@@ -9,15 +9,11 @@ import {
   buildRewritePrompt,
   buildSummaryPrompt,
   decide,
-  DEFAULT_REVIEW_ROLE,
-  DEFAULT_REVIEW_STRUCT,
   formatIssues,
   parseReview,
   parseSummary,
   pickCast,
-  PLATFORM_BLOCKS,
   runQc,
-  resolveStyleBlock,
   type QcReport,
   type ReviewReport,
 } from '@novel/engine';
@@ -33,6 +29,9 @@ import { callLlm, extractJson } from './llm';
 import { logger } from './logger';
 import { composeChapter, mockBlueprint, mockCanon, mockReview, mockSummary } from './mock';
 import { castFromCanon } from './mock-cast';
+import {
+  platformBlockFor, promptOverrides, reviewRoleText, reviewStructText, segmentSnapshot, styleBlockFor,
+} from './prompt-store';
 
 // 保持既有 import 路径可用（chapters.ts 等仍从 generation 取 apiKeyFor）
 export { apiKeyFor } from './api-key';
@@ -100,6 +99,7 @@ export async function ensureVolume(userId: string, book: BookRow, volumeIndex: n
     mainLineGoal: String(mainLine.overall_goal ?? book.topic),
     stageText: JSON.stringify(mainLine.stages ?? []),
     ledgerText: ledgerFor(canon),
+    overrides: promptOverrides(),
   });
 
   const result = await callLlm({
@@ -376,6 +376,9 @@ interface ChapterDraft {
   rounds: number;
   status: 'generated' | 'needs_review';
   mock: boolean;
+  /** 本章使用的提示词段指纹与版本（S7 追溯） */
+  promptHash: string;
+  promptVersions: string;
 }
 
 /**
@@ -394,6 +397,9 @@ async function produceChapter(
 
   // 人工改稿后摘要可能落后于正文：先补齐近 3 章里标记为 stale 的记忆，再拼提示词
   await refreshStaleWindow(book.id, chapterIndex, jobId);
+
+  // 本章实际使用的提示词段版本快照（S7）：随章节落库，便于追溯与分组对比
+  const promptSnapshot = segmentSnapshot();
 
   const prev = many<{ summary: string; chapter_index: number }>(
     'SELECT summary, chapter_index FROM chapters WHERE book_id = ? AND chapter_index < ? ORDER BY chapter_index DESC LIMIT 3',
@@ -415,9 +421,9 @@ async function produceChapter(
     outlineText,
     redlineText: redlineFor(canon),
     ledgerText: ledgerFor(canon),
-    platformBlock: PLATFORM_BLOCKS[book.platform] ?? PLATFORM_BLOCKS.generic,
-    // 文风预设：未知/为空时 resolveStyleBlock 回落到默认块，历史书行为不变
-    styleBlock: resolveStyleBlock(book.style_preset),
+    platformBlock: platformBlockFor(book.platform),
+    // 文风预设：未知/为空时回落到默认块；有覆盖时优先用覆盖文本（历史书行为不变）
+    styleBlock: styleBlockFor(book.style_preset),
     targetWords,
   });
 
@@ -446,7 +452,7 @@ async function produceChapter(
         volDoneEvents: prevSummaries,
         outlineText, canonText: canonSlim(canon), castText: castFor(canon, chapterIndex),
         prevSummaries, redlineText: redlineFor(canon),
-        roleText: DEFAULT_REVIEW_ROLE, structText: DEFAULT_REVIEW_STRUCT,
+        roleText: reviewRoleText(), structText: reviewStructText(),
       }),
       mock: () => JSON.stringify(mockReview()),
     });
@@ -474,7 +480,7 @@ async function produceChapter(
 
   const summaryResult = await callLlm({
     userId, apiKey: key, model: 'deepseek-chat', temperature: 0.3, maxTokens: 800, jobId, chapterIndex,
-    prompt: buildSummaryPrompt(text),
+    prompt: buildSummaryPrompt(text, promptOverrides()),
     mock: () => mockSummary(text, chapterIndex, demoCast),
   });
 
@@ -489,6 +495,8 @@ async function produceChapter(
     rounds,
     status: pass ? 'generated' : 'needs_review',
     mock: Boolean(usedMock[0]),
+    promptHash: promptSnapshot.hash,
+    promptVersions: JSON.stringify(promptSnapshot.versions),
   };
 }
 
@@ -500,13 +508,14 @@ async function generateChapter(
   const aiModel = draft.mock ? 'demo' : config.llmModel;
   exec(
     `INSERT INTO chapters (id, book_id, volume_index, chapter_index, title, content, word_count, summary, status,
-      qc_json, review_json, metrics_json, rounds, human_edited, ai_generated, ai_label_version, ai_model, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1, ?, ?, ?, ?)
+      qc_json, review_json, metrics_json, rounds, human_edited, ai_generated, ai_label_version, ai_model,
+      prompt_hash, prompt_versions_json, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (book_id, chapter_index) DO NOTHING`,
     uid(), book.id, volume.volume_index, chapterIndex,
     draft.title, draft.text, draft.qc.wordCount, draft.summary, draft.status,
     JSON.stringify(draft.qc), JSON.stringify(draft.review ?? {}), JSON.stringify(draft.metrics),
-    draft.rounds, AI_LABEL_VERSION, aiModel, now(), now(),
+    draft.rounds, AI_LABEL_VERSION, aiModel, draft.promptHash, draft.promptVersions, now(), now(),
   );
 
   const saved = one<{ id: string }>('SELECT id FROM chapters WHERE book_id = ? AND chapter_index = ?', book.id, chapterIndex);
@@ -542,11 +551,12 @@ export async function regenerateChapter(
     `UPDATE chapters SET title = ?, content = ?, word_count = ?, summary = ?, status = ?,
       qc_json = ?, review_json = ?, metrics_json = ?, rounds = ?, human_edited = 0,
       ai_generated = 1, ai_label_version = ?, ai_model = ?,
+      prompt_hash = ?, prompt_versions_json = ?,
       summary_stale = 0, updated_at = ?
      WHERE id = ?`,
     draft.title, draft.text, draft.qc.wordCount, draft.summary, draft.status,
     JSON.stringify(draft.qc), JSON.stringify(draft.review ?? {}), JSON.stringify(draft.metrics),
-    draft.rounds, AI_LABEL_VERSION, aiModel, now(), existing.id,
+    draft.rounds, AI_LABEL_VERSION, aiModel, draft.promptHash, draft.promptVersions, now(), existing.id,
   );
   markChapterAi(jobId, chapterIndex, aiModel);
 

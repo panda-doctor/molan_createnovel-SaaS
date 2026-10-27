@@ -13,6 +13,7 @@ import { callLlm, extractJson } from '../llm';
 import { config } from '../config';
 import { mockCanon } from '../mock';
 import { asyncHandler } from '../http';
+import { promptOverrides } from '../prompt-store';
 import { limitsFor, planOf, trialBlock, trialState } from '../plans';
 import { quotaFor } from '../quotas';
 
@@ -591,6 +592,7 @@ booksRouter.post('/:id/plan', asyncHandler(async (req, res) => {
     volumeSize: book.volume_size,
     wordsPerChapter: book.words_per_chapter,
     orientation,
+    overrides: promptOverrides(),
   });
 
   const result = await callLlm({

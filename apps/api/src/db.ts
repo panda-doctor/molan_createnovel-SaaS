@@ -164,6 +164,21 @@ CREATE TABLE IF NOT EXISTS llm_calls (
   created_at TEXT NOT NULL
 );
 
+-- 可覆盖的提示词文本段：只追加不修改，回滚 = 切 is_active（见 apps/api/src/prompt-store.ts）
+CREATE TABLE IF NOT EXISTS prompt_segments (
+  id TEXT PRIMARY KEY,
+  key TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  body_cipher TEXT NOT NULL,
+  body_sha256 TEXT NOT NULL,
+  chars INTEGER NOT NULL,
+  note TEXT NOT NULL DEFAULT '',
+  actor TEXT NOT NULL DEFAULT '',
+  is_active INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  UNIQUE(key, version)
+);
+
 CREATE TABLE IF NOT EXISTS events (
   id TEXT PRIMARY KEY,
   user_id TEXT,
@@ -464,8 +479,23 @@ try {
   /* 列已存在 */
 }
 
+// 轻量迁移：提示词段追溯（S7）——记录生成该章时各可覆盖段的激活版本与整体指纹
+try {
+  db.exec('ALTER TABLE chapters ADD COLUMN prompt_hash TEXT');
+} catch {
+  /* 列已存在 */
+}
+try {
+  db.exec('ALTER TABLE chapters ADD COLUMN prompt_versions_json TEXT');
+} catch {
+  /* 列已存在 */
+}
+
 // 手机号唯一：历史账号 phone 为 NULL，不参与唯一约束
 db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_phone ON users(phone) WHERE phone IS NOT NULL');
+
+// 每个提示词段同一时刻只能有一个激活版本（回滚 = 事务内切换 is_active）
+db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_prompt_segments_active ON prompt_segments(key) WHERE is_active = 1');
 
 // 建书幂等：client_token 由前端草稿生成，历史书为 NULL 不参与约束
 db.exec(`

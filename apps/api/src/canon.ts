@@ -5,6 +5,7 @@ import { callLlm, classifyLlmError, extractJson, type LlmFailureCode } from './l
 import { failJob, updateJob } from './generation';
 import { assertContentAllowed, isModerationBlocked } from './moderation';
 import { logger } from './logger';
+import { promptOverrides } from './prompt-store';
 import { mockCanon } from './mock';
 
 /**
@@ -189,6 +190,7 @@ export async function runCanonJob(jobId: string): Promise<void> {
       volumeSize: book.volume_size,
       wordsPerChapter: book.words_per_chapter,
       orientation,
+      overrides: promptOverrides(),
     });
 
     updateJob(jobId, { stage: '生成设定卡' });

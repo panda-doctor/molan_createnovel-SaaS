@@ -27,6 +27,7 @@
     "billing:reconcile": "node scripts/billing-reconcile.mjs",
     "db:metrics": "node scripts/db-metrics.mjs",
     "compliance:purge": "node scripts/compliance-purge.mjs",
+    "prompt": "tsx scripts/prompt.ts",
     "seed": "npm run seed -w @novel/api"
   },
   "engines": {
