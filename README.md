@@ -25,7 +25,7 @@ npm run dev          # API :8787 + Web :5173
 其他命令：
 
 ```bash
-npm test             # 单测 + API 集成测试（当前 157 例）
+npm test             # 单测 + API 集成测试（以实际输出为准，CI 每次推送都跑）
 npm run typecheck    # 三个 workspace 全量类型检查
 npm run build        # 构建 Web，API 会直接托管 dist
 npm run smoke        # 端到端冒烟：登录→保存→版本→回滚→导出→生成→幂等→SSE
@@ -100,7 +100,6 @@ novel-saas/
 ├── apps/web           # 落地页 / 书架 / 建书向导 / 三栏工作台 / 看板 / 设置
 ├── apps/api           # Express + node:sqlite，含认证、密钥托管、生成队列、SSE、导出
 ├── packages/engine    # 提示词 + 质量门 + 审稿判定 + 指标（纯函数，有测试）
-├── prisma/schema.prisma  # Postgres 模型（迁移暂缓，保留为设计参考，与 SQLite 表结构一致）
 ├── deploy/            # Dockerfile + compose + Caddyfile
 └── .github/workflows  # typecheck → test → 黄金集 → build
 ```
@@ -113,7 +112,7 @@ novel-saas/
 | --- | --- | --- |
 | `novel-volume-prod.js` 提示词与 QC | `packages/engine/src/{prompts,qc,review}.ts` | 逐条移植，参数化书名/题材/平台 |
 | `analyze_prose.py` 指标口径 | `packages/engine/src/metrics.ts` | 同口径重写，补充钩子判断 |
-| 飞书 5 张表 | `apps/api/src/db.ts` + `prisma/schema.prisma` | 关系化；`UNIQUE(book_id, chapter_index)` 取代"先查后写" |
+| 飞书 5 张表 | `apps/api/src/db.ts` | 关系化；`UNIQUE(book_id, chapter_index)` 取代"先查后写" |
 | MemMachine 前 3 章记忆 | `chapters.summary` + SQL 取最近 3 章 | 现有用法是纯 SQL，不需要向量库 |
 | n8n 工作流 | 不再作为对外引擎 | 仅保留为内部提示词实验台（许可与可维护性原因） |
 
@@ -123,7 +122,7 @@ novel-saas/
 
 1. **技术栈**：Web 端按交付环境使用 Vite + React 18（非 Next.js）；API 用 Express 而非 NestJS，减少启动与依赖成本，分层仍按 module/route 划分。
 2. **数据库**：开发与生产均为 `node:sqlite` 单文件，生产通过卷挂载持久化，备份用 `VACUUM INTO` 在线快照。Postgres 迁移已暂缓（`docs/postgres-migration.md`），schema 与 DataStore 抽象保留，出现多实例/高并发需求时再启用。
-3. **队列**：当前进程内串行队列（一本书同时只跑一卷），接口已按任务模型设计，Phase 2 可平移到 BullMQ + Redis（compose 已预留）。
+3. **队列**：进程内调度器（`apps/api/src/job-queue.ts`）——全局并发上限默认 2（`MAX_CONCURRENT_JOBS` 可配）、按方案优先（工作室 > 创作者 > 试用，同优先级 FIFO、不抢占运行中的任务）、服务重启后按 `generation_logs` 的 reserved 记录**续跑剩余章节**。仍是单进程实现：**多实例部署前必须外置**（BullMQ + Redis），`deploy/docker-compose.yml` **目前未预置** Redis。
 4. **幂等**：`ON CONFLICT (book_id, chapter_index) DO NOTHING` + 章号唯一约束，修复了旧流水线"写节点配 retryOnFail + 无 client_token"的双写风险。
 5. **演示模式**：无 Key 时返回固定演示稿并在 UI 明示，避免把假内容当成真实产出。
 6. **方案限额与支付**：`users.plan` 控制配额，**限额只有 `apps/api/src/plans.ts#PLAN_LIMITS` 一个事实源**（试用 1 本 / 每天 1 章 / 每卷 3 章；创作者 3 本 / 每本每天 4 章 / 每卷 18 章；工作室 6 本 / 每本每天 6 章 / 每卷 30 章），建书与建卷时服务端强制，应用内购买弹窗的权益文案由它派生。微信 Native 支付已接入：服务端价目表计价、回调验签 + 幂等履约、到期 3 天宽限后降级；未配置商户参数时降级为后台手动开通。
