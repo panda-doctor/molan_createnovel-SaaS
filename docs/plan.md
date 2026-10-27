@@ -1,8 +1,43 @@
 # 后端接口与数据/记忆存储评估
 
-> 进度更新：2026-10-26（第十轮）。降低跨书同质化：提示词要求人物具体到不可替换、生成时注入随机人设取向、文风预设可按书配置；并修掉演示模式「改了人名正文仍写陈默」的不一致。测试 272 例 / 38 文件全绿，typecheck 0 error，引擎离线回归无漂移。
+> 进度更新：2026-10-26（第十一轮）。提示词资产化 P0：把固定文本块改为**可覆盖段**（不改代码即可调整），并先建立"零覆盖时逐字一致"的 golden 护栏；新增运维 CLI（默认 dry-run）与章节级提示词追溯。测试 304 例 / 40 文件全绿，typecheck 0 error，引擎离线回归无漂移。
 
 结论先行：**核心创作闭环、边界能力、记忆一致性与商业化闭环均已补齐（55 个端点）**。后端剩余缺口只剩长程记忆（卷级摘要 / 角色状态表）；用户端已收口，剩余 3 项产品决策见第九章；工作室档承诺的「优先队列与批量导出」待排期。支付已接入微信 Native，未配置商户参数时仍可后台改 `users.plan` 手动开通。
+
+### 0.7 本轮变更（2026-10-26，提示词资产化 P0）
+
+**为什么做**：实测提示词里固定文本占比为 —— 设定卡 **92.7%**（2006/2164 字符）、卷蓝图 **65.1%**、单章正文 **21.0%**。人物跨书趋同的源头正是那张 92.7% 固定的设定卡提示词（JSON 骨架即诱导，模型低温照抄）；而改一次措辞要改代码 + 重新部署，且**无法回答"这章是用哪版提示词生成的"**（`llm_calls` 只存元数据）。本轮把提示词从"代码常量"变成"可版本化的资产"。
+
+**八条安全不变量**（本轮的验收标准）：
+
+| 编号 | 不变量 | 落实方式 |
+|---|---|---|
+| S1 | 零覆盖 ⇒ 与改造前**逐字一致** | `prompts.snapshot.test.ts` 用 golden 文件钉住 7 条提示词（含无取向/无 cast 的分支） |
+| S2 | 有覆盖但读不出 ⇒ **抛错并告警，绝不静默回落** | `PromptSegmentError`：解密失败或哈希不一致即失败，任务记 `prompt_segment_invalid` |
+| S3 | **质量口径不可覆盖** | 白名单只含 14 个"文本取向"段；`qc.*` 与 `decide()` 判定只存在于代码 |
+| S4 | 覆盖文本入库前必须过审 | CLI 写库前调 `assertContentAllowed(scene='prompt_override')` |
+| S5 | 覆盖文本**加密存储** + **不新增 HTTP 管理端点** | 复用 `crypto.ts` 的 AES-256-GCM 信封加密；全部操作走 CLI |
+| S6 | 段表**只追加不修改**，回滚 = 切 `is_active` | 部分唯一索引 `WHERE is_active = 1` + 单事务切换 |
+| S7 | 生成时落 `prompt_hash` + `prompt_versions_json` | `chapters` 两列，由 `segmentSnapshot()` 在生成前取快照 |
+| S8 | 覆盖系统不可用不影响既有生成路径 | 无覆盖时解析器返回代码默认值，与原路径同一分支 |
+
+**交付内容**：
+
+| 文件 | 作用 |
+|---|---|
+| `packages/engine/src/segments.ts` | 4 个可覆盖段的默认文本 + **占位符机制**（`{{totalVolumes}}` / `{{characterRoles}}`，未知占位符直接抛错）+ `validateSegmentText` |
+| `packages/engine/src/prompts.ts` | 四个构建器新增可选 `overrides`；`canon.skeleton` / `canon.requirements` / `blueprint.requirements` / `summary.spec` 可被替换 |
+| `packages/engine/src/fixtures/prompt-golden/*.txt` | 7 份逐字基线（失败时报出首个差异位置与上下文） |
+| `apps/api/src/prompt-store.ts` | 解析链（覆盖 → 代码默认）、60s 缓存、白名单、加密写入、回滚、校验、快照 |
+| `apps/api/src/db.ts` | `prompt_segments` 表 + 激活唯一索引 + `chapters` 两列追溯 |
+| `scripts/prompt.ts`（`npm run prompt`） | `keys / list / show / diff / set / rollback / verify`，默认 dry-run，`--apply` 才写 |
+
+**与方案的三处偏差（都是为了安全/可靠）**：
+1. `chapter.directives` **未做成可覆盖**——正文提示词固定部分仅 21% 且以质量与格式指令为主，改动收益低于风险；需要时再开。
+2. `llm_calls.prompt_hash` **未写**——需要把哈希穿透 `callLlm` 的 8 个调用点，收益低于侵入成本；追溯落在章节这一durable 载体上已经够用。
+3. CLI 用 **`.ts` + tsx** 而非 `.mjs`——需要复用信封加密与占位符校验；在脚本里重写一份加密逻辑属于安全债。
+
+**未做（后续阶段）**：P1 书级策略（`policies_json`：记忆窗口、群像配比、审稿尺度 + 书级"只能选预设"覆盖）；P2a 卷级摘要（长程记忆，跨卷防重演）；P2b 角色状态表；P3 A/B 对比脚本。
 
 ### 0.6 本轮变更（2026-10-26，降低跨书同质化 + 文风预设）
 
