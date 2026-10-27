@@ -202,6 +202,23 @@ CREATE TABLE IF NOT EXISTS character_states (
   UNIQUE(book_id, character_id, volume_index)
 );
 
+-- 提示词 A/B 评测记录：存可比变量 + 指标 + 可选样本（默认不存正文）
+CREATE TABLE IF NOT EXISTS prompt_eval_runs (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  book_id TEXT NOT NULL,
+  segment_key TEXT NOT NULL,
+  target TEXT NOT NULL DEFAULT 'canon',
+  baseline_json TEXT NOT NULL,
+  candidate_json TEXT NOT NULL,
+  variables_json TEXT NOT NULL,
+  metrics_json TEXT NOT NULL,
+  samples_json TEXT,
+  samples_kept INTEGER NOT NULL DEFAULT 0,
+  actor TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS events (
   id TEXT PRIMARY KEY,
   user_id TEXT,

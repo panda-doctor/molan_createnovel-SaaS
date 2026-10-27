@@ -28,6 +28,7 @@
     "db:metrics": "node scripts/db-metrics.mjs",
     "compliance:purge": "node scripts/compliance-purge.mjs",
     "prompt": "tsx scripts/prompt.ts",
+    "prompt:eval": "tsx scripts/prompt-eval.ts",
     "seed": "npm run seed -w @novel/api"
   },
   "engines": {
