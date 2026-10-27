@@ -28,9 +28,16 @@ try {
   process.exit(1);
 }
 
+/**
+ * 期望表清单。必须与 apps/api/src/db.ts 里的 CREATE TABLE 完全一致——
+ * db-tables.test.ts 会解析两个文件做断言，漏改任何一处都会让测试变红。
+ */
 const TABLES = [
   'users', 'api_keys', 'books', 'volumes', 'chapters', 'chapter_versions',
-  'jobs', 'notifications', 'llm_calls', 'events', 'feedback', 'leads', 'auth_tokens',
+  'jobs', 'notifications', 'llm_calls', 'prompt_segments', 'volume_summaries',
+  'character_states', 'prompt_eval_runs', 'events', 'feedback', 'orders',
+  'billing_events', 'mail_outbox', 'moderation_logs', 'leads', 'generation_logs',
+  'auth_tokens',
 ];
 
 const integrity = db.prepare('PRAGMA integrity_check').get();
