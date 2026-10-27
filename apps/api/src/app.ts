@@ -1,11 +1,11 @@
 import express from 'express';
 import cors from 'cors';
 import cookieParser from 'cookie-parser';
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, statfsSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { config } from './config';
-import { one } from './db';
+import { exec, one } from './db';
 import { requestIdOf, requestLogger } from './http';
 import { authRouter, meRouter } from './routes/auth';
 import { billingRouter } from './routes/billing';
@@ -25,6 +25,9 @@ import { captureException, initObservability, sentryStatus, setupSentryErrorHand
  * 把「装配」与「启动」拆开，集成测试才能在随机端口上起一个真实实例，
  * 而不必关心 8787 是否已被开发服务器占用。
  */
+/** 磁盘剩余低于该值就在健康检查里标 degraded（不判失败，便于提前干预） */
+const MIN_FREE_DISK_MB = 200;
+
 export function createApp(): express.Express {
   initObservability();
   const app = express();
@@ -47,9 +50,27 @@ export function createApp(): express.Express {
 
   app.get('/api/health', (_req, res) => {
     let dbOk = true;
+    let dbWriteOk = true;
+    let diskFreeMb: number | null = null;
     let jobsBacklog = 0;
     try {
       one('SELECT 1 AS ok');
+      // `SELECT 1` 是只读探测：文件系统只读或磁盘写满时它照样成功，
+      // 而这两类恰恰是最该被健康检查发现的故障。这里做一次**幂等的真实写入**
+      // （把 user_version 写回同值），失败即视为库不可写。
+      try {
+        const current = one<{ user_version: number }>('PRAGMA user_version')?.user_version ?? 0;
+        exec(`PRAGMA user_version = ${Number(current) || 0}`);
+      } catch {
+        dbWriteOk = false;
+      }
+      try {
+        // Node 18+ 的 statfs：拿数据库所在卷的剩余空间
+        const stats = statfsSync(dirname(config.dbPath));
+        diskFreeMb = Math.round((stats.bavail * stats.bsize) / (1024 * 1024));
+      } catch {
+        diskFreeMb = null; // 拿不到就不据此判失败，只在响应里如实标注
+      }
       jobsBacklog = one<{ n: number }>(
         "SELECT COUNT(*) AS n FROM jobs WHERE status IN ('queued','running')",
       )?.n ?? 0;
@@ -60,8 +81,12 @@ export function createApp(): express.Express {
     const sentry = sentryStatus();
     const mail = mailStatus();
     const outbox = outboxStats();
-    res.status(dbOk ? 200 : 503).json({
-      ok: dbOk,
+    // 健康分两级：库不可读/不可写 → 503（监控依赖状态码告警）；
+    // 磁盘剩余低于阈值 → 仍 200，但在 checks 里标 degraded，便于提前干预。
+    const healthy = dbOk && dbWriteOk;
+    const diskLow = diskFreeMb !== null && diskFreeMb < MIN_FREE_DISK_MB;
+    res.status(healthy ? 200 : 503).json({
+      ok: healthy,
       service: 'molan-api',
       version: '0.1.0',
       release: config.release,
@@ -69,6 +94,9 @@ export function createApp(): express.Express {
       time: new Date().toISOString(),
       checks: {
         db: dbOk ? 'ok' : 'error',
+        dbWrite: dbWriteOk ? 'ok' : 'error',
+        diskFreeMb,
+        disk: diskLow ? 'degraded' : 'ok',
         jobsBacklog,
         moderation: moderation.configured ? moderation.provider : 'degraded',
         sentry: sentry.initialized ? 'on' : sentry.configured ? 'configured' : 'off',
