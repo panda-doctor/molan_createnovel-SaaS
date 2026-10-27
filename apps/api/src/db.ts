@@ -491,6 +491,13 @@ try {
   /* 列已存在 */
 }
 
+// 轻量迁移：书级策略（记忆窗口 / 群像配比）；NULL 表示全部取默认值，行为与改造前一致
+try {
+  db.exec('ALTER TABLE books ADD COLUMN policies_json TEXT');
+} catch {
+  /* 列已存在 */
+}
+
 // 手机号唯一：历史账号 phone 为 NULL，不参与唯一约束
 db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_phone ON users(phone) WHERE phone IS NOT NULL');
 

@@ -29,6 +29,7 @@ import { callLlm, extractJson } from './llm';
 import { logger } from './logger';
 import { composeChapter, mockBlueprint, mockCanon, mockReview, mockSummary } from './mock';
 import { castFromCanon } from './mock-cast';
+import { normalizeBookPolicies } from './book-policies';
 import {
   platformBlockFor, promptOverrides, reviewRoleText, reviewStructText, segmentSnapshot, styleBlockFor,
 } from './prompt-store';
@@ -42,6 +43,7 @@ interface BookRow {
   id: string; user_id: string; title: string; genre: string; platform: string; topic: string;
   core_setting: string; total_chapters: number; volume_size: number; words_per_chapter: number;
   canon_json: string | null; volumes_json: string | null; style_preset: string | null;
+  policies_json: string | null;
 }
 interface VolumeRow { id: string; book_id: string; volume_index: number; title: string; theme: string; cliffhanger: string; chapter_plan: string; }
 
@@ -57,11 +59,12 @@ function canonSlim(canon: Record<string, unknown>): string {
   });
 }
 
-function castFor(canon: Record<string, unknown>, chapterIndex: number): string {
+function castFor(canon: Record<string, unknown>, chapterIndex: number, castPolicy?: unknown): string {
   const heroes = (canon.protagonist_team as Array<Record<string, unknown>> | undefined) ?? [];
   const villains = (canon.antagonist_profiles as Array<Record<string, unknown>> | undefined) ?? [];
-  // 注入前按定位排序（主角 → 配角 → 反派 → 路人），避免路人/反派占据每章必注入的席位
-  return JSON.stringify(pickCast(heroes, villains, chapterIndex));
+  // 注入前按定位排序（主角 → 配角 → 反派 → 路人），避免路人/反派占据每章必注入的席位；
+  // 配比（固定几人 / 轮换几人 / 几章换一次反派）由书级策略决定，默认值与历史硬编码一致
+  return JSON.stringify(pickCast(heroes, villains, chapterIndex, castPolicy as never));
 }
 
 function redlineFor(canon: Record<string, unknown>): string {
@@ -389,6 +392,8 @@ async function produceChapter(
   userId: string, book: BookRow, volume: VolumeRow, chapterIndex: number, chapterTask: string, jobId: string,
 ): Promise<ChapterDraft> {
   const canon = parseJson<Record<string, unknown>>(book.canon_json, {});
+  // 书级策略：未配置时全部取默认值，与改造前行为一致
+  const policies = normalizeBookPolicies(parseJson(book.policies_json, null));
   const wordsPerChapter = Math.min(Math.max(book.words_per_chapter, 1800), 2600);
   const targetWords = {
     min: Math.round(wordsPerChapter * 0.9),
@@ -401,10 +406,14 @@ async function produceChapter(
   // 本章实际使用的提示词段版本快照（S7）：随章节落库，便于追溯与分组对比
   const promptSnapshot = segmentSnapshot();
 
-  const prev = many<{ summary: string; chapter_index: number }>(
-    'SELECT summary, chapter_index FROM chapters WHERE book_id = ? AND chapter_index < ? ORDER BY chapter_index DESC LIMIT 3',
-    book.id, chapterIndex,
-  ).reverse();
+  // 记忆窗口按书可配。注意：SQLite 里 LIMIT 0 表示"不限制"，所以 0 必须显式跳过查询
+  const recentLimit = policies.memory.recentChapters;
+  const prev = recentLimit > 0
+    ? many<{ summary: string; chapter_index: number }>(
+      'SELECT summary, chapter_index FROM chapters WHERE book_id = ? AND chapter_index < ? ORDER BY chapter_index DESC LIMIT ?',
+      book.id, chapterIndex, recentLimit,
+    ).reverse()
+    : [];
   const prevSummaries = prev.length
     ? prev.map((row) => `ch${row.chapter_index}：${row.summary}`).join('\n')
     : '无';
@@ -416,7 +425,7 @@ async function produceChapter(
     chapterTask,
     volumeTheme: volume.theme,
     canonText: canonSlim(canon),
-    castText: castFor(canon, chapterIndex),
+    castText: castFor(canon, chapterIndex, policies.cast),
     prevSummaries,
     outlineText,
     redlineText: redlineFor(canon),
@@ -450,7 +459,7 @@ async function produceChapter(
         chapterIndex, chapterTitle: '', content: text, wordCount: qc.wordCount,
         chapterTask, volumeTheme: volume.theme,
         volDoneEvents: prevSummaries,
-        outlineText, canonText: canonSlim(canon), castText: castFor(canon, chapterIndex),
+        outlineText, canonText: canonSlim(canon), castText: castFor(canon, chapterIndex, policies.cast),
         prevSummaries, redlineText: redlineFor(canon),
         roleText: reviewRoleText(), structText: reviewStructText(),
       }),

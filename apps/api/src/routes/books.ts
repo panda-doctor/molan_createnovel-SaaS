@@ -14,6 +14,7 @@ import { config } from '../config';
 import { mockCanon } from '../mock';
 import { asyncHandler } from '../http';
 import { promptOverrides } from '../prompt-store';
+import { MAX_RECENT_CHAPTERS, normalizeBookPolicies } from '../book-policies';
 import { limitsFor, planOf, trialBlock, trialState } from '../plans';
 import { quotaFor } from '../quotas';
 
@@ -25,6 +26,7 @@ interface BookRow {
   core_setting: string; status: string; total_chapters: number; volume_size: number;
   words_per_chapter: number; canon_json: string | null; canon_draft_json: string | null;
   style_preset: string | null;
+  policies_json: string | null;
   volumes_json: string | null;
   exported_at: string | null;
   created_at: string; updated_at: string;
@@ -34,6 +36,21 @@ const PLATFORMS = ['fanqie', 'qimao', 'qidian', 'generic'] as const;
 
 /** 文风预设必须来自 engine 的预设表，避免拼错 id 后静默回落到默认文风。 */
 const stylePresetSchema = z.string().refine((value) => stylePresetIds().includes(value), '文风预设不存在');
+
+/**
+ * 书级策略。用 strict() 拒绝未知字段：拼错字段名却静默不生效，比直接报错更难排查。
+ * 范围与 normalizeBookPolicies 的夹紧区间一致。
+ */
+const policiesSchema = z.object({
+  memory: z.object({
+    recentChapters: z.number().int().min(0).max(MAX_RECENT_CHAPTERS).optional(),
+  }).strict().optional(),
+  cast: z.object({
+    always: z.number().int().min(1).max(6).optional(),
+    rotate: z.number().int().min(0).max(4).optional(),
+    rotateVillainEvery: z.number().int().min(0).max(20).optional(),
+  }).strict().optional(),
+}).strict();
 
 const createSchema = z.object({
   title: z.string().min(1).max(40),
@@ -46,6 +63,8 @@ const createSchema = z.object({
   wordsPerChapter: z.number().int().min(1800).max(2600).default(2200),
   /** 文风预设；不计入 settingsKeys，设定卡生成后仍可改（只影响后续章节） */
   stylePreset: stylePresetSchema.default('default'),
+  /** 书级策略（记忆窗口 / 群像配比）；不传等于全部取默认值 */
+  policies: policiesSchema.optional(),
   /** 建书幂等键：同一 token 重试只返回同一本书 */
   clientToken: z.string().min(8).max(64).optional(),
 });
@@ -61,6 +80,8 @@ const updateSchema = z.object({
   volumeSize: z.number().int().min(3).max(30).optional(),
   wordsPerChapter: z.number().int().min(1800).max(2600).optional(),
   stylePreset: stylePresetSchema.optional(),
+  /** 策略只影响后续章节，因此不计入 settingsKeys：设定卡生成后仍可调整 */
+  policies: policiesSchema.optional(),
 });
 
 function ownBook(userId: string, bookId: string): BookRow | undefined {
@@ -156,10 +177,12 @@ booksRouter.post('/', asyncHandler(async (req, res) => {
   try {
     exec(
       `INSERT INTO books (id, user_id, title, genre, platform, topic, core_setting, status,
-        total_chapters, volume_size, words_per_chapter, style_preset, canon_json, volumes_json, client_token, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'planning', ?, ?, ?, ?, NULL, NULL, ?, ?, ?)`,
+        total_chapters, volume_size, words_per_chapter, style_preset, policies_json, canon_json, volumes_json, client_token, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'planning', ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?)`,
       id, req.user!.id, input.title, input.genre, input.platform, input.topic, input.coreSetting,
-      input.totalChapters, volumeSize, input.wordsPerChapter, input.stylePreset, clientToken, now(), now(),
+      input.totalChapters, volumeSize, input.wordsPerChapter, input.stylePreset,
+      input.policies ? JSON.stringify(normalizeBookPolicies(input.policies)) : null,
+      clientToken, now(), now(),
     );
   } catch (error) {
     // 并发重复提交：唯一索引拦下第二条，返回已经创建的那本
@@ -209,6 +232,8 @@ booksRouter.get('/:id', (req, res) => {
     volumeSize: book.volume_size,
     wordsPerChapter: book.words_per_chapter,
     stylePreset: book.style_preset ?? 'default',
+    // 始终返回完整策略（缺失字段用默认值补齐），前端不需要再判空
+    policies: normalizeBookPolicies(parseJson(book.policies_json, null)),
     canon: parseJson<Record<string, unknown> | null>(book.canon_json, null),
     // 结构不合格但被保留的半成品：仅在设定卡尚未建立时返回，供前端「补齐人物」预填
     canonDraft: book.canon_json
@@ -333,7 +358,7 @@ booksRouter.patch('/:id', asyncHandler(async (req, res) => {
 
   exec(
     `UPDATE books SET title = ?, genre = ?, platform = ?, topic = ?, core_setting = ?,
-      total_chapters = ?, volume_size = ?, words_per_chapter = ?, style_preset = ?, updated_at = ? WHERE id = ?`,
+      total_chapters = ?, volume_size = ?, words_per_chapter = ?, style_preset = ?, policies_json = ?, updated_at = ? WHERE id = ?`,
     patch.title ?? book.title,
     patch.genre ?? book.genre,
     patch.platform ?? book.platform,
@@ -343,6 +368,7 @@ booksRouter.patch('/:id', asyncHandler(async (req, res) => {
     nextVolumeSize,
     patch.wordsPerChapter ?? book.words_per_chapter,
     patch.stylePreset ?? book.style_preset ?? 'default',
+    patch.policies ? JSON.stringify(normalizeBookPolicies(patch.policies)) : (book.policies_json ?? null),
     now(),
     book.id,
   );

@@ -178,3 +178,72 @@ describe('文风预设', () => {
     expect(rejected.status).toBe(400);
   });
 });
+
+describe('书级策略（记忆窗口 / 群像配比）', () => {
+  // 本文件的库是独立的临时库；策略用例还要新建几本书，先清掉前面的用例留下的，
+  // 否则会撞上工作室档 6 本上限（配额本身已由 plan-limits 用例覆盖）
+  beforeAll(async () => {
+    const list = await call('/books');
+    for (const item of (list.body ?? []) as Array<{ id: string }>) {
+      await call(`/books/${item.id}`, { method: 'DELETE' });
+    }
+  });
+
+  it('不传策略时详情返回默认值（等于改造前的硬编码行为）', async () => {
+    const created = await call('/books', { method: 'POST', body: JSON.stringify(bookPayload('默认策略书')) });
+    const detail = await call(`/books/${created.body.id}`);
+    expect(detail.body.policies).toEqual({
+      memory: { recentChapters: 3 },
+      cast: { always: 2, rotate: 1, rotateVillainEvery: 3 },
+    });
+  });
+
+  it('可只覆盖部分字段，其余取默认', async () => {
+    const created = await call('/books', {
+      method: 'POST',
+      body: JSON.stringify(bookPayload('群像策略书', { policies: { cast: { always: 4, rotate: 2 } } })),
+    });
+    expect(created.status).toBe(201);
+    const detail = await call(`/books/${created.body.id}`);
+    expect(detail.body.policies.cast).toEqual({ always: 4, rotate: 2, rotateVillainEvery: 3 });
+    expect(detail.body.policies.memory.recentChapters).toBe(3);
+  });
+
+  it('越界数值被 400 拒绝（而不是静默夹紧）', async () => {
+    const rejected = await call('/books', {
+      method: 'POST',
+      body: JSON.stringify(bookPayload('越界策略书', { policies: { cast: { always: 99 } } })),
+    });
+    expect(rejected.status).toBe(400);
+  });
+
+  it('拼错字段名被 400 拒绝（strict：静默不生效比报错更难排查）', async () => {
+    const rejected = await call('/books', {
+      method: 'POST',
+      body: JSON.stringify(bookPayload('拼错字段书', { policies: { cast: { allways: 3 } } })),
+    });
+    expect(rejected.status).toBe(400);
+  });
+
+  it('设定卡生成后仍可调整策略，而建书字段仍被锁住', async () => {
+    const created = await call('/books', {
+      method: 'POST',
+      body: JSON.stringify(bookPayload('中途调策略书', { policies: { memory: { recentChapters: 3 } } })),
+    });
+    const bookId = created.body.id as string;
+    const saved = await call(`/books/${bookId}/canon`, { method: 'PATCH', body: JSON.stringify({ canon: validCanon() }) });
+    expect(saved.status).toBe(200);
+
+    const patched = await call(`/books/${bookId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ policies: { memory: { recentChapters: 8 }, cast: { always: 3 } } }),
+    });
+    expect(patched.status).toBe(200);
+
+    const detail = await call(`/books/${bookId}`);
+    expect(detail.body.policies.memory.recentChapters).toBe(8);
+    expect(detail.body.policies.cast.always).toBe(3);
+    const locked = await call(`/books/${bookId}`, { method: 'PATCH', body: JSON.stringify({ topic: '换一个主题试试看' }) });
+    expect(locked.status).toBe(409);
+  });
+});
