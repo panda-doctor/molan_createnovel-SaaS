@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { buildCanonPrompt, buildChapterPrompt } from './prompts';
+import {
+  buildBlueprintPrompt, buildCanonPrompt, buildChapterPrompt, buildSummaryPrompt,
+} from './prompts';
+import { DEFAULT_CANON_SKELETON, validateSegmentText } from './segments';
 
 const base = {
   topic: '校园兼职渠道背后的产业链',
@@ -66,6 +69,55 @@ describe('buildCanonPrompt', () => {
 
     const without = buildCanonPrompt(base);
     expect(without).not.toContain('用户指定人物');
+  });
+});
+
+describe('可覆盖段（overrides）', () => {
+  it('不传 overrides 时与代码默认完全一致', () => {
+    expect(buildCanonPrompt(base)).toContain(DEFAULT_CANON_SKELETON);
+  });
+
+  it('覆盖骨架与要求时替换掉默认文本', () => {
+    const prompt = buildCanonPrompt({
+      ...base,
+      overrides: { canonSkeleton: '【自定义骨架】只输出这几行', canonRequirements: '1. 自定义要求 {{totalVolumes}}' },
+    });
+    expect(prompt).toContain('【自定义骨架】只输出这几行');
+    expect(prompt).not.toContain(DEFAULT_CANON_SKELETON);
+    expect(prompt).not.toContain('主角必须平凡但有明确欲望');
+    // 占位符由代码渲染，覆盖不会丢掉动态值
+    expect(prompt).toContain('1. 自定义要求 4');
+  });
+
+  it('占位符仍按代码注入：角色词表与卷数来自代码', () => {
+    const prompt = buildCanonPrompt(base);
+    expect(prompt).toContain('必须覆盖 1 到 4 全部卷');
+    expect(prompt).toContain('「主角」「配角」「反派」「路人」');
+  });
+
+  it('覆盖卷蓝图要求与摘要规格', () => {
+    const blueprint = buildBlueprintPrompt({
+      bookTitle: '书', volumeIndex: 1, startChapter: 1, endChapter: 5, chapterCount: 5,
+      mainLineGoal: '目标', stageText: '阶段', overrides: { blueprintRequirements: '【要求】只准写一条。' },
+    });
+    expect(blueprint).toContain('【要求】只准写一条。');
+    expect(blueprint).not.toContain('卷内冲突逐章升级');
+
+    const summary = buildSummaryPrompt('正文', { summarySpec: '只输出一行标题。' });
+    expect(summary).toContain('只输出一行标题。');
+    expect(summary).not.toContain('150-250 字客观摘要');
+  });
+
+  it('段文本校验：未知占位符与空内容都会被拦下（写入前的护栏）', () => {
+    expect(validateSegmentText('含 {{totalVolumes}} 与 {{characterRoles}}')).toEqual([]);
+    expect(validateSegmentText('含 {{totalVolume}}').join()).toContain('未知占位符');
+    expect(validateSegmentText('   ').join()).toContain('内容为空');
+    expect(validateSegmentText('未闭合 {{totalVolumes').join()).toContain('未闭合');
+  });
+
+  it('渲染时遇到未知占位符直接抛错，不发出畸形提示词', () => {
+    expect(() => buildCanonPrompt({ ...base, overrides: { canonRequirements: '带坏占位符 {{nope}}' } }))
+      .toThrow(/未知占位符/);
   });
 });
 

@@ -1,6 +1,7 @@
 export * from './types';
 export * from './constants';
 export * from './cast';
+export * from './segments';
 export * from './orientation';
 export * from './style';
 export * from './qc';
