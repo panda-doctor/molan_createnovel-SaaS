@@ -114,9 +114,14 @@ describe('订阅与支付', () => {
     expect(byId.studio.features).toEqual(expect.arrayContaining([
       '最多 6 本书', '每本书每天 6 章', '每卷最多 30 章',
     ]));
-    // 未实现的功能只能标为排期，不得作为既成事实售卖
-    expect(byId.studio.features.join('|')).toContain('优先队列与批量导出（排期中）');
-    expect(byId.studio.features.join('|')).not.toContain('专属支持');
+    // 未实现的功能只能标为排期，不得作为既成事实售卖。
+    // 2026-10-27：优先队列与批量导出已实现，文案改为陈述能力；若将来再承诺未实现的功能，
+    // 必须带「（排期中）」字样。
+    const studioFeatures = byId.studio.features.join('|');
+    expect(studioFeatures).toContain('优先队列');
+    expect(studioFeatures).toContain('批量导出');
+    expect(studioFeatures).not.toContain('排期中');
+    expect(studioFeatures).not.toContain('专属支持');
   });
 
   it('价目表来自服务端，忽略客户端传来的金额', async () => {

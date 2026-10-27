@@ -9,6 +9,10 @@ import { assertContentAllowed, isModerationBlocked } from '../moderation';
 import { buildAiDisclosure, modelSummary } from '../ai-label';
 import { MAX_EXPORT_CHARS, loadExportBundle, renderTxt } from '../export/book-export';
 import { renderDocx } from '../export/docx';
+import { createZip, safeFileName, type ZipEntry } from '../export/zip';
+
+/** 批量导出一次最多几本（工作室档上限 6 本，留出余量） */
+const MAX_BATCH_BOOKS = 10;
 import { callLlm, extractJson } from '../llm';
 import { config } from '../config';
 import { mockCanon } from '../mock';
@@ -860,6 +864,69 @@ booksRouter.get('/:id/memory', (req, res) => {
     chapters,
   });
 });
+
+/**
+ * 批量导出（工作室档功能，售卖文案已承诺）。
+ * 打包成 zip 的多个文档；一次最多 10 本、本批正文合计不超过 MAX_EXPORT_CHARS。
+ * 逐本串行渲染：DOCX 生成是 CPU 密集的，并行会同时占用多份内存。
+ */
+booksRouter.post('/export-batch', asyncHandler(async (req, res) => {
+  if (planOf(req.user!.plan) !== 'studio') {
+    res.status(403).json({
+      error: 'plan_required',
+      message: '批量导出为工作室档功能，升级后可一次导出多本书',
+    });
+    return;
+  }
+
+  const format = req.body?.format === 'docx' ? 'docx' : 'txt';
+  const requested = Array.isArray(req.body?.bookIds) ? (req.body.bookIds as unknown[]).map(String) : null;
+  const rows = many<{ id: string; title: string }>(
+    `SELECT id, title FROM books WHERE user_id = ?${requested ? ` AND id IN (${requested.map(() => '?').join(',')})` : ''}
+     ORDER BY created_at ASC`,
+    req.user!.id, ...(requested ?? []),
+  );
+  if (!rows.length) {
+    res.status(404).json({ error: 'not_found', message: '没有可导出的书籍' });
+    return;
+  }
+  if (rows.length > MAX_BATCH_BOOKS) {
+    res.status(413).json({ error: 'batch_too_large', message: `一次最多导出 ${MAX_BATCH_BOOKS} 本` });
+    return;
+  }
+
+  const entries: ZipEntry[] = [];
+  let totalChars = 0;
+  for (const row of rows) {
+    const bundle = loadExportBundle(req.user!.id, row.id);
+    if (!bundle) continue;
+    totalChars += bundle.totalChars;
+    if (totalChars > MAX_EXPORT_CHARS) {
+      res.status(413).json({
+        error: 'export_too_large',
+        message: '本批正文合计超过 300 万字，请减少书目或改用单本导出',
+      });
+      return;
+    }
+    const base = safeFileName(bundle.book.title, 'book');
+    entries.push(format === 'docx'
+      ? { name: `${base}.docx`, data: Buffer.from(await renderDocx(bundle)) }
+      : { name: `${base}.txt`, data: Buffer.from(renderTxt(bundle), 'utf8') });
+  }
+  if (!entries.length) {
+    res.status(404).json({ error: 'not_found' });
+    return;
+  }
+
+  const zip = createZip(entries);
+  logEvent(req.user!.id, 'books_exported_batch', { count: entries.length, format, chars: totalChars });
+  res.setHeader('Content-Type', 'application/zip');
+  res.setHeader(
+    'Content-Disposition',
+    `attachment; filename="molan-books.zip"; filename*=UTF-8''${encodeURIComponent('墨阑-批量导出.zip')}`,
+  );
+  res.send(zip);
+}));
 
 // DOCX 导出并发保护：全局 2、单用户 1，避免大文件同时占用内存
 let activeDocxExports = 0;
