@@ -219,6 +219,8 @@ export interface BookDetail {
   wordsPerChapter: number;
   /** 文风预设 id（见 lib/stylePresets.ts） */
   stylePreset: string;
+  /** 书级策略：记忆窗口 / 群像配比 / 审稿尺度（服务端始终返回补齐后的完整对象） */
+  policies: BookPolicies;
   canon: Canon | null;
   /** 模型产出但不合格、被保留下来供人工修补的半成品（canon_json 仍为空时才有值） */
   canonDraft: Canon | null;
@@ -231,6 +233,25 @@ export interface BookDetail {
   progress: { chapters: number; needsReview: number; words: number };
   quota: BookQuota;
   updatedAt: string;
+}
+
+export interface BookPolicies {
+  memory: {
+    /** 注入最近几章摘要；0 = 不注入 */
+    recentChapters: number;
+  };
+  cast: {
+    /** 每章固定注入的主角团人数 1-6 */
+    always: number;
+    /** 轮换席位 0-4 */
+    rotate: number;
+    /** 每隔几章把轮换位换成反派；0 = 从不注入反派 */
+    rotateVillainEvery: number;
+  };
+  review: {
+    /** 审稿尺度 id（见 lib/reviewTones.ts） */
+    tone: string;
+  };
 }
 
 export interface QcDetail {

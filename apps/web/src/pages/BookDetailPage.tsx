@@ -10,6 +10,7 @@ import { Modal } from '../components/ui/Modal';
 import { PageError, PageLoading } from '../components/ui/PageState';
 import { CanonPreview } from '../components/book/CanonPreview';
 import { CastEditor } from '../components/book/CastEditor';
+import { PoliciesPanel } from '../components/book/PoliciesPanel';
 import { UpgradeDialog } from '../components/billing/UpgradeDialog';
 import { ProgressRing } from '../components/ui/ProgressRing';
 import { StatusChip } from '../components/ui/StatusChip';
@@ -378,6 +379,10 @@ export default function BookDetailPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <PoliciesPanel
+            book={book}
+            onSaved={(policies) => setBook((prev) => (prev ? { ...prev, policies } : prev))}
+          />
           <Link to={`/app/books/${id}/metrics`} className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-ink/12 bg-white/70 px-3 text-[13px] text-ink hover:border-teal-500/40">
             <BarChart3 size={14} /> 质量看板
           </Link>
