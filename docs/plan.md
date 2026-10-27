@@ -1,6 +1,38 @@
 # 后端接口与数据/记忆存储评估
 
-> 进度更新：2026-10-27（第十八轮）。工作室档已售承诺的**优先队列与批量导出**落地：任务调度加全局并发上限（默认 2）+ 按方案优先（工作室 > 创作者 > 试用）+ **重启后续跑剩余章节**；新增 `POST /books/export-batch` 打包多本为 zip（自写最小 ZIP 写入器，零新依赖）。测试 379 例 / 48 文件全绿。
+> 进度更新：2026-10-27（第十九轮）。仓库卫生与镜像瘦身：删除空壳包目录与本地截图目录；把 `tsx` 从开发依赖移到 `@novel/api` 的运行时依赖（它本来就是），并让 Docker 镜像在构建后 `npm prune --omit=dev`，同时把测试文件与 evals 排除出构建上下文。测试 379 例 / 48 文件全绿，typecheck 0。
+
+### 0.15 本轮变更（2026-10-27，仓库卫生与镜像瘦身）
+
+**清理（无代码影响）**：
+
+| 项 | 判定 | 处置 |
+|---|---|---|
+| `packages/contracts` | 空壳：`src/` 空目录、git 未跟踪（git 不跟踪空目录）、**全仓零引用** | 删除 |
+| `shots/` | 本机产物：10 个文件 2.5 MB、git 未跟踪、已在 `.gitignore` 与 `.dockerignore`、`shots.mjs` 会自动重建 | 删除 |
+| `packages/engine/evals/fixtures` | **保留**：5 个文件被 git 跟踪，被 `run-eval.ts` 读取，CI 每次推送都在跑（`ci.yml:41-42`） | 不动 |
+| 39 个测试文件 | **保留**：CI 在用；实测 `apps/web/dist` 里含 `describe(`/`expect(` 的文件数 = 0（不进前端产物） | 不动 |
+
+**镜像瘦身**——关键约束：`apps/api` 的 `start` 是 `tsx src/index.ts`，且 `@novel/engine` 的入口是 `./src/index.ts`（TS 源码），所以**运行时镜像必须保留 tsx**，不能简单 `--omit=dev`。
+
+1. `tsx` 从根 `devDependencies` 移到 `@novel/api` 的 `dependencies`（语义修正：start 脚本本来就用它）；刷新 `package-lock.json`。
+2. `deploy/Dockerfile` 在 web 构建后加 `RUN npm prune --omit=dev`。
+3. `.dockerignore` 增 `**/*.test.ts`、`**/*.test.tsx`、`**/evals`。
+
+**已验证（本机）**：
+- 干净副本 `npm ci` **exit 0**（216 个包，tsx 就位）——证明锁文件改动对 CI 安全。
+- 模拟 `npm ci → build → prune` 后，用 ESM 探针确认 `@novel/engine`、`express`、`config.ts`、`export/zip.ts` 都能被 tsx 加载；`vitest/typescript/playwright/concurrently` 已被剪掉。
+- 全量 379 例、typecheck 0。
+
+**未验证（本机没有 docker 命令）**：镜像实际体积、容器能否启动、`/api/health`、镜像内是否还有测试文件。部署机验证命令：
+```bash
+docker build -f deploy/Dockerfile -t molan:after . && docker image ls molan
+docker run --rm molan:after sh -lc "find /app -name '*.test.ts' -not -path '*/node_modules/*' | head"
+docker run --rm -p 8787:8787 molan:after     # /api/health 应 200
+```
+**在部署机验证通过前不要发版。**
+
+**一次失误记录**：我直接在用户正在运行的 dev 服务器上跑 `npm ci`，Windows 的文件锁导致它失败，并把 `node_modules` 删成半残（typecheck 立刻报 tsc 找不到）。已用 `npm install` 修复，并改为**在临时干净副本里**做安装验证。教训：验证安装类操作不要碰正在运行的工作树。
 
 ### 0.14 本轮变更（2026-10-27，优先队列与批量导出）
 
