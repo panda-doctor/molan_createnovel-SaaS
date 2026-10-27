@@ -510,6 +510,14 @@ try {
   /* 列已存在 */
 }
 
+// 轻量迁移：本章注入了哪些记忆（卷概要几卷 / 近几章摘要 / 各段字数）。
+// 既让作者能看到"这章参考了什么"，也是提示词 A/B 评测的可比变量。
+try {
+  db.exec('ALTER TABLE chapters ADD COLUMN memory_json TEXT');
+} catch {
+  /* 列已存在 */
+}
+
 // 手机号唯一：历史账号 phone 为 NULL，不参与唯一约束
 db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_phone ON users(phone) WHERE phone IS NOT NULL');
 

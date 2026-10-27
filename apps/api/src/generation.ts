@@ -389,6 +389,34 @@ interface ChapterDraft {
   /** 本章使用的提示词段指纹与版本（S7 追溯） */
   promptHash: string;
   promptVersions: string;
+  /** 本章注入了哪些记忆（JSON 字符串）：供作者查看，也是提示词 A/B 的可比变量 */
+  memoryTrace: string;
+}
+
+/**
+ * 记忆注入痕迹：只记"注入了什么、多长"，不含正文，因此没有隐私面。
+ * 用途：① 作者能看到这章参考了什么；② 提示词 A/B 时确认两侧记忆条件一致。
+ */
+function memoryTraceOf(input: {
+  volumeSummaries: string;
+  prevSummaries: string;
+  canonText: string;
+  castText: string;
+  outlineText: string;
+  redlineText: string;
+}): string {
+  return JSON.stringify({
+    volumeSummaries: input.volumeSummaries ? input.volumeSummaries.split('\n').length : 0,
+    recentChapters: input.prevSummaries && input.prevSummaries !== '无' ? input.prevSummaries.split('\n').length : 0,
+    chars: {
+      canon: input.canonText.length,
+      cast: input.castText.length,
+      previous: input.prevSummaries.length,
+      volumeSummaries: input.volumeSummaries.length,
+      outline: input.outlineText.length,
+      redline: input.redlineText.length,
+    },
+  });
 }
 
 /**
@@ -426,22 +454,29 @@ async function produceChapter(
     : '无';
 
   const outlineText = `本卷主题：${volume.theme}\n本章任务：${chapterTask || '按主线推进，制造新的阻力'}`;
+  const canonText = canonSlim(canon);
+  const castText = castFor(canon, chapterIndex, policies.cast);
+  const redlineText = redlineFor(canon);
+  const volumeText = volumeSummariesText(book.id);
+  const memoryTrace = memoryTraceOf({
+    volumeSummaries: volumeText, prevSummaries, canonText, castText, outlineText, redlineText,
+  });
   const prompt = buildChapterPrompt({
     bookTitle: book.title,
     chapterIndex,
     chapterTask,
     volumeTheme: volume.theme,
-    canonText: canonSlim(canon),
-    castText: castFor(canon, chapterIndex, policies.cast),
+    canonText,
+    castText,
     prevSummaries,
     outlineText,
-    redlineText: redlineFor(canon),
+    redlineText,
     ledgerText: ledgerFor(canon),
     platformBlock: platformBlockFor(book.platform),
     // 文风预设：未知/为空时回落到默认块；有覆盖时优先用覆盖文本（历史书行为不变）
     styleBlock: styleBlockFor(book.style_preset),
     // 跨卷长程记忆：没有卷概要时为空串，提示词不产生该段（存量书输出不变）
-    volumeSummaries: volumeSummariesText(book.id),
+    volumeSummaries: volumeText,
     targetWords,
   });
 
@@ -468,8 +503,8 @@ async function produceChapter(
         chapterIndex, chapterTitle: '', content: text, wordCount: qc.wordCount,
         chapterTask, volumeTheme: volume.theme,
         volDoneEvents: prevSummaries,
-        outlineText, canonText: canonSlim(canon), castText: castFor(canon, chapterIndex, policies.cast),
-        prevSummaries, redlineText: redlineFor(canon),
+        outlineText, canonText, castText,
+        prevSummaries, redlineText,
         roleText: reviewRoleText(), structText: reviewStructText(),
       }),
       mock: () => JSON.stringify(mockReview()),
@@ -515,6 +550,7 @@ async function produceChapter(
     mock: Boolean(usedMock[0]),
     promptHash: promptSnapshot.hash,
     promptVersions: JSON.stringify(promptSnapshot.versions),
+    memoryTrace,
   };
 }
 
@@ -527,13 +563,13 @@ async function generateChapter(
   exec(
     `INSERT INTO chapters (id, book_id, volume_index, chapter_index, title, content, word_count, summary, status,
       qc_json, review_json, metrics_json, rounds, human_edited, ai_generated, ai_label_version, ai_model,
-      prompt_hash, prompt_versions_json, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1, ?, ?, ?, ?, ?, ?)
+      prompt_hash, prompt_versions_json, memory_json, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (book_id, chapter_index) DO NOTHING`,
     uid(), book.id, volume.volume_index, chapterIndex,
     draft.title, draft.text, draft.qc.wordCount, draft.summary, draft.status,
     JSON.stringify(draft.qc), JSON.stringify(draft.review ?? {}), JSON.stringify(draft.metrics),
-    draft.rounds, AI_LABEL_VERSION, aiModel, draft.promptHash, draft.promptVersions, now(), now(),
+    draft.rounds, AI_LABEL_VERSION, aiModel, draft.promptHash, draft.promptVersions, draft.memoryTrace, now(), now(),
   );
 
   const saved = one<{ id: string }>('SELECT id FROM chapters WHERE book_id = ? AND chapter_index = ?', book.id, chapterIndex);
@@ -569,12 +605,12 @@ export async function regenerateChapter(
     `UPDATE chapters SET title = ?, content = ?, word_count = ?, summary = ?, status = ?,
       qc_json = ?, review_json = ?, metrics_json = ?, rounds = ?, human_edited = 0,
       ai_generated = 1, ai_label_version = ?, ai_model = ?,
-      prompt_hash = ?, prompt_versions_json = ?,
+      prompt_hash = ?, prompt_versions_json = ?, memory_json = ?,
       summary_stale = 0, updated_at = ?
      WHERE id = ?`,
     draft.title, draft.text, draft.qc.wordCount, draft.summary, draft.status,
     JSON.stringify(draft.qc), JSON.stringify(draft.review ?? {}), JSON.stringify(draft.metrics),
-    draft.rounds, AI_LABEL_VERSION, aiModel, draft.promptHash, draft.promptVersions, now(), existing.id,
+    draft.rounds, AI_LABEL_VERSION, aiModel, draft.promptHash, draft.promptVersions, draft.memoryTrace, now(), existing.id,
   );
   markChapterAi(jobId, chapterIndex, aiModel);
 
