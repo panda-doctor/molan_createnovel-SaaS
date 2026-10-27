@@ -244,3 +244,39 @@ export async function downloadBookExport(
   // 延迟释放，避免部分浏览器在下载启动前失效
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
+
+/**
+ * 批量导出（工作室档）：多本打包成一个 zip。
+ * 与单本导出同样是 fetch 而不是裸链——403（非工作室档）与 413（超出体积）返回 JSON，
+ * 裸链会把错误 JSON 当成文件下载，用户看不到可读提示。
+ */
+export async function downloadBooksBatch(
+  format: 'txt' | 'docx',
+  bookIds?: string[],
+): Promise<void> {
+  const response = await fetch('/api/books/export-batch', {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(bookIds && bookIds.length > 0 ? { format, bookIds } : { format }),
+  });
+  if (!response.ok) {
+    let message = '批量导出失败，请稍后重试';
+    try {
+      const payload = await response.json() as { message?: string; error?: string };
+      message = payload.message ?? payload.error ?? message;
+    } catch {
+      // 非 JSON 错误时保留通用文案
+    }
+    throw new ApiError(response.status, message);
+  }
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = '墨阑-批量导出.zip';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}

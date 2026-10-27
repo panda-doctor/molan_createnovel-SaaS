@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowUpRight, BookPlus, Plus, Search } from 'lucide-react';
-import { ApiError, api } from '../lib/api';
+import { ArrowUpRight, BookPlus, Download, Plus, Search } from 'lucide-react';
+import { ApiError, api, downloadBooksBatch } from '../lib/api';
 import type { BookSummary } from '../lib/types';
 import { PLATFORM_LABEL, cn, coverGradient, formatWords, percent, timeAgo } from '../lib/format';
 import { ProgressRing } from '../components/ui/ProgressRing';
@@ -21,6 +21,9 @@ export default function Bookshelf() {
   const [deletingDraft, setDeletingDraft] = useState(false);
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<'updated' | 'progress' | 'review'>('updated');
+  // 批量导出（工作室档功能）：格式选择与打包中的忙碌态
+  const [batchFormat, setBatchFormat] = useState<'txt' | 'docx'>('txt');
+  const [batchBusy, setBatchBusy] = useState(false);
 
   const loadBooks = useCallback(async () => {
     setLoading(true);
@@ -38,6 +41,23 @@ export default function Bookshelf() {
   useEffect(() => {
     void loadBooks();
   }, [loadBooks]);
+
+  /**
+   * 批量导出（工作室档）：把书架里已完成设定卡的作品打包成一个 zip。
+   * 草稿（planning）没有正文，导出去只会是空文件，因此排除在外。
+   */
+  const exportBatch = useCallback(async () => {
+    setError('');
+    setBatchBusy(true);
+    try {
+      const ids = (books ?? []).filter((item) => item.status !== 'planning').map((item) => item.id);
+      await downloadBooksBatch(batchFormat, ids);
+    } catch (caught) {
+      setError(caught instanceof ApiError ? caught.message : '批量导出失败，请稍后重试');
+    } finally {
+      setBatchBusy(false);
+    }
+  }, [books, batchFormat]);
 
   /** 删除未完成草稿：立即释放方案额度，书架与 user.bookCount 同步刷新。 */
   const removeDraft = async (book: BookSummary) => {
@@ -118,6 +138,31 @@ export default function Bookshelf() {
           </button>
         )}
       </div>
+
+      {/* 批量导出是工作室档功能：非工作室档不显示入口（服务端也会返回 403 兜底） */}
+      {user?.plan === 'studio' && (books ?? []).some((item) => item.status !== 'planning') ? (
+        <div className="mt-5 flex flex-wrap items-center justify-end gap-2">
+          <span className="text-[12px] text-ink-faint">工作室档：把全部作品打包成一个 zip</span>
+          <select
+            value={batchFormat}
+            onChange={(event) => setBatchFormat(event.target.value === 'docx' ? 'docx' : 'txt')}
+            disabled={batchBusy}
+            aria-label="批量导出格式"
+            className="h-9 rounded-xl border border-ink/12 bg-white/70 px-2.5 text-[13px] text-ink disabled:opacity-60"
+          >
+            <option value="txt">TXT</option>
+            <option value="docx">DOCX</option>
+          </select>
+          <button
+            onClick={() => void exportBatch()}
+            disabled={batchBusy}
+            className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-ink/12 bg-white/70 px-3.5 text-[13px] transition hover:border-teal-500/40 disabled:opacity-60"
+          >
+            <Download size={14} />
+            {batchBusy ? '打包中…' : '批量导出'}
+          </button>
+        </div>
+      ) : null}
 
       <div className="mt-7 grid grid-cols-3 divide-x divide-ink/8 rounded-2xl border border-ink/8 bg-white/60">
         {[
