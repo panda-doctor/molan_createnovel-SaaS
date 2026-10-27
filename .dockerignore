@@ -29,3 +29,8 @@ package-lock.before-upgrade.json
 # 文档不参与构建
 docs
 *.md
+
+# 测试与黄金回归夹具：只在 CI 里跑，运行时不参与（也不该躺在生产镜像里）
+**/*.test.ts
+**/*.test.tsx
+**/evals
