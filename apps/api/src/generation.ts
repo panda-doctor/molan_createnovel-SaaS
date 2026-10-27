@@ -513,7 +513,7 @@ async function produceChapter(
         volDoneEvents: prevSummaries,
         outlineText, canonText, castText,
         prevSummaries, redlineText,
-        roleText: reviewRoleText(), structText: reviewStructText(),
+        roleText: reviewRoleText(policies.review.tone), structText: reviewStructText(policies.review.tone),
         characterStatesText: statesText,
       }),
       mock: () => JSON.stringify(mockReview()),

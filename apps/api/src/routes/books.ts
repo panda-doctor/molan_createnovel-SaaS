@@ -14,7 +14,7 @@ import { config } from '../config';
 import { mockCanon } from '../mock';
 import { asyncHandler } from '../http';
 import { promptOverrides } from '../prompt-store';
-import { MAX_RECENT_CHAPTERS, normalizeBookPolicies } from '../book-policies';
+import { MAX_RECENT_CHAPTERS, normalizeBookPolicies, reviewToneIds } from '../book-policies';
 import { limitsFor, planOf, trialBlock, trialState } from '../plans';
 import { quotaFor } from '../quotas';
 
@@ -49,6 +49,10 @@ const policiesSchema = z.object({
     always: z.number().int().min(1).max(6).optional(),
     rotate: z.number().int().min(0).max(4).optional(),
     rotateVillainEvery: z.number().int().min(0).max(20).optional(),
+  }).strict().optional(),
+  review: z.object({
+    // 审稿尺度只能选预设：让用户写自由文本等于绕开质量引导层
+    tone: z.enum(reviewToneIds() as [string, ...string[]]).optional(),
   }).strict().optional(),
 }).strict();
 

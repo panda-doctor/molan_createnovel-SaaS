@@ -195,7 +195,23 @@ describe('书级策略（记忆窗口 / 群像配比）', () => {
     expect(detail.body.policies).toEqual({
       memory: { recentChapters: 3 },
       cast: { always: 2, rotate: 1, rotateVillainEvery: 3 },
+      review: { tone: 'standard' },
     });
+  });
+
+  it('审稿尺度只能选预设：合法值生效，非法值 400', async () => {
+    const strict = await call('/books', {
+      method: 'POST',
+      body: JSON.stringify(bookPayload('严格审稿书', { policies: { review: { tone: 'strict' } } })),
+    });
+    expect(strict.status).toBe(201);
+    expect((await call(`/books/${strict.body.id}`)).body.policies.review.tone).toBe('strict');
+
+    const rejected = await call('/books', {
+      method: 'POST',
+      body: JSON.stringify(bookPayload('非法尺度书', { policies: { review: { tone: '写一段自定义审稿词' } } })),
+    });
+    expect(rejected.status).toBe(400);
   });
 
   it('可只覆盖部分字段，其余取默认', async () => {

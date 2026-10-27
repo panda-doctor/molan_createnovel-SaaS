@@ -12,7 +12,7 @@
  *   - 解析失败不抛错（不同于提示词段：这里坏数据只影响"配比"这类软参数，
  *     回落到默认值即可，且不影响生成正确性）。
  */
-import { DEFAULT_CAST_POLICY, normalizeCastPolicy, type CastPolicy } from '@novel/engine';
+import { DEFAULT_CAST_POLICY, DEFAULT_REVIEW_TONE_ID, normalizeCastPolicy, reviewTone, reviewToneIds, type CastPolicy } from '@novel/engine';
 
 export interface BookPolicies {
   memory: {
@@ -20,11 +20,16 @@ export interface BookPolicies {
     recentChapters: number;
   };
   cast: CastPolicy;
+  review: {
+    /** 审稿尺度 id（见 engine/review-tone.ts）；只能选预设，不能写自由文本 */
+    tone: string;
+  };
 }
 
 export const DEFAULT_BOOK_POLICIES: BookPolicies = {
   memory: { recentChapters: 3 },
   cast: DEFAULT_CAST_POLICY,
+  review: { tone: DEFAULT_REVIEW_TONE_ID },
 };
 
 /** 记忆窗口上限：再多也超过模型该看的分量，且会挤掉细纲与红线的注意力。 */
@@ -46,6 +51,8 @@ export function normalizeBookPolicies(raw: unknown): BookPolicies {
   return {
     memory: { recentChapters },
     cast: normalizeCastPolicy(asRecord(input.cast) as Partial<CastPolicy>),
+    // 未知尺度回落 standard；这里不抛错（配比类软参数坏数据回落即可，不影响生成正确性）
+    review: { tone: reviewTone(String(asRecord(input.review).tone ?? '')).id },
   };
 }
 
@@ -54,5 +61,8 @@ export function isDefaultPolicies(policies: BookPolicies): boolean {
   return policies.memory.recentChapters === DEFAULT_BOOK_POLICIES.memory.recentChapters
     && policies.cast.always === DEFAULT_CAST_POLICY.always
     && policies.cast.rotate === DEFAULT_CAST_POLICY.rotate
-    && policies.cast.rotateVillainEvery === DEFAULT_CAST_POLICY.rotateVillainEvery;
+    && policies.cast.rotateVillainEvery === DEFAULT_CAST_POLICY.rotateVillainEvery
+    && policies.review.tone === DEFAULT_BOOK_POLICIES.review.tone;
 }
+
+export { reviewToneIds };

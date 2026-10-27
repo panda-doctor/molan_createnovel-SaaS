@@ -11,8 +11,9 @@
  */
 import {
   DEFAULT_BLUEPRINT_REQUIREMENTS, DEFAULT_CANON_REQUIREMENTS, DEFAULT_CANON_SKELETON,
-  DEFAULT_REVIEW_ROLE, DEFAULT_REVIEW_STRUCT, DEFAULT_SUMMARY_SPEC, PLATFORM_BLOCKS,
-  STYLE_PRESETS, resolveStyleBlock, validateSegmentText, type PromptOverrides,
+  DEFAULT_REVIEW_ROLE, DEFAULT_REVIEW_STRUCT, DEFAULT_SUMMARY_SPEC, DEFAULT_REVIEW_TONE_ID,
+  PLATFORM_BLOCKS, REVIEW_TONES, STYLE_PRESETS, resolveStyleBlock, reviewTone, validateSegmentText,
+  type PromptOverrides,
 } from '@novel/engine';
 import { createHash } from 'node:crypto';
 import { decryptSecret, encryptSecret } from './crypto';
@@ -39,6 +40,14 @@ const SEGMENT_DEFAULTS: Record<string, () => string> = {
   'summary.spec': () => DEFAULT_SUMMARY_SPEC,
   'review.role': () => DEFAULT_REVIEW_ROLE,
   'review.struct': () => DEFAULT_REVIEW_STRUCT,
+  // 审稿尺度：standard 沿用上面两个历史 key（不重命名，避免无谓改动），
+  // 其余尺度各有一对独立 key，便于全局微调某个尺度而不影响其他尺度。
+  ...Object.fromEntries(
+    REVIEW_TONES.filter((tone) => tone.id !== DEFAULT_REVIEW_TONE_ID).flatMap((tone) => [
+      [`review.role.${tone.id}`, () => tone.role],
+      [`review.struct.${tone.id}`, () => tone.struct],
+    ]),
+  ),
   ...Object.fromEntries(STYLE_PRESETS.map((preset) => [`style.${preset.id}`, () => preset.block])),
   ...Object.fromEntries(
     // generic 的默认值是空串（"不指定平台"时本来就不注入该段），但它同样允许被覆盖：
@@ -152,12 +161,18 @@ export function platformBlockFor(platformId?: string | null): string {
   return override ?? (PLATFORM_BLOCKS[id] ?? PLATFORM_BLOCKS.generic);
 }
 
-export function reviewRoleText(): string {
-  return dbOverride('review.role') ?? DEFAULT_REVIEW_ROLE;
+/** 审稿尺度对应的段 key；standard 沿用历史 key，未知尺度回落 standard。 */
+function reviewToneKey(kind: 'role' | 'struct', tone?: string | null): string {
+  const id = reviewTone(tone).id;
+  return id === DEFAULT_REVIEW_TONE_ID ? `review.${kind}` : `review.${kind}.${id}`;
 }
 
-export function reviewStructText(): string {
-  return dbOverride('review.struct') ?? DEFAULT_REVIEW_STRUCT;
+export function reviewRoleText(tone?: string | null): string {
+  return dbOverride(reviewToneKey('role', tone)) ?? reviewTone(tone).role;
+}
+
+export function reviewStructText(tone?: string | null): string {
+  return dbOverride(reviewToneKey('struct', tone)) ?? reviewTone(tone).struct;
 }
 
 // ---------------------------------------------------------------- 写入与运维
