@@ -21,6 +21,8 @@ interface ChapterRow {
   rounds: number; human_edited: number; summary_stale: number; updated_at: string;
   ai_generated: number; ai_label_version: string | null; ai_model: string | null;
   review_note: string | null;
+  /** 生成追溯（见 generation.ts 的 promptSnapshot / memoryTrace） */
+  prompt_hash: string | null; prompt_versions_json: string | null; memory_json: string | null;
 }
 
 function ownChapter(userId: string, chapterId: string): ChapterRow | undefined {
@@ -69,6 +71,10 @@ chaptersRouter.get('/:id', (req, res) => {
     review: parseJson(chapter.review_json, null),
     metrics: parseJson(chapter.metrics_json, null),
     reviewNote: chapter.review_note ?? '',
+    // 生成追溯：这一章用的是哪一版提示词、以及实际注入了哪些记忆（不含正文，无隐私面）
+    promptHash: chapter.prompt_hash ?? null,
+    promptVersions: parseJson(chapter.prompt_versions_json, null),
+    memory: parseJson(chapter.memory_json, null),
     updatedAt: chapter.updated_at,
   });
 });

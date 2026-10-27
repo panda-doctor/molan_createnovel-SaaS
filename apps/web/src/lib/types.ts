@@ -302,7 +302,29 @@ export interface ChapterDetail {
   metrics: ProseMetrics | null;
   /** 人工打回原因；空字符串表示没有待处理意见 */
   reviewNote: string;
+  /** 生成追溯：本章提示词段指纹（无覆盖时为固定值） */
+  promptHash?: string | null;
+  /** 本章生效的提示词段覆盖：key → { version, sha256 } */
+  promptVersions?: Record<string, { version: number; sha256: string }> | null;
+  /** 本章实际注入了哪些记忆（不含正文，无隐私面） */
+  memory?: ChapterMemory | null;
   updatedAt: string;
+}
+
+/** 记忆注入痕迹：由生成侧写入，供作者查看"这章参考了什么" */
+export interface ChapterMemory {
+  volumeSummaries: number;
+  recentChapters: number;
+  characterStates?: number;
+  chars: {
+    canon: number;
+    cast: number;
+    previous: number;
+    volumeSummaries: number;
+    characterStates?: number;
+    outline: number;
+    redline: number;
+  };
 }
 
 export interface VersionItem {

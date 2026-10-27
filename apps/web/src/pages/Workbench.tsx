@@ -18,6 +18,47 @@ import { ReviewPanel } from '../components/workbench/ReviewPanel';
 import { DiffModal } from '../components/workbench/DiffModal';
 import { RewriteModal } from '../components/workbench/RewriteModal';
 
+/**
+ * 生成追溯徽标：显示这一章用的是哪一版提示词、以及实际注入了哪些记忆。
+ * 数据来自生成侧写入的 prompt_versions_json / memory_json（不含正文，无隐私面）。
+ */
+function promptBadge(input: {
+  promptHash?: string | null;
+  promptVersions?: unknown;
+  memory?: unknown;
+}): { label: string; title: string } | null {
+  const versions = (input.promptVersions ?? null) as Record<string, { version?: number }> | null;
+  const memory = (input.memory ?? null) as {
+    volumeSummaries?: number; recentChapters?: number; characterStates?: number;
+    chars?: Record<string, number>;
+  } | null;
+  if (!versions && !memory && !input.promptHash) return null;
+
+  const overrides = versions ? Object.entries(versions) : [];
+  const lines: string[] = [];
+  if (overrides.length > 0) {
+    lines.push('已覆盖的提示词段：');
+    for (const [key, value] of overrides) lines.push(`  ${key} v${value.version ?? '?'}`);
+  } else {
+    lines.push('提示词：全部使用代码默认值');
+  }
+  if (memory) {
+    lines.push(
+      `注入记忆：卷概要 ${memory.volumeSummaries ?? 0} 卷 · 近期摘要 ${memory.recentChapters ?? 0} 章 · 人物状态 ${memory.characterStates ?? 0} 人`,
+    );
+    if (memory.chars) {
+      const c = memory.chars;
+      lines.push(`各段字数：设定 ${c.canon} · 人物 ${c.cast} · 前情 ${c.previous} · 卷概要 ${c.volumeSummaries} · 细纲 ${c.outline} · 红线 ${c.redline}`);
+    }
+  }
+  if (input.promptHash) lines.push(`提示词指纹 ${String(input.promptHash).slice(0, 12)}`);
+
+  return {
+    label: overrides.length > 0 ? `提示词 +${overrides.length} 项覆盖` : '提示词 默认',
+    title: lines.join('\n'),
+  };
+}
+
 export default function Workbench() {
   const { id = '' } = useParams();
   const navigate = useNavigate();
@@ -438,6 +479,17 @@ export default function Workbench() {
           {chapter.summaryStale ? (
             <span className="chip border-clay/25 bg-clay/[0.07] text-clay">记忆待更新</span>
           ) : null}
+          {(() => {
+            const badge = promptBadge(chapter);
+            return badge ? (
+              <span
+                className="chip cursor-help border-ink/10 bg-white/70"
+                title={badge.title}
+              >
+                {badge.label}
+              </span>
+            ) : null;
+          })()}
           <button
             onClick={() => setMobilePanel('review')}
             aria-label="打开审稿面板"
