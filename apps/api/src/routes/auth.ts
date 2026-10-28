@@ -187,12 +187,21 @@ authRouter.post('/login', rateLimit({ windowMs: 60_000, max: 12 }), asyncHandler
     res.status(400).json({ error: 'invalid_input', message: '请输入邮箱与密码' });
     return;
   }
-  const user = await store.one<{ id: string; email: string; name: string; password_hash: string; plan: string }>(
-    'SELECT id, email, name, password_hash, plan FROM users WHERE email = ?', parsed.data.email.toLowerCase(),
+  const user = await store.one<{
+    id: string; email: string; name: string; password_hash: string; plan: string; status: string;
+  }>(
+    'SELECT id, email, name, password_hash, plan, status FROM users WHERE email = ?', parsed.data.email.toLowerCase(),
   );
   if (!user || !verifyPassword(parsed.data.password, user.password_hash)) {
     logger.warn('login_failed', { email: parsed.data.email });
     res.status(401).json({ error: 'bad_credentials', message: '邮箱或密码错误' });
+    return;
+  }
+  // 停用账号只拦登录：密码校验通过后才提示"已停用"，避免把账号存在性暴露给不知道密码的人。
+  // 既有会话按本期口径不立即失效（改稿/导出仍可用），彻底下线留给后续的会话纪元。
+  if (user.status !== 'active') {
+    logger.warn('login_blocked_disabled', { userId: user.id });
+    res.status(403).json({ error: 'account_disabled', message: '账号已停用，请联系客服' });
     return;
   }
   await store.exec(

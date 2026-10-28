@@ -24,6 +24,8 @@ CREATE TABLE IF NOT EXISTS users (
   name TEXT NOT NULL,
   password_hash TEXT NOT NULL,
   plan TEXT NOT NULL DEFAULT 'trial',
+  -- active | disabled：停用只拦新登录，已签发的会话不立即失效（见 routes/auth.ts 的登录分支）
+  status TEXT NOT NULL DEFAULT 'active',
   -- 手机号：新注册必填，仅做格式 + 唯一校验（不发短信）；历史账号可为 NULL
   phone TEXT,
   -- trial 账号的到期时间（注册时间 + 14 天）；creator/studio 为 NULL
@@ -588,6 +590,14 @@ try {
 // 既让作者能看到"这章参考了什么"，也是提示词 A/B 评测的可比变量。
 try {
   db.exec('ALTER TABLE chapters ADD COLUMN memory_json TEXT');
+} catch {
+  /* 列已存在 */
+}
+
+// 轻量迁移：账号状态（active | disabled）。存量账号默认 active，客服停用后只拦新登录，
+// 已登录会话按本期口径继续可用——彻底下线需要 users 侧的会话纪元，留到后续阶段。
+try {
+  db.exec("ALTER TABLE users ADD COLUMN status TEXT NOT NULL DEFAULT 'active'");
 } catch {
   /* 列已存在 */
 }

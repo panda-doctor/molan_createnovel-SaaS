@@ -6,7 +6,9 @@
  */
 import { Router } from 'express';
 import { adminAuthRouter } from './auth';
+import { adminUsersRouter } from './users';
 
 export const adminRouter = Router();
 
 adminRouter.use('/auth', adminAuthRouter);
+adminRouter.use('/users', adminUsersRouter);
