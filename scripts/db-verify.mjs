@@ -20,6 +20,12 @@ if (!existsSync(file)) {
   process.exit(1);
 }
 
+// 加密备份不能直接打开：给出可执行的替代命令，而不是"无法打开数据库"这种误导性报错
+if (file.endsWith('.enc')) {
+  console.error(`这是加密备份，请改用：npm run db:backup -- --verify "${file}"`);
+  process.exit(1);
+}
+
 let db;
 try {
   db = new DatabaseSync(file, { readOnly: true });
