@@ -10,6 +10,8 @@ const MIN_SECRET_LENGTH = 32;
 export const config = {
   port: Number(process.env.PORT ?? 8787),
   webOrigin: process.env.WEB_ORIGIN ?? 'http://localhost:5173',
+  /** 管理后台来源（生产必配）。开发期走 Vite 代理，不需要它。 */
+  adminOrigin: process.env.ADMIN_ORIGIN ?? '',
   sessionSecret: process.env.SESSION_SECRET ?? DEFAULT_SESSION_SECRET,
   masterKey: process.env.MASTER_KEY ?? DEFAULT_MASTER_KEY,
   dbPath: process.env.DATABASE_PATH ?? join(repoRoot, '.data', 'novel.db'),

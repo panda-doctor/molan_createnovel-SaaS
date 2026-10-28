@@ -29,7 +29,8 @@
     "compliance:purge": "node scripts/compliance-purge.mjs",
     "prompt": "tsx scripts/prompt.ts",
     "prompt:eval": "tsx scripts/prompt-eval.ts",
-    "seed": "npm run seed -w @novel/api"
+    "seed": "npm run seed -w @novel/api",
+    "seed:admin": "npm run seed:admin -w @novel/api"
   },
   "engines": {
     "node": ">=22"

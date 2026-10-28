@@ -54,16 +54,31 @@ export function maskKey(plain: string): string {
 export interface SessionPayload {
   userId: string;
   exp: number;
+  /** 会话作用域：用户端与管理员端互不通用。老 token 没有该字段，按 user 处理 */
+  scope?: 'user' | 'admin';
+  /** 会话纪元：与库里的 session_epoch 比对，用于登出/改密码后立即吊销（老 token 无此字段视为 0） */
+  epoch?: number;
 }
 
-export function signSession(userId: string): string {
-  const payload: SessionPayload = { userId, exp: Date.now() + SESSION_TTL_MS };
+export function signSession(
+  userId: string,
+  options: { scope?: 'user' | 'admin'; ttlMs?: number; epoch?: number } = {},
+): string {
+  const payload: SessionPayload = {
+    userId,
+    exp: Date.now() + (options.ttlMs ?? SESSION_TTL_MS),
+    scope: options.scope ?? 'user',
+    epoch: options.epoch ?? 0,
+  };
   const body = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
   const sig = createHmac('sha256', config.sessionSecret).update(body).digest('base64url');
   return `${body}.${sig}`;
 }
 
-export function verifySession(token: string | undefined): SessionPayload | null {
+export function verifySession(
+  token: string | undefined,
+  expectedScope: 'user' | 'admin' = 'user',
+): SessionPayload | null {
   if (!token) return null;
   const [body, sig] = token.split('.');
   if (!body || !sig) return null;
@@ -72,6 +87,8 @@ export function verifySession(token: string | undefined): SessionPayload | null 
   try {
     const payload = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as SessionPayload;
     if (!payload.userId || payload.exp < Date.now()) return null;
+    // 作用域必须匹配：用户 cookie 不能当管理员用，反之亦然
+    if ((payload.scope ?? 'user') !== expectedScope) return null;
     return payload;
   } catch {
     return null;

@@ -14,6 +14,7 @@ import { booksRouter } from './routes/books';
 import { chaptersRouter } from './routes/chapters';
 import { jobsRouter } from './routes/jobs';
 import { leadsRouter } from './routes/leads';
+import { adminRouter } from './routes/admin';
 import { logger } from './logger';
 import { mailStatus } from './mailer';
 import { outboxStats } from './mail-outbox';
@@ -38,7 +39,9 @@ export function createApp(): express.Express {
   if (config.isProd) app.set('trust proxy', 1);
   // 追踪 ID 必须最先挂载：后续任何中间件报错都能带上同一个 requestId
   app.use(requestLogger());
-  app.use(cors({ origin: config.webOrigin, credentials: true }));
+  // 用户端与后台是两个来源：两边都要放进白名单，且必须带 credentials 才能传 Cookie
+  const allowedOrigins = [config.webOrigin, config.adminOrigin].filter(Boolean);
+  app.use(cors({ origin: allowedOrigins, credentials: true }));
   // 保留原始 body：微信回调验签必须对原始字节签名，不能依赖重新序列化
   app.use(express.json({
     limit: '1mb',
@@ -115,6 +118,7 @@ export function createApp(): express.Express {
   app.use('/api/chapters', chaptersRouter);
   app.use('/api/jobs', jobsRouter);
   app.use('/api/leads', leadsRouter);
+  app.use('/api/admin', adminRouter);
 
   // 生产：同域托管构建产物，避免额外 CORS/证书成本
   const webDist = fileURLToPath(new URL('../../web/dist', import.meta.url));

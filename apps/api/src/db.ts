@@ -356,6 +356,45 @@ CREATE TABLE IF NOT EXISTS auth_tokens (
 
 CREATE INDEX IF NOT EXISTS idx_auth_tokens_user
   ON auth_tokens(user_id, kind);
+
+-- 管理后台账号：与 C 端 users 完全分离。
+-- 运营/客服不是付费用户，混进 users 会污染留存、额度与账单统计。
+CREATE TABLE IF NOT EXISTS admin_users (
+  id TEXT PRIMARY KEY,
+  email TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  password_hash TEXT NOT NULL,
+  -- super_admin | ops | support | finance（角色→权限映射在代码里，见 admin/permissions.ts）
+  role TEXT NOT NULL,
+  -- active | disabled：禁用后立即失效（每次请求都查库校验）
+  status TEXT NOT NULL DEFAULT 'active',
+  -- 会话纪元：登出/改密码时自增，使已签发的旧 token 立即失效（无状态会话的唯一吊销手段）
+  session_epoch INTEGER NOT NULL DEFAULT 0,
+  last_login_at TEXT,
+  created_at TEXT NOT NULL
+);
+
+-- 管理员操作审计：写操作留痕。资金与权限类操作与业务写入同事务，避免"业务改了但没留痕"。
+CREATE TABLE IF NOT EXISTS admin_audit_logs (
+  id TEXT PRIMARY KEY,
+  admin_id TEXT NOT NULL,
+  admin_email TEXT NOT NULL,
+  action TEXT NOT NULL,
+  target_type TEXT NOT NULL,
+  target_id TEXT NOT NULL,
+  before_json TEXT,
+  after_json TEXT,
+  reason TEXT NOT NULL DEFAULT '',
+  ip TEXT,
+  ua TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_admin_audit_created
+  ON admin_audit_logs(created_at);
+
+CREATE INDEX IF NOT EXISTS idx_admin_audit_target
+  ON admin_audit_logs(target_type, target_id);
 `);
 
 // 轻量迁移：老库补 plan 列（新库建表时已包含）
@@ -363,6 +402,13 @@ try {
   db.exec("ALTER TABLE users ADD COLUMN plan TEXT NOT NULL DEFAULT 'trial'");
 } catch {
   /* 列已存在 */
+}
+
+// 轻量迁移：开发期间 admin_users 可能已按旧结构建过，补会话纪元列
+try {
+  db.exec('ALTER TABLE admin_users ADD COLUMN session_epoch INTEGER NOT NULL DEFAULT 0');
+} catch {
+  /* 列已存在或表尚未创建 */
 }
 
 // 轻量迁移：老库补邮箱验证时间（NULL 表示未验证）
