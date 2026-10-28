@@ -24,6 +24,7 @@ export interface AdminRow {
   status: string;
   password_hash: string;
   session_epoch: number;
+  must_change_password: number;
   last_login_at: string | null;
   created_at: string;
 }
@@ -34,6 +35,8 @@ export interface AdminContext {
   name: string;
   role: AdminRole;
   permissions: Permission[];
+  /** 仍在用超管分配的一次性初始密码时为 true，改密成功后清零 */
+  mustChangePassword: boolean;
 }
 
 // 与 auth.ts 的 req.user 同型：挂在 Express.Request 上，供后续中间件使用
@@ -72,6 +75,7 @@ function toContext(row: AdminRow): AdminContext | null {
     name: row.name,
     role: row.role,
     permissions: permissionsOf(row.role),
+    mustChangePassword: row.must_change_password === 1,
   };
 }
 

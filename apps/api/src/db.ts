@@ -372,6 +372,8 @@ CREATE TABLE IF NOT EXISTS admin_users (
   status TEXT NOT NULL DEFAULT 'active',
   -- 会话纪元：登出/改密码时自增，使已签发的旧 token 立即失效（无状态会话的唯一吊销手段）
   session_epoch INTEGER NOT NULL DEFAULT 0,
+  -- 首登待改密：超管创建时未指定密码（由系统生成一次性初始密码）则置 1，本人改密成功后清零
+  must_change_password INTEGER NOT NULL DEFAULT 0,
   last_login_at TEXT,
   created_at TEXT NOT NULL
 );
@@ -409,6 +411,13 @@ try {
 // 轻量迁移：开发期间 admin_users 可能已按旧结构建过，补会话纪元列
 try {
   db.exec('ALTER TABLE admin_users ADD COLUMN session_epoch INTEGER NOT NULL DEFAULT 0');
+} catch {
+  /* 列已存在或表尚未创建 */
+}
+
+// 轻量迁移：老库补「首登待改密」标记；旧账号按 0（无需强制改密）处理
+try {
+  db.exec('ALTER TABLE admin_users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0');
 } catch {
   /* 列已存在或表尚未创建 */
 }

@@ -213,7 +213,7 @@ describe('个人中心', () => {
     const ok = await patch('/api/admin/auth/me', { currentPassword: PASSWORD, newPassword: 'new-password-123' }, cookie);
     expect(ok.status).toBe(200);
 
-    // 当前会话因纪元前移而失效
+    // 改密后旧 token 因纪元前移而失效（响应会另发新 Cookie，浏览器侧用新 token 继续）
     expect((await get('/api/admin/auth/me', cookie)).status).toBe(401);
     // 新密码可登录，旧密码不可
     const relogin = await post<LoginBody>('/api/admin/auth/login', { email: EMAIL, password: 'new-password-123' });

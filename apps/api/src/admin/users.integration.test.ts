@@ -6,7 +6,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 /**
  * 后台用户管理（阶段 2）集成测试：真实 Express 实例 + 独立 SQLite 库 + 手工 Cookie。
- * 覆盖边界而非 CRUD：手机号 PII 只对 user:read:pii 可见；客服改方案必须 403；
+ * 覆盖边界而非 CRUD：手机号 PII 只对 user:read:pii 可见（响应字段与搜索条件两侧）；客服改方案必须 403；
  * 写操作与审计同事务；停用后不能登录，但既有会话按本期口径不立即失效。
  */
 
@@ -26,6 +26,8 @@ let baseUrl = '';
 const ADMIN_PASSWORD = 'correct-horse-battery';
 const USER_PASSWORD = 'user-password-123';
 const ALICE_PHONE = '13800000001';
+// 只出现在「筛选侧泄露」用例里的手机号：种子数据不包含它，命中与否只取决于新增的那条记录
+const PII_SEARCH_PHONE = '13800138000';
 const ROLES = ['ops', 'support', 'finance'] as const;
 // 只算两次 scrypt：同一密码复用同一个 hash，避免 beforeEach 里 8 次派生拖慢整个文件
 const ADMIN_HASH = hashPassword(ADMIN_PASSWORD);
@@ -214,6 +216,45 @@ describe('手机号 PII', () => {
     const body = (await call<ListBody>('GET', '/api/admin/users', { cookie: await loginAdmin('ops') })).body;
     expect(body.items.find((item) => item.id === 'u-alice')?.phone).toBe(ALICE_PHONE);
     expect(body.items.find((item) => item.id === 'u-carol')?.phone).toBeNull();
+  });
+
+  it('没有 user:read:pii 的角色不能用手机号搜到用户（筛选侧不得泄露）', async () => {
+    // 两个用户：一个用手机号能被命中，一个不能。种子数据里不存在 13800138000，
+    // 所以任何命中都只可能来自 u-pii-hit；u-pii-miss 用来证明库非空、查询本身是有效的。
+    const insertUser = (id: string, email: string, name: string, phone: string | null, createdAt: string): void => {
+      exec(
+        `INSERT INTO users (id, email, name, password_hash, plan, status, phone, trial_ends_at, created_at)
+         VALUES (?, ?, ?, ?, 'trial', 'active', ?, NULL, ?)`,
+        id, email, name, USER_HASH, phone, createdAt,
+      );
+    };
+    insertUser('u-pii-hit', 'pii-hit@example.com', '手机号命中', PII_SEARCH_PHONE, '2026-01-06T00:00:00.000Z');
+    insertUser('u-pii-miss', 'pii-miss@example.com', '手机号不命中', null, '2026-01-07T00:00:00.000Z');
+
+    const byPhone = `/api/admin/users?q=${PII_SEARCH_PHONE}`;
+
+    const finance = await call<ListBody>('GET', byPhone, { cookie: await loginAdmin('finance') });
+    expect(finance.status).toBe(200);
+    expect(
+      finance.body.total,
+      '筛选侧泄露：finance 没有 user:read:pii，phone 字段虽被省略，q 却仍在匹配 u.phone——'
+        + '手机号必须从无 PII 权限者的搜索条件里剔除，否则"字段不可见"只是假象，仍可拿手机号反查账号。',
+    ).toBe(0);
+    expect(finance.body.items).toEqual([]);
+
+    // 对照组：同一角色用非 PII 关键字仍能搜到该用户，说明 finance 的搜索链路本身是通的。
+    const byEmail = await call<ListBody>(
+      'GET', `/api/admin/users?q=${encodeURIComponent('pii-hit@example.com')}`, { cookie: await loginAdmin('finance') },
+    );
+    expect(byEmail.body.items.map((item) => item.id)).toEqual(['u-pii-hit']);
+
+    const ops = await call<ListBody>('GET', byPhone, { cookie: await loginAdmin('ops') });
+    expect(ops.status).toBe(200);
+    expect(
+      ops.body.total,
+      'ops 拥有 user:read:pii，手机号本应参与 q 搜索；这里为 0 说明搜索分支或种子数据写错了。',
+    ).toBeGreaterThanOrEqual(1);
+    expect(ops.body.items.map((item) => item.id)).toContain('u-pii-hit');
   });
 });
 

@@ -69,6 +69,7 @@ adminAuthRouter.post('/login', loginLimiter, asyncHandler(async (req, res) => {
       name: row.name,
       role: row.role,
       roleLabel: ROLE_LABELS[row.role],
+      mustChangePassword: row.must_change_password === 1,
     },
     permissions,
     menus: menusFor(permissions),
@@ -98,6 +99,7 @@ adminAuthRouter.get('/me', requireAdmin, (req, res) => {
       name: admin.name,
       role: admin.role,
       roleLabel: ROLE_LABELS[admin.role],
+      mustChangePassword: admin.mustChangePassword,
     },
     permissions: admin.permissions,
     menus: menusFor(admin.permissions),
@@ -134,9 +136,15 @@ adminAuthRouter.patch('/me', requireAdmin, asyncHandler(async (req, res) => {
       res.status(400).json({ error: 'invalid_password', message: '当前密码不正确' });
       return;
     }
-    exec('UPDATE admin_users SET password_hash = ? WHERE id = ?', hashPassword(newPassword), admin.id);
-    // 改密码后让其他已签发的会话全部失效（当前这条也失效，前端会跳登录）
-    exec('UPDATE admin_users SET session_epoch = session_epoch + 1 WHERE id = ?', admin.id);
+    // 改密即前移纪元，使所有已签发的旧 token 作废；但给**当前**会话换发一枚新 token：
+    // 否则首登强制改密会被立刻踢回登录页，「待改密」提示无法在原地消失。
+    // 同时清掉首登标记——旧密码从此不能再登录。
+    const nextEpoch = (row.session_epoch ?? 0) + 1;
+    exec(
+      'UPDATE admin_users SET password_hash = ?, session_epoch = ?, must_change_password = 0 WHERE id = ?',
+      hashPassword(newPassword), nextEpoch, admin.id,
+    );
+    setAdminCookie(res, issueAdminSession(admin.id, nextEpoch));
   }
   if (name) exec('UPDATE admin_users SET name = ? WHERE id = ?', name, admin.id);
 
