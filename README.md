@@ -121,7 +121,7 @@ novel-saas/
 ## 关键取舍
 
 1. **技术栈**：Web 端按交付环境使用 Vite + React 18（非 Next.js）；API 用 Express 而非 NestJS，减少启动与依赖成本，分层仍按 module/route 划分。
-2. **数据库**：开发与生产均为 `node:sqlite` 单文件，生产通过卷挂载持久化，备份用 `VACUUM INTO` 在线快照。Postgres 迁移已暂缓（`docs/postgres-migration.md`），schema 与 DataStore 抽象保留，出现多实例/高并发需求时再启用。
+2. **数据库**：开发与生产均为 `node:sqlite` 单文件，生产通过卷挂载持久化。备份用 `VACUUM INTO` 在线快照，**快照先经 `PRAGMA integrity_check` 校验，再用 `MASTER_KEY` 加密为 `.db.enc`**；恢复时先校验完整性再覆盖，密钥不匹配直接拒绝且不动现有库。旧的明文 `.db` 备份仍可恢复。日志类表按保留期自动清理（`llm_calls` 30 天 / `events` 90 天 / 已读通知 30 天 / `generation_logs` 90 天，可用 `RETENTION_*` 覆盖、`RETENTION_DRY_RUN=1` 只统计）。Postgres 迁移已暂缓（`docs/postgres-migration.md`），schema 与 DataStore 抽象保留，出现多实例/高并发需求时再启用。
 3. **队列**：进程内调度器（`apps/api/src/job-queue.ts`）——全局并发上限默认 2（`MAX_CONCURRENT_JOBS` 可配）、按方案优先（工作室 > 创作者 > 试用，同优先级 FIFO、不抢占运行中的任务）、服务重启后按 `generation_logs` 的 reserved 记录**续跑剩余章节**。仍是单进程实现：**多实例部署前必须外置**（BullMQ + Redis），`deploy/docker-compose.yml` **目前未预置** Redis。
 4. **幂等**：`ON CONFLICT (book_id, chapter_index) DO NOTHING` + 章号唯一约束，修复了旧流水线"写节点配 retryOnFail + 无 client_token"的双写风险。
 5. **演示模式**：无 Key 时返回固定演示稿并在 UI 明示，避免把假内容当成真实产出。
