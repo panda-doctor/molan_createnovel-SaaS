@@ -6,7 +6,7 @@ import { requireAuth } from '../auth';
 import { apiKeyFor, enqueueChapter } from '../generation';
 import { refreshChapterSummary, scheduleSummaryRefresh } from '../memory';
 import { limitsFor, planOf, trialBlock } from '../plans';
-import { regenUsed } from '../quotas';
+import { quotaFor, regenUsed } from '../quotas';
 import { callLlm } from '../llm';
 import { assertContentAllowed, isModerationBlocked } from '../moderation';
 import { asyncHandler } from '../http';
@@ -265,6 +265,17 @@ chaptersRouter.post('/:id/regenerate', asyncHandler(async (req, res) => {
       });
       return;
     }
+
+    // 试用版每日额度覆盖“新章 + 重生成”：当天已生成过一章后，旧章也不能再重生成。
+    const quota = quotaFor(req.user!.id, chapter.book_id, req.user!.plan);
+    if (planOf(req.user!.plan) === 'trial' && quota.remaining !== null && quota.remaining <= 0) {
+      res.status(403).json({
+        error: 'daily_limit',
+        message: '今日生成额度已用完（每天 1 章，重生成也计入），明天再来或升级方案',
+      });
+      return;
+    }
+
     const limit = limitsFor(req.user!.plan).freeRegeneratePerChapter ?? 0;
     if (regenUsed(chapter.book_id, chapter.chapter_index) >= limit) {
       res.status(403).json({

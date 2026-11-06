@@ -7,7 +7,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 /**
  * 定价与配额集成测试：
  * - 注册手机号唯一、试用期 14 天
- * - 免费版每天 1 章、导出 TXT 前每章可重生成 1 次
+ * - 免费版每天 1 章（新章与重生成合计）、导出 TXT 前每章可重生成 1 次
  * - 试用到期后停生成、保留改稿与导出
  * - 创作者每本书每天 6 章、修改/重生成不限
  */
@@ -175,17 +175,13 @@ describe('免费版：每天 1 章、导出前可重生成 1 次', () => {
     expect(second.body.error).toBe('daily_limit');
   });
 
-  it('同一章只能免费重生成 1 次，导出 TXT 后彻底关闭', async () => {
+  it('生成下一章后，旧章节重生成也被每日额度拒绝', async () => {
     const book = await call(`/books/${bookId}`);
     const chapterId = book.body.chapters[0].id;
 
-    const first = await call(`/chapters/${chapterId}/regenerate`, { method: 'POST' });
-    expect(first.status).toBe(202);
-    expect((await waitJob(first.body.jobId)).status).toBe('succeeded');
-
-    const second = await call(`/chapters/${chapterId}/regenerate`, { method: 'POST' });
-    expect(second.status).toBe(403);
-    expect(second.body.error).toBe('regen_limit');
+    const regen = await call(`/chapters/${chapterId}/regenerate`, { method: 'POST' });
+    expect(regen.status).toBe(403);
+    expect(regen.body.error).toBe('daily_limit');
 
     const exported = await call(`/books/${bookId}/export`);
     expect(exported.status).toBe(200);
@@ -194,7 +190,7 @@ describe('免费版：每天 1 章、导出前可重生成 1 次', () => {
     expect(withExport.body.quota.exportedAt).toBeTruthy();
     expect(withExport.body.quota.freeRegenerateAllowed).toBe(false);
 
-    // 导出检查优先于次数检查：已用尽额度的章也返回 export_locked
+    // 导出检查优先于额度检查：已导出的书返回 export_locked
     const afterExport = await call(`/chapters/${chapterId}/regenerate`, { method: 'POST' });
     expect(afterExport.status).toBe(403);
     expect(afterExport.body.error).toBe('export_locked');
@@ -215,6 +211,40 @@ describe('免费版：每天 1 章、导出前可重生成 1 次', () => {
     });
     expect(res.status).toBe(403);
     expect(res.body.error).toBe('plan_limit');
+  });
+});
+
+describe('试用版：重生成占用每日额度', () => {
+  let bookId = '';
+
+  beforeAll(async () => {
+    expect((await register('regen-quota@example.com', '13911110006')).status).toBe(201);
+    bookId = await createBook('重生成额度测试书', 12, 3);
+    await planBook(bookId);
+    // 预置一个已有章节，模拟“旧章节”；此时当天还没有生成记录，额度为 1。
+    const at = new Date().toISOString();
+    exec(
+      `INSERT INTO chapters (id, book_id, volume_index, chapter_index, title, content, word_count, status, created_at, updated_at)
+       VALUES ('c-trial-regen', ?, 1, 1, '第1章', '旧正文', 2000, 'generated', ?, ?)`,
+      bookId, at, at,
+    );
+  });
+
+  it('第一次重生成成功并消耗额度，第二次被每日额度拒绝', async () => {
+    const before = await call(`/books/${bookId}`);
+    expect(before.body.quota.remainingToday).toBe(1);
+
+    const first = await call('/chapters/c-trial-regen/regenerate', { method: 'POST' });
+    expect(first.status).toBe(202);
+    expect((await waitJob(first.body.jobId)).status).toBe('succeeded');
+
+    const after = await call(`/books/${bookId}`);
+    expect(after.body.quota.generatedToday).toBe(1);
+    expect(after.body.quota.remainingToday).toBe(0);
+
+    const second = await call('/chapters/c-trial-regen/regenerate', { method: 'POST' });
+    expect(second.status).toBe(403);
+    expect(second.body.error).toBe('daily_limit');
   });
 });
 
@@ -336,6 +366,16 @@ describe('创作者：每本每天 4 章，修改不限', () => {
     const detailB = await call(`/books/${bookB}`);
     expect(detailA.body.quota.generatedToday).toBe(4);
     expect(detailB.body.quota.generatedToday).toBe(1);
+  });
+
+  it('每日新章额度用尽后，付费方案仍可重生成', async () => {
+    const detail = await call(`/books/${bookA}`);
+    expect(detail.body.quota.remainingToday).toBe(0);
+    const chapterId = detail.body.chapters[0].id;
+
+    const regen = await call(`/chapters/${chapterId}/regenerate`, { method: 'POST' });
+    expect(regen.status).toBe(202);
+    expect((await waitJob(regen.body.jobId)).status).toBe('succeeded');
   });
 
   it('重生成不限次数', async () => {

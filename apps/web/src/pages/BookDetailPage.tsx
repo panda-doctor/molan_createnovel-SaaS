@@ -138,6 +138,14 @@ export default function BookDetailPage() {
 
   const regenerateChapter = async (chapter: ChapterItem) => {
     if (chapterJobId) return;
+    if (book?.quota.trialExpired) {
+      setActionError('试用已结束，旧章节仍可阅读、改稿与导出，但不能继续生成');
+      return;
+    }
+    if (book?.quota.plan === 'trial' && book.quota.remainingToday === 0) {
+      setActionError('今日生成额度已用完（每天 1 章，重生成也计入），明天再来或升级方案');
+      return;
+    }
     setActionError('');
     setRegeneratingChapterId(chapter.id);
     try {
@@ -229,7 +237,14 @@ export default function BookDetailPage() {
   };
 
   const start = async (target?: number) => {
-    if (!book || !book.quota.canGenerate) return;
+    if (!book) return;
+    if (!book.quota.canGenerate) {
+      setActionError(book.quota.trialExpired
+        ? '试用已结束，仍可阅读、改稿与导出，但不能继续生成'
+        : '今日生成额度已用完（每天 1 章，重生成也计入），明天再来或升级方案');
+      return;
+    }
+    setActionError('');
     setBusy(true);
     setError('');
     try {
@@ -341,14 +356,16 @@ export default function BookDetailPage() {
   const jobRunning = job?.status === 'running' || job?.status === 'queued';
   const quota = book.quota;
   const isTrial = quota.plan === 'trial';
-  const generateDisabled = busy || jobRunning || !quota.canGenerate;
+  const generateDisabled = busy || jobRunning;
   const generateLabel = quota.trialExpired
     ? '试用已结束'
     : jobRunning
       ? '生成中'
-      : isTrial
-        ? '生成下一章'
-        : '生成本卷';
+      : !quota.canGenerate
+        ? '今日额度已用完'
+        : isTrial
+          ? '生成下一章'
+          : '生成本卷';
 
   return (
     <div className="mx-auto max-w-6xl px-6 py-10">
@@ -456,7 +473,7 @@ export default function BookDetailPage() {
       ) : isTrial ? (
         <p className="mt-4 rounded-xl border border-teal-600/20 bg-teal-600/[0.05] px-4 py-2.5 text-[12.5px] text-teal-700">
           免费试用剩余 {quota.trialDaysLeft ?? 0} 天 · 今日还可生成 {quota.remainingToday ?? 0} 章（每天 1 章，逐章生成）
-          {quota.exportedAt ? ' · 已导出，重生成额度已关闭' : ' · 首次导出前每章可免费重生成 1 次'}
+          {quota.exportedAt ? ' · 已导出，重生成额度已关闭' : ' · 首次导出前每章可重生成 1 次（计入今日额度）'}
         </p>
       ) : quota.dailyLimit !== null ? (
         <p className="mt-4 rounded-xl border border-ink/10 bg-white/60 px-4 py-2.5 text-[12.5px] text-ink-soft">

@@ -1,6 +1,6 @@
 import { AI_LABEL_VERSION } from './ai-label';
 import { exec, now, one, uid } from './db';
-import { limitsFor } from './plans';
+import { limitsFor, planOf } from './plans';
 
 /**
  * 生成额度台账。
@@ -17,10 +17,11 @@ export interface QuotaState {
   remaining: number | null;
 }
 
-export function generatedToday(userId: string, bookId: string): number {
+export function generatedToday(userId: string, bookId: string, includeRegen = false): number {
+  const kinds = includeRegen ? "kind IN ('new', 'regen')" : "kind = 'new'";
   const row = one<{ n: number }>(
     `SELECT COUNT(*) AS n FROM generation_logs
-     WHERE user_id = ? AND book_id = ? AND day = ? AND kind = 'new' AND status <> 'failed'`,
+     WHERE user_id = ? AND book_id = ? AND day = ? AND ${kinds} AND status <> 'failed'`,
     userId, bookId, dayKey(),
   );
   return row?.n ?? 0;
@@ -37,7 +38,9 @@ export function grantedChapters(userId: string, bookId: string, day = dayKey()):
 
 export function quotaFor(userId: string, bookId: string, plan: string | null | undefined): QuotaState {
   const base = limitsFor(plan).chaptersPerDay;
-  const used = generatedToday(userId, bookId);
+  // 试用版的 1 章/天覆盖“新章 + 重生成”；付费方案仍只把新章计入每日额度，
+  // 重生成由 freeRegeneratePerChapter（null=不限）单独控制。
+  const used = generatedToday(userId, bookId, planOf(plan) === 'trial');
   if (base == null) return { limit: null, used, remaining: null };
   const limit = base + grantedChapters(userId, bookId);
   return { limit, used, remaining: Math.max(0, limit - used) };
