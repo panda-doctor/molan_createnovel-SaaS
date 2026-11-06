@@ -36,7 +36,6 @@ export async function refreshChapterSummary(chapterId: string, jobId?: string): 
   const result = await callLlm({
     userId: row.user_id,
     apiKey: apiKeyFor(row.user_id),
-    model: 'deepseek-chat',
     temperature: 0.3,
     maxTokens: 800,
     jobId,

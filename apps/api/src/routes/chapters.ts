@@ -101,7 +101,7 @@ chaptersRouter.patch('/:id', asyncHandler(async (req, res) => {
   }
   const content = parsed.data.content;
   try {
-    await assertContentAllowed({ text: content, scene: 'rewrite_output', userId: req.user!.id });
+    await assertContentAllowed({ text: content, scene: 'rewrite_output', userId: req.user!.id, chapterId: req.params.id });
   } catch (error) {
     if (isModerationBlocked(error)) {
       res.status(422).json({ error: 'content_rejected', message: (error as Error).message });
@@ -183,7 +183,7 @@ chaptersRouter.patch('/:id/summary', asyncHandler(async (req, res) => {
 
   const summary = parsed.data.summary;
   try {
-    await assertContentAllowed({ text: summary, scene: 'rewrite_output', userId: req.user!.id });
+    await assertContentAllowed({ text: summary, scene: 'rewrite_output', userId: req.user!.id, chapterId: req.params.id });
   } catch (error) {
     if (isModerationBlocked(error)) {
       res.status(422).json({ error: 'content_rejected', message: (error as Error).message });
@@ -389,7 +389,7 @@ chaptersRouter.post('/:id/rewrite', asyncHandler(async (req, res) => {
   });
 
   try {
-    await assertContentAllowed({ text: result.content, scene: 'rewrite_output', userId: req.user!.id });
+    await assertContentAllowed({ text: result.content, scene: 'rewrite_output', userId: req.user!.id, chapterId: req.params.id });
   } catch (error) {
     if (isModerationBlocked(error)) {
       res.status(422).json({ error: 'content_rejected', message: (error as Error).message });

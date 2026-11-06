@@ -20,7 +20,6 @@ import {
 import { exec, many, now, one, parseJson, uid } from './db';
 import { apiKeyFor } from './api-key';
 import { AI_LABEL_VERSION } from './ai-label';
-import { config } from './config';
 import { refreshStaleWindow } from './memory';
 import { enqueueJobDoneMail } from './mail-outbox';
 import { markChapterAi, markChapterLog, markJobLogs, reserveNew, reserveRegen } from './quotas';
@@ -384,6 +383,8 @@ interface ChapterDraft {
   rounds: number;
   status: 'generated' | 'needs_review';
   mock: boolean;
+  /** 本章实际使用的模型；mock 为 mock */
+  model: string;
   /** 本章使用的提示词段指纹与版本（S7 追溯） */
   promptHash: string;
   promptVersions: string;
@@ -490,12 +491,12 @@ async function produceChapter(
   const usedMock: boolean[] = [];
   // 演示模式的人名取自这本书的 canon：正文必须与设定卡一致（作者改过名字也要跟着变）
   const demoCast = castFromCanon(canon, book.topic);
-  const draft = await callLlm({
+  const mainResult = await callLlm({
     userId, apiKey: key, prompt, temperature: 0.7, maxTokens: 8192, jobId, chapterIndex,
     mock: () => { usedMock[0] = true; return composeChapter(chapterIndex, demoCast); },
   });
 
-  let text = draft.content;
+  let text = mainResult.content;
   let qc: QcReport = runQc(text);
   let report: ReviewReport | null = null;
   let rounds = 0;
@@ -536,10 +537,10 @@ async function produceChapter(
   }
 
   // 最终正文落库前过审：阻断时抛 ModerationBlockedError，由任务层映射为 moderation_blocked
-  await assertContentAllowed({ text, scene: 'chapter_output', userId });
+  await assertContentAllowed({ text, scene: 'chapter_output', userId, jobId });
 
   const summaryResult = await callLlm({
-    userId, apiKey: key, model: 'deepseek-chat', temperature: 0.3, maxTokens: 800, jobId, chapterIndex,
+    userId, apiKey: key, temperature: 0.3, maxTokens: 800, jobId, chapterIndex,
     prompt: buildSummaryPrompt(text, promptOverrides()),
     mock: () => mockSummary(text, chapterIndex, demoCast),
   });
@@ -555,6 +556,7 @@ async function produceChapter(
     rounds,
     status: pass ? 'generated' : 'needs_review',
     mock: Boolean(usedMock[0]),
+    model: mainResult.model,
     promptHash: promptSnapshot.hash,
     promptVersions: JSON.stringify(promptSnapshot.versions),
     memoryTrace,
@@ -566,7 +568,7 @@ async function generateChapter(
   userId: string, book: BookRow, volume: VolumeRow, chapterIndex: number, chapterTask: string, jobId: string,
 ): Promise<boolean> {
   const draft = await produceChapter(userId, book, volume, chapterIndex, chapterTask, jobId);
-  const aiModel = draft.mock ? 'demo' : config.llmModel;
+  const aiModel = draft.mock ? 'demo' : draft.model;
   exec(
     `INSERT INTO chapters (id, book_id, volume_index, chapter_index, title, content, word_count, summary, status,
       qc_json, review_json, metrics_json, rounds, human_edited, ai_generated, ai_label_version, ai_model,
@@ -607,7 +609,7 @@ export async function regenerateChapter(
   if (!existing) throw new Error('章节不存在，无法重新生成');
 
   const draft = await produceChapter(userId, book, volume, chapterIndex, chapterTask, jobId);
-  const aiModel = draft.mock ? 'demo' : config.llmModel;
+  const aiModel = draft.mock ? 'demo' : draft.model;
   exec(
     `UPDATE chapters SET title = ?, content = ?, word_count = ?, summary = ?, status = ?,
       qc_json = ?, review_json = ?, metrics_json = ?, rounds = ?, human_edited = 0,

@@ -1,10 +1,12 @@
 import { exec, now, uid } from './db';
-import { config } from './config';
 import { logger } from './logger';
+import { llmTargetFor } from './api-key';
+import { chatCompletionsUrl } from './llm-providers';
 
 export interface LlmRequest {
   userId: string;
   apiKey?: string;
+  /** 显式覆盖模型；不传时使用用户在设置页选择的厂商模型。 */
   model?: string;
   prompt: string;
   temperature?: number;
@@ -21,6 +23,10 @@ export interface LlmResponse {
   content: string;
   mock: boolean;
   latencyMs: number;
+  /** 实际请求模型；mock 时为 mock */
+  model: string;
+  /** 实际厂商 id；mock 时为 mock */
+  providerId: string;
 }
 
 function record(args: {
@@ -40,7 +46,8 @@ function record(args: {
  * 禁止在日志中输出 prompt 或 Key。
  */
 export async function callLlm(req: LlmRequest): Promise<LlmResponse> {
-  const model = req.model ?? 'deepseek-chat';
+  const target = llmTargetFor(req.userId);
+  const model = req.model?.trim() || target.model;
 
   if (!req.apiKey) {
     const content = req.mock();
@@ -48,7 +55,7 @@ export async function callLlm(req: LlmRequest): Promise<LlmResponse> {
       userId: req.userId, jobId: req.jobId, chapterIndex: req.chapterIndex, model: 'mock',
       promptChars: req.prompt.length, completionChars: content.length, latencyMs: 0, ok: true,
     });
-    return { content, mock: true, latencyMs: 0 };
+    return { content, mock: true, latencyMs: 0, model: 'mock', providerId: 'mock' };
   }
 
   const started = Date.now();
@@ -58,7 +65,7 @@ export async function callLlm(req: LlmRequest): Promise<LlmResponse> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), req.timeoutMs ?? 300_000);
     try {
-      const response = await fetch(`${config.deepseekBaseUrl}/chat/completions`, {
+      const response = await fetch(chatCompletionsUrl(target.provider), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${req.apiKey}` },
         body: JSON.stringify({
@@ -74,7 +81,7 @@ export async function callLlm(req: LlmRequest): Promise<LlmResponse> {
 
       if (!response.ok) {
         const body = await response.text();
-        throw new Error(`DeepSeek ${response.status}: ${body.slice(0, 200)}`);
+        throw new Error(`${target.provider.label} ${response.status}: ${body.slice(0, 200)}`);
       }
 
       const payload = (await response.json()) as {
@@ -88,10 +95,10 @@ export async function callLlm(req: LlmRequest): Promise<LlmResponse> {
         userId: req.userId, jobId: req.jobId, chapterIndex: req.chapterIndex, model,
         promptChars: req.prompt.length, completionChars: content.length, latencyMs, ok: true,
       });
-      return { content, mock: false, latencyMs };
+      return { content, mock: false, latencyMs, model, providerId: target.provider.id };
     } catch (error) {
       lastError = error as Error;
-      logger.warn('llm_call_failed', { attempt, message: lastError.message.slice(0, 120) });
+      logger.warn('llm_call_failed', { attempt, provider: target.provider.id, message: lastError.message.slice(0, 120) });
       if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 3000 * (attempt + 1)));
     } finally {
       clearTimeout(timer);
@@ -119,7 +126,7 @@ export function classifyLlmError(error: unknown): LlmFailureCode {
   if (message.includes('401') || message.includes('403') || message.includes('unauthorized')) return 'llm_auth';
   if (message.includes('429') || message.includes('rate limit') || message.includes('quota')) return 'llm_rate_limit';
   if (message.includes('abort') || message.includes('timeout') || message.includes('timed out')) return 'llm_timeout';
-  if (/deepseek\s+5\d\d/.test(message)) return 'llm_upstream';
+  if (/\b5\d\d\b/.test(message)) return 'llm_upstream';
   if (message.includes('输出为空') || message.includes('empty')) return 'llm_empty';
   return 'llm_unknown';
 }

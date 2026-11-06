@@ -74,12 +74,16 @@ function recordLog(input: {
   scene: ModerationScene;
   verdict: ModerationVerdict;
   text: string;
+  chapterId?: string;
+  jobId?: string;
 }): void {
   try {
     exec(
-      `INSERT INTO moderation_logs (id, user_id, scene, provider, decision, categories, text_hash, latency_ms, degraded, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      uid(), input.userId, input.scene, input.verdict.provider, input.verdict.decision,
+      `INSERT INTO moderation_logs
+         (id, user_id, chapter_id, job_id, scene, provider, decision, categories, text_hash, latency_ms, degraded, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      uid(), input.userId, input.chapterId ?? null, input.jobId ?? null,
+      input.scene, input.verdict.provider, input.verdict.decision,
       JSON.stringify(input.verdict.categories), hashText(input.text), input.verdict.latencyMs,
       input.verdict.degraded ? 1 : 0, now(),
     );
@@ -92,6 +96,8 @@ export async function moderateText(input: {
   text: string;
   scene: ModerationScene;
   userId: string;
+  chapterId?: string;
+  jobId?: string;
 }): Promise<ModerationVerdict> {
   const text = input.text.slice(0, 20_000);
   const started = Date.now();
@@ -104,14 +110,14 @@ export async function moderateText(input: {
   const keyword = keywordVerdict(hits, Date.now() - started, false);
   // 关键词高危直接阻断，省掉一次外部调用
   if (keyword.decision === 'block') {
-    recordLog({ userId: input.userId, scene: input.scene, verdict: keyword, text });
+    recordLog({ userId: input.userId, scene: input.scene, verdict: keyword, text, chapterId: input.chapterId, jobId: input.jobId });
     return keyword;
   }
 
   const provider = activeProvider();
   if (!provider) {
     const verdict = { ...keyword, provider: 'keyword', degraded: config.moderationProvider !== 'keyword' };
-    recordLog({ userId: input.userId, scene: input.scene, verdict, text });
+    recordLog({ userId: input.userId, scene: input.scene, verdict, text, chapterId: input.chapterId, jobId: input.jobId });
     return verdict;
   }
 
@@ -124,7 +130,7 @@ export async function moderateText(input: {
       latencyMs: Date.now() - started,
       degraded: false,
     };
-    recordLog({ userId: input.userId, scene: input.scene, verdict, text });
+    recordLog({ userId: input.userId, scene: input.scene, verdict, text, chapterId: input.chapterId, jobId: input.jobId });
     return verdict;
   } catch (error) {
     // 外部审核不可用：关键词兜底 + 标记 degraded，任务继续
@@ -140,7 +146,7 @@ export async function moderateText(input: {
       latencyMs: Date.now() - started,
       degraded: true,
     };
-    recordLog({ userId: input.userId, scene: input.scene, verdict, text });
+    recordLog({ userId: input.userId, scene: input.scene, verdict, text, chapterId: input.chapterId, jobId: input.jobId });
     return verdict;
   }
 }
@@ -150,6 +156,8 @@ export async function assertContentAllowed(input: {
   text: string;
   scene: ModerationScene;
   userId: string;
+  chapterId?: string;
+  jobId?: string;
 }): Promise<ModerationVerdict> {
   const verdict = await moderateText(input);
   if (verdict.decision === 'block') throw new ModerationBlockedError(verdict);

@@ -270,7 +270,7 @@ docker run --rm -p 8787:8787 molan:after     # /api/health 应 200
 | C 文风预设 | 新增 `packages/engine/src/style.ts`：4 个预设（沉稳白描＝原 `DEFAULT_STYLE_BLOCK` **逐字相同** / 高张力爽文 / 细腻情感 / 轻快日常），每个都必须写明 AI 词与引号外我红线（测试强制，否则只会白跑重写）。`ChapterPromptInput.styleBlock` 与 `platformBlock` 同范式；新增 `books.style_preset` 列 + zod 校验（非法 id 返回 400 而非静默回落）+ 详情返回；新建页可选、详情页展示。**硬质量门不受影响**：AI 词/禁意象/引号外我/字数由 `qc.ts#runQc` 独立扫描生成结果。`stylePreset` 不计入 `settingsKeys`，设定卡生成后仍可改（只影响后续章节） |
 | D 人设取向 | 新增 `packages/engine/src/orientation.ts`（12 条可执行取向）+ `randomOrientation()`；`buildCanonPrompt` 增参 `orientation` 并注入【本次人设取向】段；两条生成路径（异步任务与 `?sync=1`）各随机抽一条并写入 `canon.orientation`；`CanonPreview` 展示 chip，便于解释不同书的人设为何不同，也便于日后按取向重生成 |
 
-> 提示词类改动（B/D）的回归边界：`packages/engine/evals/run-eval.ts` 跑的是 QC 分析器与夹具，**与提示词文本无关**，只能证明没误伤 QC 常量；真实效果需绑定 DeepSeek Key 生成 1–2 本后人工抽检（属人工步骤）。
+> 提示词类改动（B/D）的回归边界：`packages/engine/evals/run-eval.ts` 跑的是 QC 分析器与夹具，**与提示词文本无关**，只能证明没误伤 QC 常量；真实效果需绑定国内厂商 API Key 生成 1–2 本后人工抽检（属人工步骤）。
 
 ### 0.5 本轮变更（2026-10-26，新建页与设定卡人物编辑）
 
@@ -417,7 +417,7 @@ docker run --rm -p 8787:8787 molan:after     # /api/health 应 200
 | 表 | 作用 | 关键字段 | 约束/关联 |
 |---|---|---|---|
 | `users` | 账号 | id, email, name, password_hash, plan, email_verified_at, created_at | email UNIQUE |
-| `api_keys` | 用户 DeepSeek Key 密文 | user_id(PK), cipher, last4, status, updated_at | → users CASCADE |
+| `api_keys` | 用户国内厂商 API Key 密文 + 当前厂商/模型 | user_id(PK), cipher, last4, provider, model, status, updated_at | → users CASCADE |
 | `books` | 书籍与全局设定 | id, user_id, title, genre, platform, topic, core_setting, status, total_chapters, volume_size, words_per_chapter, **canon_json**, **volumes_json** | → users CASCADE |
 | `volumes` | 分卷蓝图 | id, book_id, volume_index, title, theme, cliffhanger, **chapter_plan(JSON)**, status | UNIQUE(book_id, volume_index) |
 | `chapters` | 章节正文与记忆 | id, book_id, volume_index, chapter_index, title, content, word_count, **summary**, status, qc_json, review_json, metrics_json, rounds, human_edited | UNIQUE(book_id, chapter_index) |

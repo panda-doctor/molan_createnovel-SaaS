@@ -128,12 +128,13 @@ node scripts/billing-reconcile.mjs --hours 72 --db .data/novel.db
 
 ## 8. 退款
 
-当前为人工流程（不提供自助退款接口）：
+当前为人工流程（不提供用户自助退款）：
 
 1. 在微信商户平台按 `out_trade_no` 发起退款。
-2. 记录退款单号到工单；如需同步降级，人工调整 `users.plan` / `plan_expires_at` 并写说明。
-3. 退款成功后不要直接删除订单行，保留 `billing_events` 以便对账。
-4. 后续迭代再补 `POST /api/billing/refunds` 与自动降级。
+2. 在后台订单页登记退款（`POST /api/admin/orders/:id/refund`），记录金额/理由/退款单号；该接口只登记，不调用微信退款 API。
+3. 如需同步降级，人工调整 `users.plan` / `plan_expires_at` 并写说明。
+4. 退款成功后不要直接删除订单行，保留 `billing_events` 以便对账。
+5. 后续迭代再补微信退款 API 与自动降级。
 
 ---
 

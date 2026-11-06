@@ -13,7 +13,8 @@ export interface AuditInput {
   admin: Pick<AdminContext, 'id' | 'email'>;
   /** 动作标识，如 user.plan.change / order.refund_mark / prompt.activate */
   action: string;
-  targetType: 'user' | 'order' | 'prompt' | 'feedback' | 'lead' | 'admin' | 'system';
+  targetType: 'user' | 'order' | 'prompt' | 'feedback' | 'lead' | 'admin' | 'system'
+    | 'moderation' | 'generation' | 'chapter';
   targetId: string;
   before?: unknown;
   after?: unknown;

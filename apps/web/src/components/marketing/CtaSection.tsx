@@ -3,7 +3,7 @@ import { ArrowRight, Check } from 'lucide-react';
 
 const POINTS = [
   '14 天完整功能试用，无需信用卡',
-  '自带 DeepSeek Key，token 成本自己掌握',
+  '自带国内厂商 API Key，token 成本自己掌握',
   '正文、设定卡与版本可随时导出，不锁定供应商',
 ];
 

@@ -14,6 +14,7 @@ import { resetPasswordMail, verificationMail } from '../mail-templates';
 import { limitsFor, trialEndsAtFrom, trialState } from '../plans';
 import { AI_LABEL_VERSION } from '../ai-label';
 import { moderationStatus } from '../moderation';
+import { llmProviderOrDefault, maskedKey, resolveLlmModel } from '../llm-providers';
 
 export const authRouter = Router();
 
@@ -225,9 +226,13 @@ authRouter.get('/me', asyncHandler(async (req, res) => {
     res.status(401).json({ error: 'unauthorized' });
     return;
   }
-  const keyRow = await store.one<{ last4: string; status: string; updated_at: string }>(
-    'SELECT last4, status, updated_at FROM api_keys WHERE user_id = ?', user.id,
+  const keyRow = await store.one<{
+    last4: string; status: string; updated_at: string; provider: string | null; model: string | null;
+  }>(
+    'SELECT last4, status, updated_at, provider, model FROM api_keys WHERE user_id = ?', user.id,
   );
+  const keyProvider = llmProviderOrDefault(keyRow?.provider);
+  const keyModel = resolveLlmModel(keyProvider, keyRow?.model);
   const usage = await store.one<{ calls: number; chars: number }>(
     'SELECT COUNT(*) AS calls, COALESCE(SUM(completion_chars), 0) AS chars FROM llm_calls WHERE user_id = ? AND created_at > ?',
     user.id, new Date(Date.now() - 30 * 86400_000).toISOString(),
@@ -267,7 +272,10 @@ authRouter.get('/me', asyncHandler(async (req, res) => {
     moderationProvider: moderation.provider,
     moderationConfigured: moderation.configured,
     hasKey: Boolean(keyRow && keyRow.status === 'active'),
-    keyMasked: keyRow ? `sk-••••••••${keyRow.last4}` : null,
+    keyMasked: keyRow ? maskedKey(keyProvider, keyRow.last4) : null,
+    keyProvider: keyRow ? keyProvider.id : null,
+    keyProviderLabel: keyRow ? keyProvider.label : null,
+    keyModel: keyRow ? keyModel : null,
     keyUpdatedAt: keyRow?.updated_at ?? null,
     usage: { calls: usage?.calls ?? 0, outputChars: usage?.chars ?? 0 },
   });

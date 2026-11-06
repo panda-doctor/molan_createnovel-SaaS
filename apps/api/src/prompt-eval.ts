@@ -17,9 +17,8 @@ import {
   CHARACTER_ROLES, buildCanonPrompt, randomOrientation, type Orientation,
 } from '@novel/engine';
 import { createHash } from 'node:crypto';
-import { apiKeyFor } from './api-key';
+import { apiKeyFor, llmTargetFor } from './api-key';
 import { validateCanon } from './canon';
-import { config } from './config';
 import { exec, logEvent, many, now, one, uid } from './db';
 import { callLlm, extractJson } from './llm';
 import { logger } from './logger';
@@ -269,7 +268,7 @@ export async function runPromptEval(args: {
   const candidateSide = await sampleSide(args.userId, args.book, candidate, args.segmentKey, samples, orientation);
 
   const variables = {
-    model: apiKeyFor(args.userId) ? config.llmModel : 'demo',
+    model: apiKeyFor(args.userId) ? llmTargetFor(args.userId).model : 'demo',
     temperature: 0.5,
     maxTokens: 8192,
     orientation,

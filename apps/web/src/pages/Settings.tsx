@@ -1,7 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
-  Check, Download, ExternalLink, KeyRound, Loader2, MailCheck, ShieldCheck, Trash2, TriangleAlert,
+  Check, Download, ExternalLink, KeyRound, Loader2, MailCheck, RefreshCw, ShieldCheck, Trash2, TriangleAlert,
 } from 'lucide-react';
 import { Modal } from '../components/ui/Modal';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
@@ -10,6 +10,7 @@ import { UpgradeDialog } from '../components/billing/UpgradeDialog';
 import { accountExportUrl, api } from '../lib/api';
 import { useAuth } from '../hooks/useAuth';
 import { formatNumber } from '../lib/format';
+import type { LlmProvider, ProviderModel } from '../lib/types';
 
 const PLAN_LABEL: Record<string, string> = { trial: '试用版', creator: '创作者', studio: '工作室' };
 
@@ -17,6 +18,14 @@ export default function Settings() {
   const { user, refresh, logout } = useAuth();
   const navigate = useNavigate();
   const [key, setKey] = useState('');
+  const [providers, setProviders] = useState<LlmProvider[]>([]);
+  const [providerId, setProviderId] = useState('deepseek');
+  const [model, setModel] = useState('');
+  const [models, setModels] = useState<ProviderModel[]>([]);
+  const [modelsLoading, setModelsLoading] = useState(false);
+  const [modelsError, setModelsError] = useState('');
+  const modelsFetching = useRef(false);
+  const [catalogError, setCatalogError] = useState('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
@@ -29,12 +38,86 @@ export default function Settings() {
   const [upgradeOpen, setUpgradeOpen] = useState(false);
   const [revokeOpen, setRevokeOpen] = useState(false);
 
+  const selectedProvider = providers.find((item) => item.id === providerId)
+    ?? providers.find((item) => item.id === user?.keyProvider)
+    ?? providers[0];
+  const hasSavedKeyForProvider = Boolean(user?.hasKey) && providerId === user?.keyProvider;
+  const canUseModels = key.trim().length >= 8 || hasSavedKeyForProvider;
+
+  useEffect(() => {
+    let active = true;
+    void api.providers()
+      .then((result) => {
+        if (!active) return;
+        setProviders(result.providers);
+        setCatalogError('');
+      })
+      .catch((caught: unknown) => {
+        if (!active) return;
+        setCatalogError(caught instanceof Error ? caught.message : '厂商目录加载失败');
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!user) return;
+    setProviderId(user.keyProvider ?? 'deepseek');
+    setModel(user.keyModel ?? '');
+  }, [user?.keyProvider, user?.keyModel]);
+
+  const changeProvider = (nextId: string): void => {
+    setProviderId(nextId);
+    // 不预填 recommend 模型：没有该厂商 Key 时模型控件必须保持空。
+    setModel('');
+    setModels([]);
+    setModelsError('');
+    if (nextId !== user?.keyProvider) setKey('');
+    setError('');
+    setMessage('');
+  };
+
+  const fetchModels = async (overrideKey?: string): Promise<void> => {
+    if (!selectedProvider || modelsFetching.current) return;
+    const candidateKey = (overrideKey ?? key).trim();
+    if (!candidateKey && !hasSavedKeyForProvider) {
+      setModelsError('请先填写该厂商的 API Key');
+      return;
+    }
+
+    modelsFetching.current = true;
+    setModelsLoading(true);
+    setModelsError('');
+    try {
+      const result = await api.providerModels({
+        provider: selectedProvider.id,
+        key: candidateKey || undefined,
+      });
+      setModels(result.models);
+      setModel(result.recommended || result.models[0]?.id || '');
+    } catch (caught) {
+      setModels([]);
+      setModelsError(caught instanceof Error ? caught.message : '获取模型列表失败');
+    } finally {
+      modelsFetching.current = false;
+      setModelsLoading(false);
+    }
+  };
+
+  const canSaveKey = key.trim().length >= 8
+    || (Boolean(user?.hasKey) && providerId === user?.keyProvider && model.trim().length > 0);
+
   const save = async () => {
     setBusy(true);
     setError('');
     setMessage('');
     try {
-      await api.saveKey(key.trim());
+      await api.saveKey({
+        key: key.trim() || undefined,
+        provider: providerId,
+        model: model.trim() || undefined,
+      });
       await refresh();
       setKey('');
       setMessage('已保存。密钥只在生成任务中解密，接口不会回显。');
@@ -51,7 +134,7 @@ export default function Settings() {
     setMessage('');
     try {
       const result = await api.testKey();
-      setMessage(`连接正常（${result.latencyMs} ms）。DeepSeek 已接受该 Key。`);
+      setMessage(`连接正常（${result.latencyMs} ms）。${result.providerLabel} 已接受该 Key。`);
     } catch (caught) {
       setError(String((caught as Error).message));
     } finally {
@@ -126,7 +209,7 @@ export default function Settings() {
           <TriangleAlert size={16} className="mt-0.5 shrink-0 text-clay" />
           <div className="text-[12.5px] leading-relaxed text-ink-soft">
             <p className="font-medium text-clay">当前为演示模式</p>
-            <p className="mt-1">未绑定 DeepSeek Key 时，生成内容为固定演示稿，仅用于体验流程，不可用于投稿。</p>
+            <p className="mt-1">未绑定 API Key 时，生成内容为固定演示稿，仅用于体验流程，不可用于投稿。</p>
           </div>
         </div>
       ) : null}
@@ -136,7 +219,7 @@ export default function Settings() {
           <div>
             <div className="flex items-center gap-2">
               <KeyRound size={16} className="text-teal-700" />
-              <h2 className="text-[15px] font-medium">DeepSeek API Key</h2>
+              <h2 className="text-[15px] font-medium">模型 API Key</h2>
               {user?.hasKey ? (
                 <span className="chip border-moss/25 bg-moss/10 text-moss"><Check size={11} /> 已绑定</span>
               ) : (
@@ -144,23 +227,35 @@ export default function Settings() {
               )}
             </div>
             <p className="mt-2 max-w-xl text-[12.5px] leading-relaxed text-ink-soft">
-              模型费用由你的 Key 直接结算给 DeepSeek，平台不代付、不抽成。Key 使用 AES-256-GCM 信封加密存储，
-              只在生成任务的进程内解密；日志与错误上报均已脱敏。
+              模型费用由你的 Key 直接结算给所选厂商，平台不代付、不抽成。当前接入国内厂商目录，
+              Key 使用 AES-256-GCM 信封加密存储，只在生成任务的进程内解密；日志与错误上报均已脱敏。
             </p>
           </div>
-          <a
-            href="https://platform.deepseek.com/api_keys"
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-1 text-[12.5px] text-teal-700 hover:underline"
-          >
-            获取 Key <ExternalLink size={12} />
-          </a>
+          {selectedProvider?.docsUrl ? (
+            <a
+              href={selectedProvider.docsUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 text-[12.5px] text-teal-700 hover:underline"
+            >
+              获取 {selectedProvider.label} Key <ExternalLink size={12} />
+            </a>
+          ) : null}
         </div>
+
+        {catalogError ? (
+          <p className="mt-4 rounded-lg border border-brick/20 bg-brick/5 px-3 py-2 text-[12px] text-brick">
+            厂商目录加载失败：{catalogError}。可刷新页面重试。
+          </p>
+        ) : null}
 
         {user?.hasKey ? (
           <div className="mt-5 flex flex-wrap items-center gap-3 rounded-xl border border-ink/8 bg-paper/60 px-4 py-3">
+            <span className="chip border-teal-600/25 bg-teal-600/[0.06] text-teal-700">
+              {user.keyProviderLabel ?? 'DeepSeek'}
+            </span>
             <span className="font-mono text-[13px]">{user.keyMasked}</span>
+            <span className="text-[11.5px] text-ink-faint">模型 {user.keyModel ?? '默认'}</span>
             <span className="text-[11.5px] text-ink-faint">更新于 {user.keyUpdatedAt?.slice(0, 10)}</span>
             <div className="ml-auto flex items-center gap-2">
               <button
@@ -182,24 +277,115 @@ export default function Settings() {
           </div>
         ) : null}
 
+        <div className="mt-4 grid gap-3 sm:grid-cols-2">
+          <label className="block text-[12.5px] text-ink-soft">
+            厂商
+            <select
+              className="field mt-1.5 h-10 w-full"
+              value={providerId}
+              onChange={(event) => changeProvider(event.target.value)}
+              disabled={busy}
+            >
+              {providers.map((item) => (
+                <option key={item.id} value={item.id}>{item.label}</option>
+              ))}
+            </select>
+          </label>
+          <div className="min-w-0">
+            <div className="mb-1.5 flex h-5 items-center justify-between gap-2">
+              <span className="text-[12.5px] text-ink-soft">模型</span>
+              {canUseModels ? (
+                <button
+                  type="button"
+                  onClick={() => void fetchModels()}
+                  disabled={busy || modelsLoading}
+                  className="inline-flex h-6 items-center gap-1 rounded-md border border-ink/10 bg-white px-2 text-[11px] text-ink-soft transition hover:border-teal-500/40 hover:text-teal-700 disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  <RefreshCw size={10} className={modelsLoading ? 'animate-spin' : undefined} />
+                  {modelsLoading ? '获取中' : models.length > 0 ? '刷新模型' : '获取模型'}
+                </button>
+              ) : null}
+            </div>
+            {models.length > 0 ? (
+              <select
+                className="field h-10 w-full font-mono text-[13px]"
+                value={model}
+                onChange={(event) => setModel(event.target.value)}
+                disabled={busy || modelsLoading}
+                aria-label="模型"
+              >
+                {model && !models.some((item) => item.id === model) ? (
+                  <option value={model}>{model}（当前）</option>
+                ) : null}
+                {models.map((item) => <option key={item.id} value={item.id}>{item.id}</option>)}
+              </select>
+            ) : canUseModels ? (
+              <input
+                className="field h-10 w-full font-mono text-[13px]"
+                value={model}
+                onChange={(event) => setModel(event.target.value)}
+                autoComplete="off"
+                spellCheck={false}
+                disabled={busy || modelsLoading}
+                aria-label="模型"
+              />
+            ) : (
+              <select
+                className="field h-10 w-full cursor-not-allowed bg-ink/[0.02] text-ink-faint"
+                value=""
+                disabled
+                aria-label="模型（请先绑定 Key）"
+              >
+                <option value="" />
+              </select>
+            )}
+          </div>
+        </div>
+        <p className="mt-2 text-[11.5px] text-ink-faint">
+          接入地址：<code className="rounded bg-ink/[0.04] px-1 py-0.5">{selectedProvider?.address ?? '加载中…'}</code>
+          {models.length > 0 ? ` · 已获取 ${models.length} 个模型，已自动选择推荐项` : null}
+        </p>
+        {modelsError && canUseModels ? (
+          <p className="mt-1 text-[11.5px] text-brick">{modelsError}。仍可手动输入模型名。</p>
+        ) : null}
+
         <div className="mt-4">
           <label className="mb-1.5 block text-[12.5px] text-ink-soft" htmlFor="apikey">
-            {user?.hasKey ? '轮换 Key' : '绑定 Key'}
+            {user?.hasKey ? '轮换 Key / 修改配置' : '绑定 Key'}
           </label>
           <div className="flex flex-wrap gap-2">
             <input
               id="apikey"
               className="field flex-1 font-mono text-[13px]"
               value={key}
-              onChange={(event) => setKey(event.target.value)}
-              placeholder="sk-..."
+              onChange={(event) => {
+                const next = event.target.value;
+                setKey(next);
+                setModelsError('');
+                if (!next.trim() && !hasSavedKeyForProvider) {
+                  setModels([]);
+                  setModel('');
+                }
+              }}
+              onBlur={() => {
+                if (key.trim().length >= 8) void fetchModels();
+              }}
+              onPaste={(event) => {
+                const pasted = event.clipboardData.getData('text').trim();
+                if (pasted.length >= 8) {
+                  // 粘贴是“输入完成”的强信号：立即拉取，不必等失焦
+                  setTimeout(() => void fetchModels(pasted), 0);
+                }
+              }}
+              placeholder={selectedProvider?.keyPlaceholder ?? '粘贴 API Key'}
               autoComplete="off"
               spellCheck={false}
+              disabled={busy}
             />
             <button
               onClick={save}
-              disabled={busy || key.trim().length < 20}
-              title={key.trim().length < 20 ? 'Key 至少需要 20 个字符' : '保存并加密存储'}
+              disabled={busy || !canSaveKey}
+              title={canSaveKey ? '保存并加密存储' : '填写该厂商 Key 后才能保存'}
               className="inline-flex h-10 items-center gap-2 rounded-xl bg-teal-600 px-4 text-[13px] font-medium text-white transition hover:bg-teal-500 disabled:cursor-not-allowed disabled:opacity-45"
             >
               {busy ? <Loader2 size={14} className="animate-spin" /> : null}
@@ -207,8 +393,11 @@ export default function Settings() {
             </button>
           </div>
           <p className="mt-2 text-[11.5px] text-ink-faint">
-            Key 仅用于本账号的生成请求。保存后可立即点"测试连接"验证。
+            切换厂商必须重新填写该厂商 Key；只改模型时可不填 Key。保存后可立即点“测试连接”验证。
           </p>
+          {user?.hasKey && providerId !== user.keyProvider && !key.trim() ? (
+            <p className="mt-1 text-[11.5px] text-brick">已切换厂商，请填写新厂商的 Key 再保存。</p>
+          ) : null}
         </div>
 
         {message ? <p className="mt-3 rounded-lg border border-moss/20 bg-moss/5 px-3 py-2 text-[12px] text-moss">{message}</p> : null}

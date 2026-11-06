@@ -55,6 +55,7 @@ interface AdminRow {
   name: string;
   role: string;
   status: string;
+  session_epoch: number;
   must_change_password: number;
   last_login_at: string | null;
   created_at: string;
@@ -89,7 +90,7 @@ function toSummary(row: AdminRow): AdminSummary {
 
 /** 只 SELECT 明确列出的字段：password_hash 连读都不读，杜绝「顺手带出去」。 */
 const ADMIN_SELECT = `
-  SELECT id, email, name, role, status, must_change_password, last_login_at, created_at
+  SELECT id, email, name, role, status, session_epoch, must_change_password, last_login_at, created_at
   FROM admin_users
 `;
 
@@ -117,6 +118,11 @@ const patchSchema = z.object({
   (body) => body.role !== undefined || body.status !== undefined,
   { message: 'role 与 status 至少修改一项' },
 );
+
+/** 重置密码/强制下线只接受可选理由，避免把密码写进任何日志或响应。 */
+const securityActionSchema = z.object({
+  reason: z.string().trim().min(2).max(200).optional(),
+}).strict('只接受 reason 字段');
 
 /** 唯一索引才是邮箱重复的最终裁决：并发创建时两个请求都可能先通过存在性检查。 */
 function isEmailConflict(error: unknown): boolean {
@@ -183,12 +189,97 @@ adminAdminsRouter.post('/', requirePermission('admin:manage'), asyncHandler(asyn
 
   res.status(201).json({
     ...toSummary({
-      id, email, name, role, status: 'active', must_change_password: mustChangePassword,
+      id, email, name, role, status: 'active', session_epoch: 0, must_change_password: mustChangePassword,
       last_login_at: null, created_at: createdAt,
     }),
     // 只在这一条响应里出现；列表接口永不返回
     ...(initialPassword === undefined ? {} : { initialPassword }),
   });
+}));
+
+/**
+ * 超管重置他人密码：生成一次性密码、标记首登待改密，并前移 session_epoch。
+ * 旧会话在下一跳立即失效；密码只在响应出现一次，审计只记动作不记密码。
+ */
+adminAdminsRouter.post('/:id/reset-password', requirePermission('admin:manage'), asyncHandler(async (req, res) => {
+  const admin = req.admin!;
+  const parsed = securityActionSchema.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({ error: 'invalid_input', message: parsed.error.issues[0].message });
+    return;
+  }
+
+  const target = one<AdminRow>(`${ADMIN_SELECT} WHERE id = ?`, req.params.id);
+  if (!target) {
+    res.status(404).json({ error: 'not_found', message: '管理员不存在' });
+    return;
+  }
+  if (target.id === admin.id) {
+    res.status(400).json({ error: 'cannot_modify_self', message: '请通过个人中心修改自己的密码' });
+    return;
+  }
+
+  const initialPassword = generateInitialPassword();
+  const nextEpoch = (target.session_epoch ?? 0) + 1;
+  const meta = clientMeta(req);
+
+  transaction(() => {
+    exec(
+      'UPDATE admin_users SET password_hash = ?, must_change_password = 1, session_epoch = ? WHERE id = ?',
+      hashPassword(initialPassword), nextEpoch, target.id,
+    );
+    recordAudit({
+      admin,
+      action: 'admin.password.reset',
+      targetType: 'admin',
+      targetId: target.id,
+      before: { mustChangePassword: target.must_change_password === 1, sessionEpoch: target.session_epoch ?? 0 },
+      after: { mustChangePassword: true, sessionEpoch: nextEpoch },
+      reason: parsed.data.reason,
+      ...meta,
+    });
+  });
+
+  res.json({ ok: true, id: target.id, email: target.email, initialPassword });
+}));
+
+/** 强制下线：只前移 session_epoch，不动密码；旧 Cookie 下一跳即 401。 */
+adminAdminsRouter.post('/:id/force-logout', requirePermission('admin:manage'), asyncHandler(async (req, res) => {
+  const admin = req.admin!;
+  const parsed = securityActionSchema.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({ error: 'invalid_input', message: parsed.error.issues[0].message });
+    return;
+  }
+
+  const target = one<AdminRow>(`${ADMIN_SELECT} WHERE id = ?`, req.params.id);
+  if (!target) {
+    res.status(404).json({ error: 'not_found', message: '管理员不存在' });
+    return;
+  }
+  if (target.id === admin.id) {
+    res.status(400).json({ error: 'cannot_modify_self', message: '请使用右上角退出登录' });
+    return;
+  }
+
+  const nextEpoch = (target.session_epoch ?? 0) + 1;
+  const meta = clientMeta(req);
+
+  transaction(() => {
+    exec('UPDATE admin_users SET session_epoch = ? WHERE id = ?', nextEpoch, target.id);
+    recordAudit({
+      admin,
+      action: 'admin.session.revoke',
+      targetType: 'admin',
+      targetId: target.id,
+      before: { sessionEpoch: target.session_epoch ?? 0 },
+      after: { sessionEpoch: nextEpoch },
+      reason: parsed.data.reason,
+      ...meta,
+    });
+  });
+
+  res.json({ ok: true, id: target.id });
 }));
 
 adminAdminsRouter.patch('/:id', requirePermission('admin:manage'), asyncHandler(async (req, res) => {

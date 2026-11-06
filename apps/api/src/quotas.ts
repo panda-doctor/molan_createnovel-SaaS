@@ -26,10 +26,21 @@ export function generatedToday(userId: string, bookId: string): number {
   return row?.n ?? 0;
 }
 
+/** 当日后台补额度之和；只影响 limit，不改变 PLAN_LIMITS 的基础口径。 */
+export function grantedChapters(userId: string, bookId: string, day = dayKey()): number {
+  const row = one<{ n: number | null }>(
+    'SELECT SUM(chapters) AS n FROM quota_grants WHERE user_id = ? AND book_id = ? AND day = ?',
+    userId, bookId, day,
+  );
+  return Number(row?.n ?? 0);
+}
+
 export function quotaFor(userId: string, bookId: string, plan: string | null | undefined): QuotaState {
-  const limit = limitsFor(plan).chaptersPerDay;
+  const base = limitsFor(plan).chaptersPerDay;
   const used = generatedToday(userId, bookId);
-  return { limit, used, remaining: limit == null ? null : Math.max(0, limit - used) };
+  if (base == null) return { limit: null, used, remaining: null };
+  const limit = base + grantedChapters(userId, bookId);
+  return { limit, used, remaining: Math.max(0, limit - used) };
 }
 
 function insertLog(

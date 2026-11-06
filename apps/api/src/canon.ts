@@ -225,6 +225,7 @@ export async function runCanonJob(jobId: string): Promise<void> {
       text: JSON.stringify(canon),
       scene: 'canon_output',
       userId: job.user_id,
+      jobId: job.id,
     });
 
     updateJob(jobId, { stage: '写入卷结构' });

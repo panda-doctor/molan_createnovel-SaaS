@@ -65,7 +65,7 @@ export function Pricing() {
           <p className="label">定价</p>
           <h2 className="mt-3 font-serif text-[34px] leading-tight tracking-tight">为工具付费，不为 token 付费</h2>
           <p className="mt-4 text-[15px] leading-[1.9] text-ink-soft">
-            模型调用走你自己的 DeepSeek Key，费用直接结算给模型厂商。我们不抽成、不做额度加价。
+            模型调用走你自己的国内厂商 API Key，费用直接结算给模型厂商。我们不抽成、不做额度加价。
           </p>
         </div>
 

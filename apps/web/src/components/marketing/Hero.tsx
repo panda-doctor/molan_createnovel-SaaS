@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom';
 import { ArrowRight, Check, Sparkles } from 'lucide-react';
 
-const TRUST = ['14 天免费试用', '无需信用卡', '自带 DeepSeek Key'];
+const TRUST = ['14 天免费试用', '无需信用卡', '自带国内厂商 API Key'];
 
 /** 首屏：一句设定建书 → 设定卡锁定 → 逐章生成 → 改稿台。 */
 export function Hero() {

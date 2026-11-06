@@ -28,8 +28,36 @@ export interface User {
   emailNotifyJobs?: boolean;
   hasKey: boolean;
   keyMasked: string | null;
+  /** 当前绑定的厂商；旧数据可缺省 */
+  keyProvider?: string | null;
+  keyProviderLabel?: string | null;
+  keyModel?: string | null;
   keyUpdatedAt: string | null;
   usage: { calls: number; outputChars: number };
+}
+
+/** 服务端预置的 LLM 厂商目录（只读，前端不允许提交 Base URL） */
+export interface LlmProvider {
+  id: string;
+  label: string;
+  address: string;
+  docsUrl: string;
+  keyPrefix: string;
+  keyPlaceholder: string;
+  defaultModel: string;
+  suggestedModels: string[];
+}
+
+export interface ProviderModel {
+  id: string;
+}
+
+export interface ProviderModelsResponse {
+  ok: true;
+  provider: string;
+  providerLabel: string;
+  models: ProviderModel[];
+  recommended: string;
 }
 
 /** 付费方案标识；金额一律由服务端价目表返回，前端只负责展示 */

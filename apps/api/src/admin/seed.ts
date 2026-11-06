@@ -43,7 +43,7 @@ function main(): void {
       process.exit(0);
     }
     exec(
-      'UPDATE admin_users SET password_hash = ?, name = ?, role = ?, status = ? WHERE id = ?',
+      'UPDATE admin_users SET password_hash = ?, name = ?, role = ?, status = ?, session_epoch = session_epoch + 1 WHERE id = ?',
       hashPassword(password), name, role, 'active', existing.id,
     );
     console.log(`已重置：${email}（角色 ${ROLE_LABELS[role]}）`);

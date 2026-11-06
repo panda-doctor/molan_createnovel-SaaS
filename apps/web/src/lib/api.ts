@@ -1,6 +1,7 @@
 import type {
   BillingOrder, BillingPlansResponse, BookDetail, BookMemory, BookSummary, ChapterDetail, CreateBookResult, Job,
-  MetricsResponse, Notification, PaidPlanId, PlanBookResult, User, VersionItem,
+  LlmProvider, MetricsResponse, Notification, PaidPlanId, PlanBookResult, ProviderModelsResponse,
+  User, VersionItem,
 } from './types';
 
 export class ApiError extends Error {
@@ -75,8 +76,20 @@ export const api = {
     }),
   logout: () => request<{ ok: boolean }>('/auth/logout', { method: 'POST' }),
 
-  saveKey: (key: string) => request<{ keyMasked: string }>('/credentials', { method: 'PUT', body: JSON.stringify({ key }) }),
-  testKey: () => request<{ ok: boolean; latencyMs: number }>('/credentials/test', { method: 'POST' }),
+  saveKey: (input: { key?: string; provider?: string; model?: string }) =>
+    request<{ keyMasked: string; provider: string; model: string; keyRotated: boolean }>(
+      '/credentials',
+      { method: 'PUT', body: JSON.stringify(input) },
+    ),
+  providers: () => request<{ providers: LlmProvider[] }>('/credentials/providers'),
+  providerModels: (input: { provider?: string; key?: string }) =>
+    request<ProviderModelsResponse>('/credentials/models', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  testKey: () => request<{ ok: boolean; latencyMs: number; provider: string; providerLabel: string; model: string }>(
+    '/credentials/test', { method: 'POST' },
+  ),
   revokeKey: () => request<{ ok: boolean }>('/credentials', { method: 'DELETE' }),
 
   books: () => request<BookSummary[]>('/books'),

@@ -4,7 +4,7 @@
 
 **定位**：可投稿的初稿 + 可控的改稿台。不是"一键成书"。
 **用户**：同时维护 1–3 本书的个人网文作者。
-**成本模型**：BYO（用户自带 DeepSeek API Key），平台不代付 token。
+**成本模型**：BYO（用户自带国内模型厂商 API Key），平台不代付 token。
 
 ---
 
@@ -20,7 +20,7 @@ npm run dev          # API :8787 + Web :5173
 打开 http://localhost:5173 ，用 **demo@molan.app / demo1234** 登录。
 
 - 未绑定 Key 时自动进入**演示模式**：生成内容是固定演示稿，界面会明确标注。
-- 绑定路径：设置 → DeepSeek API Key → 保存 → 测试连接。
+- 绑定路径：设置 → 模型 API Key → 选择国内厂商/模型 → 保存 → 测试连接；厂商与安全边界见 [`docs/llm-providers.md`](docs/llm-providers.md)。
 
 其他命令：
 
@@ -74,7 +74,7 @@ Nest 之外的轻量 Express API  :8787
    ├── Credentials（AES-256-GCM 信封加密）
    └── SQLite(node:sqlite)  ←→  生产：同款 SQLite（单文件 + 卷持久化；Postgres 迁移已暂缓）
           │
-          └── DeepSeek API（用户自带 Key；无 Key 走 mock）
+          └── 国内模型厂商 API（DeepSeek/硅基流动/月之暗面/智谱/百炼；用户自带 Key）
 ```
 
 **核心资产在 `packages/engine`**：从 n8n Code 节点逐行抽取的纯函数，包括

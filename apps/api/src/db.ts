@@ -39,6 +39,10 @@ CREATE TABLE IF NOT EXISTS api_keys (
   user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
   cipher TEXT NOT NULL,
   last4 TEXT NOT NULL,
+  -- 预置厂商 id（deepseek/siliconflow/...）；旧数据视为 deepseek
+  provider TEXT NOT NULL DEFAULT 'deepseek',
+  -- 用户选择的模型；NULL 使用厂商默认模型
+  model TEXT,
   status TEXT NOT NULL DEFAULT 'active',
   updated_at TEXT NOT NULL
 );
@@ -235,8 +239,16 @@ CREATE TABLE IF NOT EXISTS feedback (
   chapter_id TEXT NOT NULL,
   verdict TEXT NOT NULL,
   reason TEXT NOT NULL DEFAULT '',
+  -- open | resolved | ignored：后台处理状态
+  status TEXT NOT NULL DEFAULT 'open',
+  handled_by TEXT,
+  handled_at TEXT,
+  resolution TEXT,
   created_at TEXT NOT NULL
 );
+
+CREATE INDEX IF NOT EXISTS idx_feedback_chapter
+  ON feedback(chapter_id, created_at);
 
 -- 支付订单：金额与方案由服务端价目表决定，out_trade_no 唯一防重复下单
 CREATE TABLE IF NOT EXISTS orders (
@@ -249,6 +261,11 @@ CREATE TABLE IF NOT EXISTS orders (
   out_trade_no TEXT NOT NULL UNIQUE,
   transaction_id TEXT UNIQUE,
   status TEXT NOT NULL DEFAULT 'created',
+  refund_status TEXT NOT NULL DEFAULT 'none',
+  refund_amount_cents INTEGER,
+  refund_reason TEXT,
+  refunded_at TEXT,
+  refund_id TEXT,
   code_url TEXT,
   paid_at TEXT,
   expires_at TEXT,
@@ -300,6 +317,9 @@ CREATE INDEX IF NOT EXISTS idx_mail_outbox_due
 CREATE TABLE IF NOT EXISTS moderation_logs (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL,
+  -- 可选的上下文：正文/改稿可精确到章节，生成任务可精确到 job；旧数据为 NULL
+  chapter_id TEXT,
+  job_id TEXT,
   scene TEXT NOT NULL,
   provider TEXT NOT NULL,
   decision TEXT NOT NULL,
@@ -321,6 +341,9 @@ CREATE TABLE IF NOT EXISTS leads (
   company TEXT NOT NULL DEFAULT '',
   name TEXT NOT NULL DEFAULT '',
   source TEXT NOT NULL DEFAULT 'landing',
+  -- new | contacted | converted | ignored：后台跟进状态
+  status TEXT NOT NULL DEFAULT 'new',
+  notes TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL
 );
 
@@ -344,6 +367,21 @@ CREATE INDEX IF NOT EXISTS idx_generation_logs_job
   ON generation_logs(job_id);
 CREATE INDEX IF NOT EXISTS idx_generation_logs_chapter
   ON generation_logs(book_id, chapter_index, kind, status);
+
+-- 后台补额度：按用户/书/自然日增量授予，PLAN_LIMITS 仍是基础口径
+CREATE TABLE IF NOT EXISTS quota_grants (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+  day TEXT NOT NULL,
+  chapters INTEGER NOT NULL,
+  reason TEXT NOT NULL,
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_quota_grants_lookup
+  ON quota_grants(user_id, book_id, day);
 
 -- 一次性令牌：邮箱验证与密码重置。库里只存 sha256(token)，原文只在邮件链接中出现
 CREATE TABLE IF NOT EXISTS auth_tokens (
@@ -510,6 +548,18 @@ try {
   /* 列已存在 */
 }
 
+// 轻量迁移：多厂商 Key（旧行默认 DeepSeek）
+try {
+  db.exec("ALTER TABLE api_keys ADD COLUMN provider TEXT NOT NULL DEFAULT 'deepseek'");
+} catch {
+  /* 列已存在 */
+}
+try {
+  db.exec('ALTER TABLE api_keys ADD COLUMN model TEXT');
+} catch {
+  /* 列已存在 */
+}
+
 // 轻量迁移：任务完成邮件开关（默认开启，作者可在设置页关闭）
 try {
   db.exec('ALTER TABLE users ADD COLUMN email_notify_jobs INTEGER NOT NULL DEFAULT 1');
@@ -522,6 +572,71 @@ try {
   db.exec('ALTER TABLE users ADD COLUMN plan_expires_at TEXT');
 } catch {
   /* 列已存在 */
+}
+
+// 轻量迁移：后台人工退款登记。status 仍是支付状态，退款单独一列，避免覆盖 paid/fulfilled。
+try {
+  db.exec("ALTER TABLE orders ADD COLUMN refund_status TEXT NOT NULL DEFAULT 'none'");
+} catch {
+  /* 列已存在 */
+}
+try {
+  db.exec('ALTER TABLE orders ADD COLUMN refund_amount_cents INTEGER');
+} catch {
+  /* 列已存在 */
+}
+try {
+  db.exec('ALTER TABLE orders ADD COLUMN refund_reason TEXT');
+} catch {
+  /* 列已存在 */
+}
+try {
+  db.exec('ALTER TABLE orders ADD COLUMN refunded_at TEXT');
+} catch {
+  /* 列已存在 */
+}
+try {
+  db.exec('ALTER TABLE orders ADD COLUMN refund_id TEXT');
+} catch {
+  /* 列已存在 */
+}
+
+// 轻量迁移：审核日志补章节/任务上下文；历史行保持 NULL
+try {
+  db.exec('ALTER TABLE moderation_logs ADD COLUMN chapter_id TEXT');
+} catch {
+  /* 列已存在 */
+}
+try {
+  db.exec('ALTER TABLE moderation_logs ADD COLUMN job_id TEXT');
+} catch {
+  /* 列已存在 */
+}
+
+// 轻量迁移：反馈处理状态与结论
+for (const sql of [
+  "ALTER TABLE feedback ADD COLUMN status TEXT NOT NULL DEFAULT 'open'",
+  'ALTER TABLE feedback ADD COLUMN handled_by TEXT',
+  'ALTER TABLE feedback ADD COLUMN handled_at TEXT',
+  'ALTER TABLE feedback ADD COLUMN resolution TEXT',
+]) {
+  try {
+    db.exec(sql);
+  } catch {
+    /* 列已存在 */
+  }
+}
+
+// 轻量迁移：线索跟进状态与备注
+for (const sql of [
+  "ALTER TABLE leads ADD COLUMN status TEXT NOT NULL DEFAULT 'new'",
+  "ALTER TABLE leads ADD COLUMN notes TEXT NOT NULL DEFAULT ''",
+]) {
+  try {
+    db.exec(sql);
+  } catch {
+    /* 列已存在 */
+  }
 }
 
 // 同一用户同时只允许一个待支付订单：并发下单由数据库兜底。
@@ -646,6 +761,28 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_jobs_active
 CREATE UNIQUE INDEX IF NOT EXISTS idx_jobs_chapter_active
   ON jobs(book_id, chapter_index, type)
   WHERE status IN ('queued', 'running') AND type = 'chapter';
+
+-- 后台审计检索：按操作者/动作过滤，均按时间倒序
+CREATE INDEX IF NOT EXISTS idx_admin_audit_admin
+  ON admin_audit_logs(admin_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_admin_audit_action
+  ON admin_audit_logs(action, created_at);
+
+-- 退款筛选：列表按退款状态 + 时间
+CREATE INDEX IF NOT EXISTS idx_orders_refund
+  ON orders(refund_status, created_at);
+
+-- 审核日志上下文检索：从章节/任务反查审核记录
+CREATE INDEX IF NOT EXISTS idx_moderation_logs_chapter
+  ON moderation_logs(chapter_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_moderation_logs_job
+  ON moderation_logs(job_id, created_at);
+
+-- 反馈/线索处理状态筛选（迁移补列之后才能建）
+CREATE INDEX IF NOT EXISTS idx_feedback_status
+  ON feedback(status, created_at);
+CREATE INDEX IF NOT EXISTS idx_leads_status
+  ON leads(status, created_at);
 `);
 
 /**

@@ -396,6 +396,116 @@ describe('改角色 / 改状态', () => {
   });
 });
 
+describe('首登强制改密与管理员安全操作', () => {
+  it('初始密码未修改时业务接口 403 must_change_password；改密后恢复', async () => {
+    const rootCookie = await login(ROOT_EMAIL, ROOT_PASSWORD);
+    const created = await createAdmin(rootCookie, {
+      email: 'first@molan.app', name: '首登运营', role: 'ops',
+    });
+    const initialPassword = created.body.initialPassword!;
+
+    const firstLogin = await call<ProfileBody>('POST', '/api/admin/auth/login', {
+      body: { email: 'first@molan.app', password: initialPassword },
+    });
+    const firstCookie = cookieOf(firstLogin.setCookie);
+
+    const blocked = await call<{ error?: string }>('GET', '/api/admin/users', { cookie: firstCookie });
+    expect(blocked.status).toBe(403);
+    expect(blocked.body.error).toBe('must_change_password');
+    // 个人中心仍可访问（否则无法改密）
+    expect((await call('GET', '/api/admin/auth/me', { cookie: firstCookie })).status).toBe(200);
+
+    const changed = await call<Body>('PATCH', '/api/admin/auth/me', {
+      cookie: firstCookie,
+      body: { currentPassword: initialPassword, newPassword: 'new-password-123' },
+    });
+    expect(changed.status).toBe(200);
+
+    // 改密会前移 epoch 并换发 Cookie，必须用响应里的新 Cookie
+    const freshCookie = cookieOf(changed.setCookie);
+    expect((await call('GET', '/api/admin/users', { cookie: freshCookie })).status).toBe(200);
+  });
+
+  it('超管重置密码：旧会话立即 401，新密码可登录且 mustChangePassword=true，写审计', async () => {
+    const rootCookie = await login(ROOT_EMAIL, ROOT_PASSWORD);
+    const created = await createAdmin(rootCookie, {
+      email: 'reset@molan.app', name: '重置对象', role: 'support', password: 'old-password-123',
+    });
+    const targetCookie = await login('reset@molan.app', 'old-password-123');
+
+    const reset = await call<{ ok?: boolean; initialPassword?: string; email?: string }>(
+      'POST', `/api/admin/admins/${created.body.id}/reset-password`,
+      { cookie: rootCookie, body: { reason: '用户忘记密码' } },
+    );
+    expect(reset.status).toBe(200);
+    expect(reset.body.initialPassword).toBeTruthy();
+
+    expect((await call('GET', '/api/admin/auth/me', { cookie: targetCookie })).status).toBe(401);
+
+    const relogin = await call<ProfileBody>('POST', '/api/admin/auth/login', {
+      body: { email: 'reset@molan.app', password: reset.body.initialPassword! },
+    });
+    expect(relogin.status).toBe(200);
+    expect(relogin.body.profile.mustChangePassword).toBe(true);
+
+    const audit = one<AuditRow>(
+      `SELECT admin_email, target_type, target_id, before_json, after_json, reason
+       FROM admin_audit_logs WHERE action = 'admin.password.reset'`,
+    );
+    expect(audit).toMatchObject({ target_type: 'admin', target_id: created.body.id, reason: '用户忘记密码' });
+  });
+
+  it('强制下线：旧会话立即 401，密码不变可重新登录，写审计', async () => {
+    const rootCookie = await login(ROOT_EMAIL, ROOT_PASSWORD);
+    const created = await createAdmin(rootCookie, {
+      email: 'kick@molan.app', name: '离职对象', role: 'ops', password: 'kick-password-123',
+    });
+    const targetCookie = await login('kick@molan.app', 'kick-password-123');
+
+    const kicked = await call<Body>(
+      'POST', `/api/admin/admins/${created.body.id}/force-logout`,
+      { cookie: rootCookie, body: { reason: '已离职' } },
+    );
+    expect(kicked.status).toBe(200);
+    expect((await call('GET', '/api/admin/auth/me', { cookie: targetCookie })).status).toBe(401);
+
+    const relogin = await login('kick@molan.app', 'kick-password-123');
+    expect((await call('GET', '/api/admin/auth/me', { cookie: relogin })).status).toBe(200);
+
+    const audit = one<AuditRow>(
+      `SELECT admin_email, target_type, target_id, before_json, after_json, reason
+       FROM admin_audit_logs WHERE action = 'admin.session.revoke'`,
+    );
+    expect(audit).toMatchObject({ target_type: 'admin', target_id: created.body.id, reason: '已离职' });
+  });
+
+  it('审计读接口：超管可按动作过滤；ops 无权限；不能对自己重置/强制下线', async () => {
+    const rootCookie = await login(ROOT_EMAIL, ROOT_PASSWORD);
+    await createAdmin(rootCookie, { email: 'audit2@molan.app', name: '审计对象', role: 'support' });
+
+    const audit = await call<{
+      items: Array<{ action: string; adminEmail: string; targetType: string }>;
+      total: number;
+    }>('GET', '/api/admin/audit?action=admin.create', { cookie: rootCookie });
+    expect(audit.status).toBe(200);
+    expect(audit.body.total).toBe(1);
+    expect(audit.body.items[0]).toMatchObject({
+      action: 'admin.create', adminEmail: ROOT_EMAIL, targetType: 'admin',
+    });
+
+    const opsCookie = await login(OPS_EMAIL, OPS_PASSWORD);
+    expect((await call('GET', '/api/admin/audit', { cookie: opsCookie })).status).toBe(403);
+
+    for (const path of ['reset-password', 'force-logout']) {
+      const self = await call<Body>('POST', `/api/admin/admins/${ROOT_ID}/${path}`, {
+        cookie: rootCookie, body: { reason: '尝试操作自己' },
+      });
+      expect(self.status).toBe(400);
+      expect(self.body.error).toBe('cannot_modify_self');
+    }
+  });
+});
+
 describe('审计', () => {
   it('admin.create 落库：before 为 null，after 只有 email/name/role，任何位置都没有密码', async () => {
     const cookie = await login(ROOT_EMAIL, ROOT_PASSWORD);

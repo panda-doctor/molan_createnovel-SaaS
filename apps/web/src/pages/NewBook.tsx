@@ -472,7 +472,7 @@ export default function NewBook() {
 
       {!user?.hasKey ? (
         <div className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-teal-600/20 bg-teal-600/[0.05] px-4 py-3 text-[12.5px] text-teal-900">
-          <span>当前未绑定 DeepSeek Key，将使用演示数据跑通流程；绑定后生成结果会替换为真实模型输出。</span>
+          <span>当前未绑定 API Key，将使用演示数据跑通流程；绑定后生成结果会替换为真实模型输出。</span>
           <button
             onClick={() => navigate('/app/settings')}
             className="inline-flex items-center gap-1.5 rounded-lg border border-teal-600/30 bg-white px-2.5 py-1 text-[12px] text-teal-800 hover:border-teal-600/50"

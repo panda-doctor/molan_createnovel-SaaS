@@ -14,9 +14,10 @@ import { z } from 'zod';
 import { clientMeta, recordAudit } from '../../admin/audit';
 import { can } from '../../admin/permissions';
 import { requireAdmin, requirePermission } from '../../admin/session';
-import { exec, many, one, transaction } from '../../db';
+import { exec, many, one, transaction, uid } from '../../db';
 import { asyncHandler } from '../../http';
 import { PLAN_LIMITS, type PlanId } from '../../plans';
+import { dayKey, quotaFor } from '../../quotas';
 
 export const adminUsersRouter = Router();
 
@@ -38,6 +39,7 @@ interface UserRow {
   status: string;
   phone: string | null;
   trial_ends_at: string | null;
+  plan_expires_at: string | null;
   created_at: string;
   books: number;
   chapters: number;
@@ -52,6 +54,14 @@ interface OrderRow {
   created_at: string;
 }
 
+interface BookRow {
+  id: string;
+  title: string;
+  status: string;
+  total_chapters: number;
+  volume_size: number;
+}
+
 interface UserSummary {
   id: string;
   email: string;
@@ -59,6 +69,7 @@ interface UserSummary {
   plan: string;
   status: string;
   trialEndsAt: string | null;
+  planExpiresAt: string | null;
   createdAt: string;
   books: number;
   chapters: number;
@@ -75,6 +86,7 @@ function toSummary(row: UserRow, withPhone: boolean): UserSummary {
     plan: row.plan,
     status: row.status,
     trialEndsAt: row.trial_ends_at,
+    planExpiresAt: row.plan_expires_at,
     createdAt: row.created_at,
     books: row.books,
     chapters: row.chapters,
@@ -89,7 +101,7 @@ function toSummary(row: UserRow, withPhone: boolean): UserSummary {
  * 用相关子查询而不是三张表 LEFT JOIN + GROUP BY，避免聚合行数互相放大（也省掉 DISTINCT）。
  */
 const USER_SELECT = `
-  SELECT u.id, u.email, u.name, u.plan, u.status, u.phone, u.trial_ends_at, u.created_at,
+  SELECT u.id, u.email, u.name, u.plan, u.status, u.phone, u.trial_ends_at, u.plan_expires_at, u.created_at,
     (SELECT COUNT(*) FROM books b WHERE b.user_id = u.id) AS books,
     (SELECT COUNT(*) FROM chapters c JOIN books b ON b.id = c.book_id WHERE b.user_id = u.id) AS chapters,
     (SELECT COALESCE(SUM(c.word_count), 0) FROM chapters c JOIN books b ON b.id = c.book_id WHERE b.user_id = u.id) AS words
@@ -121,6 +133,13 @@ const patchSchema = z.object({
   (body) => body.plan !== undefined || body.status !== undefined,
   { message: 'plan 与 status 至少修改一项' },
 );
+
+const quotaGrantSchema = z.object({
+  bookId: z.string().trim().min(1, '请选择书籍').max(80),
+  chapters: z.coerce.number().int().min(1, '至少补 1 章').max(100, '单次最多补 100 章'),
+  reason: z.string({ required_error: '请填写补额度理由（2–200 字）' }).trim()
+    .min(2, '理由至少 2 个字').max(200, '理由最多 200 个字'),
+}).strict('只接受 bookId / chapters / reason 三个字段');
 
 /** 只取单值字符串参数：重复参数与空串一律忽略，交给 schema 用默认值。 */
 function queryStrings(query: Request['query']): Record<string, string> {
@@ -199,6 +218,13 @@ adminUsersRouter.get('/:id', requirePermission('user:read'), (req, res) => {
     'SELECT id, plan, amount_cents, status, created_at FROM orders WHERE user_id = ? ORDER BY created_at DESC LIMIT 5',
     row.id,
   );
+
+  // 书籍 + 今日额度：后台补额度需要知道是哪本书，PLAN_LIMITS 仍是基础口径。
+  const books = many<BookRow>(
+    'SELECT id, title, status, total_chapters, volume_size FROM books WHERE user_id = ? ORDER BY created_at DESC',
+    row.id,
+  );
+
   res.json({
     ...toSummary(row, can(admin.role, 'user:read:pii')),
     orders: orders.map((order) => ({
@@ -208,8 +234,71 @@ adminUsersRouter.get('/:id', requirePermission('user:read'), (req, res) => {
       status: order.status,
       createdAt: order.created_at,
     })),
+    bookList: books.map((book) => ({
+      id: book.id,
+      title: book.title,
+      status: book.status,
+      totalChapters: book.total_chapters,
+      volumeSize: book.volume_size,
+      quota: quotaFor(row.id, book.id, row.plan),
+    })),
   });
 });
+
+adminUsersRouter.post('/:id/quota-grants', requirePermission('user:write'), asyncHandler(async (req, res) => {
+  const admin = req.admin!;
+  const parsed = quotaGrantSchema.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({ error: 'invalid_input', message: parsed.error.issues[0].message });
+    return;
+  }
+
+  const target = one<{ id: string; plan: string }>('SELECT id, plan FROM users WHERE id = ?', req.params.id);
+  if (!target) {
+    res.status(404).json({ error: 'not_found', message: '用户不存在' });
+    return;
+  }
+
+  const book = one<{ id: string; title: string }>(
+    'SELECT id, title FROM books WHERE id = ? AND user_id = ?', parsed.data.bookId, target.id,
+  );
+  if (!book) {
+    res.status(404).json({ error: 'book_not_found', message: '书籍不存在或不属于该用户' });
+    return;
+  }
+
+  const day = dayKey();
+  const beforeQuota = quotaFor(target.id, book.id, target.plan);
+  const grantId = uid();
+  const meta = clientMeta(req);
+
+  transaction(() => {
+    exec(
+      `INSERT INTO quota_grants (id, user_id, book_id, day, chapters, reason, created_by, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      grantId, target.id, book.id, day, parsed.data.chapters, parsed.data.reason, admin.email, new Date().toISOString(),
+    );
+    recordAudit({
+      admin,
+      action: 'user.quota.grant',
+      targetType: 'user',
+      targetId: target.id,
+      before: { bookId: book.id, quota: beforeQuota },
+      after: { bookId: book.id, day, chapters: parsed.data.chapters },
+      reason: parsed.data.reason,
+      ...meta,
+    });
+  });
+
+  res.json({
+    ok: true,
+    grantId,
+    bookId: book.id,
+    day,
+    chapters: parsed.data.chapters,
+    quota: quotaFor(target.id, book.id, target.plan),
+  });
+}));
 
 adminUsersRouter.patch('/:id', requirePermission('user:write'), asyncHandler(async (req, res) => {
   const admin = req.admin!;
