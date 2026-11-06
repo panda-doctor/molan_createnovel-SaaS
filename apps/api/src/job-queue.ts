@@ -19,11 +19,14 @@ interface Entry {
   jobId: string;
   priority: number;
   seq: number;
+  /** 同书任务串行：同一本书同一时刻最多一个 running 任务 */
+  bookId?: string;
   run: () => Promise<void>;
 }
 
 const pending: Entry[] = [];
 const running = new Map<string, Entry>();
+const runningBooks = new Set<string>();
 let seq = 0;
 
 /** 方案优先级：工作室 > 创作者 > 试用。数值越大越先跑。 */
@@ -45,18 +48,25 @@ export function setQueueConcurrency(value: number): void {
  * 入队并按优先级派发。同一个 jobId 重复入队会被忽略（幂等），
  * 避免恢复流程与正常入队同时触发导致同一任务跑两遍。
  */
-export function enqueueJob(jobId: string, priority: number, run: () => Promise<void>): void {
+export function enqueueJob(
+  jobId: string, priority: number, run: () => Promise<void>, bookId?: string,
+): void {
   if (running.has(jobId) || pending.some((entry) => entry.jobId === jobId)) return;
   seq += 1;
-  pending.push({ jobId, priority, seq, run });
+  pending.push({ jobId, priority, seq, bookId, run });
   dispatch();
 }
 
 function dispatch(): void {
   // 优先级降序；同优先级按入队顺序（seq）——保证不饿死先来的任务
   pending.sort((a, b) => b.priority - a.priority || a.seq - b.seq);
-  while (running.size < concurrency && pending.length > 0) {
-    const entry = pending.shift()!;
+  while (running.size < concurrency) {
+    // 跳过“同书已有 running 任务”的队首，让其他书继续并行。
+    // 不直接 break：被该书阻塞的任务不应拖住后面其他书的队列。
+    const index = pending.findIndex((entry) => !entry.bookId || !runningBooks.has(entry.bookId));
+    if (index === -1) break;
+    const [entry] = pending.splice(index, 1);
+    if (entry.bookId) runningBooks.add(entry.bookId);
     running.set(entry.jobId, entry);
     void entry.run()
       .catch((error) => {
@@ -67,6 +77,7 @@ function dispatch(): void {
       })
       .finally(() => {
         running.delete(entry.jobId);
+        if (entry.bookId) runningBooks.delete(entry.bookId);
         dispatch();
       });
   }
@@ -90,6 +101,7 @@ export function queueSnapshot(): QueueSnapshot {
 export function __resetQueueForTests(): void {
   pending.length = 0;
   running.clear();
+  runningBooks.clear();
   seq = 0;
   concurrency = Math.min(8, Math.max(1, Number(config.maxConcurrentJobs) || 2));
 }

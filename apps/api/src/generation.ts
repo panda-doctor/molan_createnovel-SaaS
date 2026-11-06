@@ -24,7 +24,7 @@ import { refreshStaleWindow } from './memory';
 import { enqueueJobDoneMail } from './mail-outbox';
 import { markChapterAi, markChapterLog, markJobLogs, reserveNew, reserveRegen } from './quotas';
 import { assertContentAllowed, isModerationBlocked } from './moderation';
-import { callLlm, extractJson } from './llm';
+import { callLlm, classifyLlmError, extractJson } from './llm';
 import { logger } from './logger';
 import { composeChapter, mockBlueprint, mockCanon, mockReview, mockSummary } from './mock';
 import { castFromCanon } from './mock-cast';
@@ -39,6 +39,9 @@ import {
 export { apiKeyFor } from './api-key';
 
 export const jobEvents = new EventEmitter();
+
+/** 同卷蓝图生成 single-flight：同一进程内并发任务只生成一次。 */
+const volumeInflight = new Map<string, Promise<VolumeRow>>();
 
 interface BookRow {
   id: string; user_id: string; title: string; genre: string; platform: string; topic: string;
@@ -80,8 +83,21 @@ function ledgerFor(canon: Record<string, unknown>): string {
   return [power.acquire, power.redeem, power.cost, power.bottom_line].filter(Boolean).join('；');
 }
 
-/** 取卷定义；若 chapter_plan 缺失或为占位，则现场生成蓝图并写回（对应旧流程 :97-160）。 */
-export async function ensureVolume(userId: string, book: BookRow, volumeIndex: number): Promise<VolumeRow> {
+/** 取卷定义；并发任务共享同一次蓝图生成，避免同卷双写。 */
+export function ensureVolume(userId: string, book: BookRow, volumeIndex: number): Promise<VolumeRow> {
+  const key = `${book.id}:${volumeIndex}`;
+  const inflight = volumeInflight.get(key);
+  if (inflight) return inflight;
+
+  const pending = buildVolume(userId, book, volumeIndex).finally(() => {
+    if (volumeInflight.get(key) === pending) volumeInflight.delete(key);
+  });
+  volumeInflight.set(key, pending);
+  return pending;
+}
+
+/** 若 chapter_plan 缺失或为占位，则现场生成蓝图并写回（对应旧流程 :97-160）。 */
+async function buildVolume(userId: string, book: BookRow, volumeIndex: number): Promise<VolumeRow> {
   const existing = one<VolumeRow>('SELECT * FROM volumes WHERE book_id = ? AND volume_index = ?', book.id, volumeIndex);
   const volumes = parseJson<{ volumes?: Array<Record<string, unknown>> }>(book.volumes_json, {});
   const meta = (volumes.volumes ?? []).find((v) => Number(v.volume_index) === volumeIndex) ?? {};
@@ -137,10 +153,18 @@ export async function ensureVolume(userId: string, book: BookRow, volumeIndex: n
   }
 
   const id = uid();
-  exec(
-    'INSERT INTO volumes (id, book_id, volume_index, title, theme, cliffhanger, chapter_plan, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-    id, book.id, volumeIndex, title, theme, parsed?.volume_cliffhanger ?? '', JSON.stringify(chapterPlan), 'planned',
-  );
+  try {
+    exec(
+      'INSERT INTO volumes (id, book_id, volume_index, title, theme, cliffhanger, chapter_plan, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      id, book.id, volumeIndex, title, theme, parsed?.volume_cliffhanger ?? '', JSON.stringify(chapterPlan), 'planned',
+    );
+  } catch (error) {
+    // 多实例/极端竞态：另一个任务已经写入同卷，直接读取已有行，而不是把任务炸成 running。
+    if (!String((error as Error).message).includes('UNIQUE constraint failed: volumes')) throw error;
+    const raced = one<VolumeRow>('SELECT * FROM volumes WHERE book_id = ? AND volume_index = ?', book.id, volumeIndex);
+    if (raced) return raced;
+    throw error;
+  }
   return one<VolumeRow>('SELECT * FROM volumes WHERE id = ?', id) as VolumeRow;
 }
 
@@ -158,14 +182,24 @@ export function enqueueVolume(
   if (active) return active.id;
 
   const id = uid();
-  exec(
-    `INSERT INTO jobs (id, user_id, book_id, type, volume_index, status, total, completed, failed, stage, message, created_at, updated_at)
-     VALUES (?, ?, ?, 'volume', ?, 'queued', ?, 0, 0, '排队中', '', ?, ?)`,
-    id, userId, bookId, volumeIndex, chapterIndexes.length, now(), now(),
-  );
+  try {
+    exec(
+      `INSERT INTO jobs (id, user_id, book_id, type, volume_index, status, total, completed, failed, stage, message, created_at, updated_at)
+       VALUES (?, ?, ?, 'volume', ?, 'queued', ?, 0, 0, '排队中', '', ?, ?)`,
+      id, userId, bookId, volumeIndex, chapterIndexes.length, now(), now(),
+    );
+  } catch (error) {
+    if (!String((error as Error).message).includes('UNIQUE constraint failed: jobs')) throw error;
+    const raced = one<{ id: string }>(
+      "SELECT id FROM jobs WHERE book_id = ? AND volume_index = ? AND type = 'volume' AND status IN ('queued','running')",
+      bookId, volumeIndex,
+    );
+    if (raced) return raced.id;
+    throw error;
+  }
   reserveNew(userId, bookId, chapterIndexes, id);
-  // 交给调度器：全局并发上限 + 按方案优先（工作室 > 创作者 > 试用），不再入队即执行
-  enqueueJob(id, planOfUser(userId), () => runVolumeJob(id, chapterIndexes));
+  // 交给调度器：全局并发上限 + 按方案优先（工作室 > 创作者 > 试用），同书任务串行
+  enqueueJob(id, planOfUser(userId), () => runJobSafely(id, () => runVolumeJob(id, chapterIndexes)), bookId);
   return id;
 }
 
@@ -189,15 +223,29 @@ export function enqueueChapter(
   if (active) return active.id;
 
   const id = uid();
-  exec(
-    `INSERT INTO jobs (id, user_id, book_id, type, volume_index, chapter_index, status, total, completed, failed, stage, message, created_at, updated_at)
-     VALUES (?, ?, ?, 'chapter', ?, ?, 'queued', 1, 0, 0, '排队中', '', ?, ?)`,
-    id, userId, bookId, volumeIndex, chapterIndex, now(), now(),
-  );
+  try {
+    exec(
+      `INSERT INTO jobs (id, user_id, book_id, type, volume_index, chapter_index, status, total, completed, failed, stage, message, created_at, updated_at)
+       VALUES (?, ?, ?, 'chapter', ?, ?, 'queued', 1, 0, 0, '排队中', '', ?, ?)`,
+      id, userId, bookId, volumeIndex, chapterIndex, now(), now(),
+    );
+  } catch (error) {
+    if (!String((error as Error).message).includes('UNIQUE constraint failed: jobs')) throw error;
+    const raced = one<{ id: string }>(
+      "SELECT id FROM jobs WHERE book_id = ? AND chapter_index = ? AND type = 'chapter' AND status IN ('queued','running')",
+      bookId, chapterIndex,
+    );
+    if (raced) return raced.id;
+    throw error;
+  }
   if (kind === 'new') reserveNew(userId, bookId, [chapterIndex], id);
   else reserveRegen(userId, bookId, chapterIndex, id);
 
-  enqueueJob(id, planOfUser(userId), () => runChapterJob(id, kind));
+  enqueueJob(
+    id, planOfUser(userId),
+    () => runJobSafely(id, () => runChapterJob(id, kind), chapterIndex),
+    bookId,
+  );
   return id;
 }
 
@@ -235,6 +283,35 @@ export function failJob(
   markJobLogs(id, 'failed');
   exec('UPDATE jobs SET error_code = ? WHERE id = ?', errorCode, id);
   updateJob(id, { status: 'failed', error: message, stage: '失败' });
+}
+
+function errorCodeFor(error: unknown): string {
+  const code = classifyLlmError(error);
+  // 唯一约束/代码异常不应展示成“模型未知错误”；前端按可重试的内部错误处理。
+  return code === 'llm_unknown' ? 'job_internal' : code;
+}
+
+/**
+ * 所有任务的安全外壳：
+ * 任何未捕获异常都必须把任务收口为 failed 并释放额度，
+ * 否则 SSE 永远等不到终态，前端会一直显示加载。
+ */
+async function runJobSafely(
+  jobId: string, task: () => Promise<void>, chapterIndex: number | null = null,
+): Promise<void> {
+  try {
+    await task();
+  } catch (error) {
+    const status = one<{ status: string }>('SELECT status FROM jobs WHERE id = ?', jobId)?.status;
+    const message = (error as Error)?.message?.slice(0, 300) || '任务执行失败';
+    // 已经 succeeded 的任务不能因为收尾通知/邮件失败被反向改成 failed
+    if (status === 'queued' || status === 'running') {
+      failJob(jobId, message, chapterIndex, errorCodeFor(error));
+    }
+    logger.error('job_failed_uncaught', {
+      jobId, chapterIndex, errorCode: errorCodeFor(error), message: message.slice(0, 160),
+    });
+  }
 }
 
 async function runVolumeJob(jobId: string, chapterIndexes: number[]): Promise<void> {
@@ -642,8 +719,8 @@ export async function regenerateChapter(
  */
 export function recoverStaleJobs(): void {
   const message = '服务重启中断，可重新触发（已生成章节会自动跳过）';
-  const stale = many<{ id: string; user_id: string; type: string }>(
-    "SELECT id, user_id, type FROM jobs WHERE status IN ('queued', 'running')",
+  const stale = many<{ id: string; user_id: string; type: string; book_id: string }>(
+    "SELECT id, user_id, type, book_id FROM jobs WHERE status IN ('queued', 'running')",
   );
   let resumed = 0;
   let failed = 0;
@@ -672,11 +749,19 @@ export function recoverStaleJobs(): void {
       updateJob(job.id, {
         status: 'queued', total: indexes.length, completed: 0, failed: 0, stage: '排队中（重启后续跑）',
       });
-      enqueueJob(job.id, priority, () => runVolumeJob(job.id, indexes));
+      enqueueJob(
+        job.id, priority,
+        () => runJobSafely(job.id, () => runVolumeJob(job.id, indexes)),
+        job.book_id,
+      );
     } else {
       const kind = remaining[0].kind === 'regen' ? 'regen' : 'new';
       updateJob(job.id, { status: 'queued', stage: '排队中（重启后续跑）' });
-      enqueueJob(job.id, priority, () => runChapterJob(job.id, kind));
+      enqueueJob(
+        job.id, priority,
+        () => runJobSafely(job.id, () => runChapterJob(job.id, kind), remaining[0].chapter_index),
+        job.book_id,
+      );
     }
     resumed += 1;
   }

@@ -121,6 +121,30 @@ describe('优先级', () => {
   });
 });
 
+describe('同书串行', () => {
+  it('同一本书同时只跑一个任务，不同书可以并行', async () => {
+    setQueueConcurrency(2);
+    const order: string[] = [];
+    const release: Record<string, () => void> = {};
+    enqueueJob('a', 0, makeTask(order, release, 'a'), 'book-1');
+    enqueueJob('b', 0, makeTask(order, release, 'b'), 'book-1');
+    enqueueJob('c', 0, makeTask(order, release, 'c'), 'book-2');
+
+    // a 和 c 可以并行；b 被同书的 a 阻塞。
+    expect(order.sort()).toEqual(['a', 'c']);
+    expect(queueSnapshot().pending.map((entry) => entry.jobId)).toEqual(['b']);
+
+    release.a();
+    await tick();
+    expect(order.sort()).toEqual(['a', 'b', 'c']);
+
+    release.b();
+    release.c();
+    await tick();
+    expect(queueSnapshot().running).toEqual([]);
+  });
+});
+
 describe('健壮性', () => {
   it('同一个 jobId 重复入队被忽略（恢复流程与正常入队不会跑两遍）', async () => {
     setQueueConcurrency(1);
