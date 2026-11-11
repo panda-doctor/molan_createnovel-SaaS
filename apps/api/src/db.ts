@@ -143,6 +143,8 @@ CREATE TABLE IF NOT EXISTS jobs (
   error_code TEXT,
   -- 失败章节明细：[{ chapterIndex, message, at }]，只保留最近 20 条
   failures TEXT NOT NULL DEFAULT '[]',
+  -- 可恢复任务的阶段快照（canon 用）：{"phase":"generated"}；无进度为 NULL
+  resume_state TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -486,6 +488,13 @@ try {
 // 轻量迁移：老库补失败章节明细（此前只有 jobs.failed 计数）
 try {
   db.exec("ALTER TABLE jobs ADD COLUMN failures TEXT NOT NULL DEFAULT '[]'");
+} catch {
+  /* 列已存在 */
+}
+
+// 轻量迁移：canon 入队后的阶段快照，供重启续跑判断进度
+try {
+  db.exec('ALTER TABLE jobs ADD COLUMN resume_state TEXT');
 } catch {
   /* 列已存在 */
 }

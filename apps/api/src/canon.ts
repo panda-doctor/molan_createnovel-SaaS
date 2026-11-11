@@ -1,8 +1,9 @@
 import { buildCanonPrompt, PLATFORM_BLOCKS, randomOrientation } from '@novel/engine';
-import { exec, logEvent, now, one, uid } from './db';
+import { exec, logEvent, many, now, one, uid } from './db';
 import { apiKeyFor } from './api-key';
 import { callLlm, classifyLlmError, extractJson, type LlmFailureCode } from './llm';
 import { failJob, updateJob } from './generation';
+import { enqueueJob, planRank } from './job-queue';
 import { assertContentAllowed, isModerationBlocked } from './moderation';
 import { logger } from './logger';
 import { promptOverrides } from './prompt-store';
@@ -15,7 +16,7 @@ import { mockCanon } from './mock';
  */
 
 /** canon_ready 只出现在 409 响应里，不会写进 jobs.error_code。 */
-export type CanonErrorCode = LlmFailureCode | 'canon_invalid' | 'book_missing' | 'canon_ready' | 'interrupted' | 'moderation_blocked';
+export type CanonErrorCode = LlmFailureCode | 'canon_invalid' | 'book_missing' | 'canon_ready' | 'interrupted' | 'moderation_blocked' | 'job_internal';
 
 export interface CanonValidation {
   ok: boolean;
@@ -97,6 +98,37 @@ class CanonJobError extends Error {
   }
 }
 
+/**
+ * 阶段快照：canon 没有章号，不能借 `generation_logs.chapter_index` 记录进度，
+ * 改用 `jobs.resume_state` 存 `{ phase }`，重启时能看出任务死在哪一步。
+ */
+function phasePatch(phase: string, stage: string): Record<string, string> {
+  return { stage, resume_state: JSON.stringify({ phase }) };
+}
+
+function canonErrorCode(error: unknown): CanonErrorCode {
+  const code = classifyLlmError(error);
+  return code === 'llm_unknown' ? 'job_internal' : code;
+}
+
+/**
+ * canon 任务的安全外壳：入队执行后也必须兜住未捕获异常，
+ * 否则任务会永远停在 queued/running（看门狗只处理 running）。
+ */
+function runCanonSafely(jobId: string): () => Promise<void> {
+  return async () => {
+    try {
+      await runCanonJob(jobId);
+    } catch (error) {
+      const status = one<{ status: string }>('SELECT status FROM jobs WHERE id = ?', jobId)?.status;
+      if (status === 'queued' || status === 'running') {
+        failJob(jobId, ((error as Error)?.message || '设定卡任务异常').slice(0, 300), null, canonErrorCode(error));
+      }
+      logger.error('canon_job_crashed', { jobId, message: (error as Error).message.slice(0, 200) });
+    }
+  };
+}
+
 function findActiveCanonJob(bookId: string): { id: string } | undefined {
   return one<{ id: string }>(
     "SELECT id FROM jobs WHERE book_id = ? AND volume_index = 0 AND type = 'canon' AND status IN ('queued','running')",
@@ -151,12 +183,9 @@ export function enqueueCanon(userId: string, bookId: string): CanonEnqueueResult
   }
 
   logEvent(userId, 'canon_job_enqueued', { bookId, jobId: id });
-  setImmediate(() => {
-    void runCanonJob(id).catch((error) => {
-      logger.error('canon_job_crashed', { jobId: id, message: (error as Error).message.slice(0, 200) });
-      failJob(id, (error as Error).message, null, 'llm_unknown');
-    });
-  });
+  // 走统一调度器：受 MAX_CONCURRENT_JOBS 限制、按方案优先级排队、重启可续跑（R3）
+  const plan = one<{ plan: string }>('SELECT plan FROM users WHERE id = ?', userId)?.plan;
+  enqueueJob(id, planRank(plan), runCanonSafely(id), bookId);
   return { jobId: id, reused: false };
 }
 
@@ -178,7 +207,7 @@ export async function runCanonJob(jobId: string): Promise<void> {
   }
 
   try {
-    updateJob(jobId, { status: 'running', stage: '准备提示词' });
+    updateJob(jobId, { status: 'running', ...phasePatch('prepared', '准备提示词') });
     // 每次生成随机挑一条人设取向：降低跨书同质化（取向会随 canon 一起落库，便于追溯）
     const orientation = randomOrientation();
     const prompt = buildCanonPrompt({
@@ -193,7 +222,7 @@ export async function runCanonJob(jobId: string): Promise<void> {
       overrides: promptOverrides(),
     });
 
-    updateJob(jobId, { stage: '生成设定卡' });
+    updateJob(jobId, phasePatch('generating', '生成设定卡'));
     const result = await callLlm({
       userId: job.user_id,
       apiKey: apiKeyFor(job.user_id),
@@ -206,7 +235,7 @@ export async function runCanonJob(jobId: string): Promise<void> {
       mock: () => JSON.stringify(mockCanon(book.topic)),
     });
 
-    updateJob(jobId, { stage: '校验结构' });
+    updateJob(jobId, phasePatch('generated', '校验结构'));
     const canon = extractJson<Record<string, unknown>>(result.content);
     // 记录本次取向：作者能在「JSON 高级」里看到，也解释了不同书的人设为何不同
     if (canon && typeof canon === 'object') canon.orientation = orientation;
@@ -228,7 +257,7 @@ export async function runCanonJob(jobId: string): Promise<void> {
       jobId: job.id,
     });
 
-    updateJob(jobId, { stage: '写入卷结构' });
+    updateJob(jobId, phasePatch('persisting', '写入卷结构'));
     const volumes = buildVolumes(book.total_chapters, book.volume_size);
     exec(
       "UPDATE books SET canon_json = ?, volumes_json = ?, canon_draft_json = NULL, status = 'ready', updated_at = ? WHERE id = ?",
@@ -253,4 +282,44 @@ export async function runCanonJob(jobId: string): Promise<void> {
     // 书保持 planning，不自动删除：作者可以重试、返回修改或主动删除
     failJob(jobId, message, null, code);
   }
+}
+
+/**
+ * 重启续跑（R3）：canon 不写 `generation_logs`（不占章节额度），
+ * `recoverStaleJobs` 会跳过 canon，由这里单独收敛：
+ *   - 书已删除 → failed / book_missing
+ *   - canon 已落库 → succeeded（崩溃发生在"写完 canon、还没标记完成"的窗口）
+ *   - 其余 → 重新入队，从头跑一次（canon 的唯一副作用是最后一次性写入，重跑幂等）
+ */
+export function resumeInterruptedCanonJobs(): void {
+  const stale = many<{ id: string; user_id: string; book_id: string; stage: string; resume_state: string | null }>(
+    "SELECT id, user_id, book_id, stage, resume_state FROM jobs WHERE type = 'canon' AND status IN ('queued', 'running')",
+  );
+  if (!stale.length) return;
+
+  let resumed = 0;
+  let settled = 0;
+  let failed = 0;
+  for (const job of stale) {
+    const book = one<{ canon_json: string | null }>('SELECT canon_json FROM books WHERE id = ?', job.book_id);
+    if (!book) {
+      failJob(job.id, '书籍不存在或已被删除', null, 'book_missing');
+      failed += 1;
+      continue;
+    }
+    if (book.canon_json) {
+      updateJob(job.id, { status: 'succeeded', stage: '完成', message: '重启后收敛：设定卡已存在' });
+      settled += 1;
+      continue;
+    }
+
+    updateJob(job.id, { status: 'queued', ...phasePatch('requeued', '排队中（重启后续跑）') });
+    const plan = one<{ plan: string }>('SELECT plan FROM users WHERE id = ?', job.user_id)?.plan;
+    enqueueJob(job.id, planRank(plan), runCanonSafely(job.id), job.book_id);
+    logger.warn('canon_job_resumed', {
+      jobId: job.id, bookId: job.book_id, stage: job.stage, resumeState: job.resume_state,
+    });
+    resumed += 1;
+  }
+  logger.warn('canon_jobs_recovered', { total: stale.length, resumed, settled, failed });
 }

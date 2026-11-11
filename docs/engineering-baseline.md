@@ -20,7 +20,7 @@
 | 核心资产 | `packages/engine`：提示词构建、QC 硬门、审稿解析与判定、文风/群像/取向、指标（纯函数，被单测与黄金集锁定）【核验】`packages/engine/src/index.ts:1-11` |
 | 规模 | **87 个 API 端点 / 25 张表 / 64 个测试文件、约 480 例**【核验】§12（2026-11-11 复核） |
 | 跑起来 | `npm install && npm run seed && npm run dev` → API :8787 + Web :5173；`demo@molan.app / demo1234`【核验】`README.md:14-20` |
-| 最大风险 | 单实例不可扩容且无优雅停机；canon 绕过队列（§13） |
+| 最大风险 | 单实例不可扩容且无优雅停机（§13） |
 
 ---
 
@@ -76,7 +76,7 @@
 
 1. **单进程**：任务队列、SSE 事件、限流桶、DOCX 导出并发计数都在内存里（`apps/api/src/job-queue.ts:25-27`、`routes/jobs.ts:87`、`rate-limit.ts:8`、`routes/books.ts:931-933`）。
 2. **单写库**：SQLite 只允许 1 个 API 实例；`deploy/docker-compose.yml:1-4` 明确禁止 `replicas`/水平扩容。
-3. **无优雅停机**：全仓没有 `SIGTERM`/`SIGINT` 处理（grep 0 命中）；重启只靠下次启动的 `recoverStaleJobs()` 收敛（`apps/api/src/index.ts:16`）。
+3. **无优雅停机**：全仓没有 `SIGTERM`/`SIGINT` 处理（grep 0 命中）；重启只靠下次启动的 `recoverStaleJobs()` / `resumeInterruptedCanonJobs()` 收敛（`apps/api/src/index.ts`）。
 
 无 ORM、无 Redis、无消息队列，属于**有意做减法**，取舍记录在 `README.md:121-128`。
 
@@ -171,7 +171,8 @@ novel-saas/
 ```
 assertSecureConfig()          生产：默认/过短密钥直接 exit(1)
 createApp()                   只装配，不监听
-recoverStaleJobs()            收敛上次残留的 queued/running
+recoverStaleJobs()            收敛上次残留的 queued/running（卷/章）
+resumeInterruptedCanonJobs()  canon 单独续跑：已落库→收敛成功，否则重新入队
 startDraftCleanup()           立即一次 + 每 1h；清理 24h 未处理的失败草稿
 startMailWorker()             每 15s；outbox 重试
 startBillingMaintenance()     立即 + 每 5min 查单 / 每 1h 到期降级
@@ -235,14 +236,15 @@ x-powered-by off → trust proxy(仅生产,1) → requestLogger(X-Request-Id)
 
 - 内存队列 `pending[] + running Map`，按 `planRank`（studio 2 > creator 1 > trial 0）降序、同优先级 FIFO 派发；并发上限 `MAX_CONCURRENT_JOBS`（默认 2，范围 1–8）。
 - 同一 `jobId` 重复入队被忽略；但"同一卷只允许一个活跃任务"由数据库部分唯一索引兜底。
-- 重启：队列为空，`recoverStaleJobs()` 以 `generation_logs.status='reserved'` 为"还剩哪些章"的唯一事实源重建任务；没有 reserved 的（含所有 canon 任务）一律判 `failed / interrupted`。
+- 重启：队列为空，`recoverStaleJobs()` 以 `generation_logs.status='reserved'` 为"还剩哪些章"的唯一事实源重建任务；没有 reserved 的判 `failed / interrupted`。canon 不写 `generation_logs`，由 `canon.ts#resumeInterruptedCanonJobs` 单独续跑。
 - 看门狗：`startJobWatchdog()` 每 60s 扫 `status='running'` 且 `updated_at` 超过 `JOB_RUNNING_TIMEOUT_MS`（默认 30 分钟）的任务，`failJob(..., 'job_timeout')` 并释放该任务全部 `reserved` 额度。
 
 【核验】`job-queue.ts:25-73`、`job-watchdog.ts`、`config.ts:27`、`generation.ts:641-683`。
 
 ### 6.3 设定卡（canon）
 
-- 默认异步：`enqueueCanon()` **直接 `setImmediate`** 执行，不占队列并发槽、不写 `generation_logs`、重启不可恢复【核验】`canon.ts:154-159`。
+- 异步且入队：`enqueueCanon()` 现在走 `enqueueJob`（受 `MAX_CONCURRENT_JOBS` 与方案优先级约束、与同书任务串行）；不写 `generation_logs`（不占章节额度）【核验】`canon.ts#enqueueCanon`。
+- 可恢复：`jobs.resume_state` 记录 `{ phase }`（prepared/generating/generated/persisting/requeued）；重启后 `resumeInterruptedCanonJobs()` 处理——canon 已落库则收敛为 succeeded，否则重新入队从头跑一次（唯一副作用是最后一次性写入，重跑幂等）。
 - 去重：已有 `canon_json` → 409 `canon_ready`；已有活跃 canon job → 复用 `jobId`。
 - 校验：`worldview`、`main_line` 非空；`protagonist_team.length >= 2`；`invariant_rules.length >= 3`。不合格 → 把半成品写 `books.canon_draft_json`，书保持 `planning`，前端可人工补齐后走 `PATCH /canon`【核验】`canon.ts:47-76`、`routes/books.ts:404-463`。
 - 成功后写入占位卷结构（`chapter_plan: '{}'`）。
@@ -468,7 +470,6 @@ npx tsx packages/engine/evals/run-eval.ts      # 黄金集（只断言 hard 与�
 | ID | 级别 | 问题 | 证据 | 影响 |
 |---|---|---|---|---|
 | R1 | P0 | **单实例 + 无优雅停机**：队列/SSE/限流/导出计数全在内存；无 `SIGTERM` 处理 | `job-queue.ts:25-27`、`index.ts:11-28`、`deploy/docker-compose.yml:1-4` | 不可水平扩容；部署重启会中断在飞任务与 SSE |
-| R3 | P0 | **canon 绕过队列**：`setImmediate` 直跑，不占并发、不写台账、重启不可恢复 | `canon.ts:154-159` | 多用户同时建书可打满模型限流；重启后设定卡白跑 |
 | R6 | P1 | **先查后插的竞态**：整卷/单章任务 INSERT 未捕获唯一约束；配额 check-then-reserve 非事务 | `generation.ts:152-203`、`routes/books.ts:736-745`、`db.ts:642-648` | 并发点击返回 500；日额度可超发 |
 | R8 | P1 | **`DEEPSEEK_MODEL` 实际不生效**：原先摘要/记忆显式传 `deepseek-chat`，其余走默认；该变量只用于落库标记 | `llm.ts`、`generation.ts` | 已在 2026-11-05 多厂商改造中修复：按用户厂商/模型请求，`ai_model` 记录真实模型 |
 | R9 | P1 | **续跑缺口**：最后一章 `markChapterLog` 与 `markJobLogs` 之间崩溃 → 无 reserved → 下次启动把已完成卷判 `interrupted` | `generation.ts:278-303,655-665` | 任务显示失败，但章节已在库里 |

@@ -1,5 +1,6 @@
 import { createApp } from './app';
 import { assertSecureConfig, config } from './config';
+import { resumeInterruptedCanonJobs } from './canon';
 import { startDraftCleanup } from './draft-cleanup';
 import { recoverStaleJobs } from './generation';
 import { startJobWatchdog } from './job-watchdog';
@@ -15,6 +16,8 @@ const app = createApp();
 
 // 上次进程退出时残留的 queued/running 任务在这里收敛
 recoverStaleJobs();
+// canon 不占章节额度（不写 generation_logs），单独续跑
+resumeInterruptedCanonJobs();
 // 先收敛僵尸任务，再清理 24 小时内无人处理的失败草稿（之后每小时一次）
 startDraftCleanup();
 // SMTP 不可用时邮件留在 outbox 重试，不阻塞业务请求

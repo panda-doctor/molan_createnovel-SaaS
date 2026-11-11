@@ -714,11 +714,13 @@ export async function regenerateChapter(
  * 剩余工作的唯一事实源是 `generation_logs` 里状态仍为 reserved 的记录：
  * 已完成的章节被标为 done，天然被排除，所以卷任务能从断点续跑（章节写入本身是幂等的）。
  * 改造前这里把 queued/running 一律判为 interrupted，用户必须手动重触发。
+ * canon 任务不写 generation_logs，不在本函数处理，见 `canon.ts#resumeInterruptedCanonJobs`。
  */
 export function recoverStaleJobs(): void {
   const message = '服务重启中断，可重新触发（已生成章节会自动跳过）';
   const stale = many<{ id: string; user_id: string; type: string; book_id: string }>(
-    "SELECT id, user_id, type, book_id FROM jobs WHERE status IN ('queued', 'running')",
+    // canon 不写 generation_logs，由 canon.ts#resumeInterruptedCanonJobs 单独收敛
+    "SELECT id, user_id, type, book_id FROM jobs WHERE status IN ('queued', 'running') AND type <> 'canon'",
   );
   let resumed = 0;
   let failed = 0;
