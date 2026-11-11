@@ -26,11 +26,19 @@ declare global {
 export function currentUser(req: Request): AuthUser | null {
   const payload = verifySession(req.cookies?.[SESSION_COOKIE]);
   if (!payload) return null;
-  const row = one<AuthUser>(
-    'SELECT id, email, name, plan, phone, trial_ends_at, plan_expires_at FROM users WHERE id = ?',
+  const row = one<AuthUser & { status: string; session_epoch: number }>(
+    `SELECT id, email, name, plan, phone, trial_ends_at, plan_expires_at,
+            status, session_epoch
+       FROM users WHERE id = ?`,
     payload.userId,
   );
-  return row ?? null;
+  if (!row) return null;
+  // 停用立即失效：每请求查库，不只依赖登录时的检查
+  if (row.status !== 'active') return null;
+  // 会话纪元不匹配 = 已登出 / 重置过密码 / 被停用过，旧 Cookie 作废
+  if ((payload.epoch ?? 0) !== row.session_epoch) return null;
+  const { status: _status, session_epoch: _epoch, ...user } = row;
+  return user;
 }
 
 /** 所有 /api/books、/api/chapters 必须经过此中间件，禁止用前端传入的 book_id 直接查。 */

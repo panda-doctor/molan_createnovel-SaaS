@@ -309,7 +309,7 @@ describe('改方案 / 改状态', () => {
     expect(one<{ n: number }>("SELECT COUNT(*) AS n FROM admin_audit_logs WHERE action LIKE 'user.%'")?.n).toBe(0);
   });
 
-  it('停用后不能再登录，但已登录会话不立即失效', async () => {
+  it('停用后不能再登录，且已登录会话立即失效', async () => {
     const login = await call<Body>('POST', '/api/auth/login', {
       body: { email: 'alice@example.com', password: USER_PASSWORD },
     });
@@ -328,8 +328,8 @@ describe('改方案 / 改状态', () => {
     expect(relogin.status).toBe(403);
     expect(relogin.body).toMatchObject({ error: 'account_disabled', message: '账号已停用，请联系客服' });
 
-    // 本期口径：只拦登录；既有会话继续可用（彻底下线留给后续的会话纪元）
-    expect((await call('GET', '/api/auth/me', { cookie: userCookie })).status).toBe(200);
+    // 停用即吊销：后台改状态会自增 session_epoch，旧 Cookie 立即 401（不再等 14 天过期）
+    expect((await call('GET', '/api/auth/me', { cookie: userCookie })).status).toBe(401);
 
     const audit = one<{ before_json: string; after_json: string }>(
       "SELECT before_json, after_json FROM admin_audit_logs WHERE action = 'user.status.change'",

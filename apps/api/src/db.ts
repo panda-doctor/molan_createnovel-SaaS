@@ -24,8 +24,10 @@ CREATE TABLE IF NOT EXISTS users (
   name TEXT NOT NULL,
   password_hash TEXT NOT NULL,
   plan TEXT NOT NULL DEFAULT 'trial',
-  -- active | disabled：停用只拦新登录，已签发的会话不立即失效（见 routes/auth.ts 的登录分支）
+  -- active | disabled：停用后每请求查库校验，已签发的会话立即失效
   status TEXT NOT NULL DEFAULT 'active',
+  -- 会话纪元：登出 / 重置密码 / 停用时自增，已签发的旧 Cookie 立即作废
+  session_epoch INTEGER NOT NULL DEFAULT 0,
   -- 手机号：新注册必填，仅做格式 + 唯一校验（不发短信）；历史账号可为 NULL
   phone TEXT,
   -- trial 账号的到期时间（注册时间 + 14 天）；creator/studio 为 NULL
@@ -718,10 +720,16 @@ try {
   /* 列已存在 */
 }
 
-// 轻量迁移：账号状态（active | disabled）。存量账号默认 active，客服停用后只拦新登录，
-// 已登录会话按本期口径继续可用——彻底下线需要 users 侧的会话纪元，留到后续阶段。
+// 轻量迁移：账号状态（active | disabled）与会话纪元。停用立即失效；
+// 登出 / 重置密码 / 停用时自增 epoch，已签发的旧 Cookie 随即作废。
 try {
   db.exec("ALTER TABLE users ADD COLUMN status TEXT NOT NULL DEFAULT 'active'");
+} catch {
+  /* 列已存在 */
+}
+
+try {
+  db.exec('ALTER TABLE users ADD COLUMN session_epoch INTEGER NOT NULL DEFAULT 0');
 } catch {
   /* 列已存在 */
 }

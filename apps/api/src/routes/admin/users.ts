@@ -339,7 +339,8 @@ adminUsersRouter.patch('/:id', requirePermission('user:write'), asyncHandler(asy
       });
     }
     if (statusChanged) {
-      exec('UPDATE users SET status = ? WHERE id = ?', nextStatus, target.id);
+      // 停用与恢复都自增纪元：停用立即踢下线，恢复后旧 Cookie 也不会复活
+      exec('UPDATE users SET status = ?, session_epoch = session_epoch + 1 WHERE id = ?', nextStatus, target.id);
       recordAudit({
         admin, action: 'user.status.change', targetType: 'user', targetId: target.id,
         before: { status: target.status }, after: { status: nextStatus }, reason, ...meta,

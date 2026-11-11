@@ -175,7 +175,11 @@ authRouter.post('/reset-password', rateLimit({ windowMs: 60_000, max: 8 }), asyn
     res.status(400).json({ error: 'invalid_token', message: '链接无效或已过期，请重新申请' });
     return;
   }
-  await store.exec('UPDATE users SET password_hash = ? WHERE id = ?', hashPassword(parsed.data.password), userId);
+  // 改密即吊销：密码变了，之前签发的所有会话都不该继续有效
+  await store.exec(
+    'UPDATE users SET password_hash = ?, session_epoch = session_epoch + 1 WHERE id = ?',
+    hashPassword(parsed.data.password), userId,
+  );
   await invalidateAuthTokens(userId, 'reset_password');
   logEvent(userId, 'password_reset', {});
   res.clearCookie(SESSION_COOKIE);
@@ -190,8 +194,10 @@ authRouter.post('/login', rateLimit({ windowMs: 60_000, max: 12 }), asyncHandler
   }
   const user = await store.one<{
     id: string; email: string; name: string; password_hash: string; plan: string; status: string;
+    session_epoch: number;
   }>(
-    'SELECT id, email, name, password_hash, plan, status FROM users WHERE email = ?', parsed.data.email.toLowerCase(),
+    'SELECT id, email, name, password_hash, plan, status, session_epoch FROM users WHERE email = ?',
+    parsed.data.email.toLowerCase(),
   );
   if (!user || !verifyPassword(parsed.data.password, user.password_hash)) {
     logger.warn('login_failed', { email: parsed.data.email });
@@ -199,7 +205,7 @@ authRouter.post('/login', rateLimit({ windowMs: 60_000, max: 12 }), asyncHandler
     return;
   }
   // 停用账号只拦登录：密码校验通过后才提示"已停用"，避免把账号存在性暴露给不知道密码的人。
-  // 既有会话按本期口径不立即失效（改稿/导出仍可用），彻底下线留给后续的会话纪元。
+  // 已签发会话的失效由 currentUser 每请求校验 status 与 epoch 完成。
   if (user.status !== 'active') {
     logger.warn('login_blocked_disabled', { userId: user.id });
     res.status(403).json({ error: 'account_disabled', message: '账号已停用，请联系客服' });
@@ -209,16 +215,21 @@ authRouter.post('/login', rateLimit({ windowMs: 60_000, max: 12 }), asyncHandler
     'INSERT INTO events (id, user_id, name, props, created_at) VALUES (?, ?, ?, ?, ?)',
     uid(), user.id, 'user_login', '{}', now(),
   );
-  res.cookie(SESSION_COOKIE, signSession(user.id), {
+  res.cookie(SESSION_COOKIE, signSession(user.id, { epoch: user.session_epoch }), {
     httpOnly: true, sameSite: 'lax', secure: config.isProd, maxAge: SESSION_TTL_MS,
   });
   res.json({ id: user.id, email: user.email, name: user.name, plan: user.plan });
 }));
 
-authRouter.post('/logout', (_req, res) => {
+authRouter.post('/logout', asyncHandler(async (req, res) => {
+  // 登出必须吊销，而不只是清 Cookie：重放旧 token 也应 401
+  const user = currentUser(req);
+  if (user) {
+    await store.exec('UPDATE users SET session_epoch = session_epoch + 1 WHERE id = ?', user.id);
+  }
   res.clearCookie(SESSION_COOKIE);
   res.json({ ok: true });
-});
+}));
 
 authRouter.get('/me', asyncHandler(async (req, res) => {
   const user = currentUser(req);

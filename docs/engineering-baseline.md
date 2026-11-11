@@ -20,7 +20,7 @@
 | 核心资产 | `packages/engine`：提示词构建、QC 硬门、审稿解析与判定、文风/群像/取向、指标（纯函数，被单测与黄金集锁定）【核验】`packages/engine/src/index.ts:1-11` |
 | 规模 | **87 个 API 端点 / 25 张表 / 64 个测试文件、约 480 例**【核验】§12（2026-11-11 复核） |
 | 跑起来 | `npm install && npm run seed && npm run dev` → API :8787 + Web :5173；`demo@molan.app / demo1234`【核验】`README.md:14-20` |
-| 最大风险 | 单实例不可扩容且无优雅停机；异常可把任务卡在 `running`；canon 绕过队列；用户会话不可吊销；字数目标与 QC 硬门区间不一致（§13） |
+| 最大风险 | 单实例不可扩容且无优雅停机；异常可把任务卡在 `running`；canon 绕过队列；字数目标与 QC 硬门区间不一致（§13） |
 
 ---
 
@@ -205,8 +205,8 @@ x-powered-by off → trust proxy(仅生产,1) → requestLogger(X-Request-Id)
 | Cookie | `molan_sid` | `molan_admin_sid` |
 | TTL | 14 天 | 8 小时 |
 | 签名载荷 | `{userId,exp,scope:'user',epoch}` | `{userId,exp,scope:'admin',epoch}` |
-| 每请求查库 | 查 `users`（**不校验 status/epoch**） | 查 `admin_users`，校验 `status='active'` 与 `epoch` |
-| 吊销 | **无**：登出/改密/停用都不失效旧 cookie | 登出与本人改密自增 `session_epoch`，旧 token 立即作废；角色/禁用因每请求查库而立即生效 |
+| 每请求查库 | 查 `users`，校验 `status='active'` 与 `session_epoch` | 查 `admin_users`，校验 `status='active'` 与 `epoch` |
+| 吊销 | 登出 / 重置密码 / 后台停用自增 `session_epoch`，旧 cookie 立即 401 | 登出与本人改密自增 `session_epoch`，旧 token 立即作废；角色/禁用因每请求查库而立即生效 |
 
 【核验】`apps/api/src/config.ts:89-90`、`crypto.ts:63-95`、`auth.ts:26-34`、`admin/session.ts:52-91`。
 
@@ -368,7 +368,7 @@ POST /api/billing/orders {plan, months}
 - 用户 Key：只存密文 + 后四位，永不回显；解密失败视为无 Key，回退演示模式【核验】`routes/credentials.ts`、`api-key.ts:10-19`、`llm.ts:45-52`。
 - `MASTER_KEY`：64 位 hex 直接用，否则 `sha256(任意字符串)` 派生；**换钥即无法解密历史数据**，且无 `key_version` 双钥迁移（`crypto.ts:27-31`、`docs/deploy.md:45`）。
 - 生产守卫：默认/过短密钥拒绝启动；`console` 邮件在生产不打印正文【核验】`config.ts:67-87`、`mailer.ts:49-56`。
-- 缺口：**用户会话不可吊销**；无 CSRF token（依赖 `SameSite=Lax` + CORS 白名单）；限流只覆盖 9 处（登录/注册/找回/验证邮件/凭据测试/留资/后台登录），且为进程内按 IP；登录失败日志含邮箱【核验】§5.4、`rate-limit.ts`、`routes/auth.ts:196`。
+- 缺口：无 CSRF token（依赖 `SameSite=Lax` + CORS 白名单）；限流只覆盖 9 处（登录/注册/找回/验证邮件/凭据测试/留资/后台登录），且为进程内按 IP；登录失败日志含邮箱【核验】§5.4、`rate-limit.ts`、`routes/auth.ts:196`。
 
 ### 9.4 导出保护
 
@@ -466,9 +466,8 @@ npx tsx packages/engine/evals/run-eval.ts      # 黄金集（只断言 hard 与�
 | ID | 级别 | 问题 | 证据 | 影响 |
 |---|---|---|---|---|
 | R1 | P0 | **单实例 + 无优雅停机**：队列/SSE/限流/导出计数全在内存；无 `SIGTERM` 处理 | `job-queue.ts:25-27`、`index.ts:11-28`、`deploy/docker-compose.yml:1-4` | 不可水平扩容；部署重启会中断在飞任务与 SSE |
-| R2 | P0 | **任务可卡死在 `running`**：`runChapterJob` 无 try/catch，队列只记日志不 `failJob`；`runVolumeJob` 的 `ensureVolume` 在逐章 try 之外 | `generation.ts:324-375,241-256`、`job-queue.ts:61-67` | 额度一直被占、SSE 不结束、重试复用同一个死任务 |
+| R2 | P0 | **任务可卡死在 `running`**：异常收口与同书串行已补（2026-11-06），仍缺运行超时看门狗 | `generation.ts`、`job-queue.ts` | 任务永久 `running` 时额度被占、SSE 不结束 |
 | R3 | P0 | **canon 绕过队列**：`setImmediate` 直跑，不占并发、不写台账、重启不可恢复 | `canon.ts:154-159` | 多用户同时建书可打满模型限流；重启后设定卡白跑 |
-| R4 | P0 | **用户会话不可吊销**：`currentUser` 不校验 `status`/`epoch`；登出、改密、停用都不失效 14 天 Cookie | `auth.ts:26-34`、`routes/auth.ts:180,217-219` | Cookie 被盗无法踢下线；停用账号仍可用 |
 | R5 | P0 | **字数口径矛盾**：目标 `±10% × clamp(1800,2600)` vs 硬门 1800–2800 | `generation.ts:433-437`、`constants.ts:22-23` | 按目标写也可能 `needs_review`，白耗重写 |
 | R6 | P1 | **先查后插的竞态**：整卷/单章任务 INSERT 未捕获唯一约束；配额 check-then-reserve 非事务 | `generation.ts:152-203`、`routes/books.ts:736-745`、`db.ts:642-648` | 并发点击返回 500；日额度可超发 |
 | R7 | P1 | **重生成会看到后续剧情**：卷概要含当前卷、人物状态取最新 | `volume-memory.ts:60-97,116-130`、`generation.ts:461-463` | 早期章重写可能提前泄底 |
