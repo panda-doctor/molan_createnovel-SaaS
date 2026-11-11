@@ -10,7 +10,7 @@
  * 现在：任务入队后由调度器按「方案优先级 → 入队顺序」派发，同时运行数不超过 MAX_CONCURRENT_JOBS；
  * 重启后由 generation.ts 从 `generation_logs` 的 reserved 记录重建剩余章节并续跑。
  *
- * 仍然是**单进程**实现：多实例部署前必须外置（见 docs/plan.md 6.1）。
+ * 仍然是**单进程**实现：多实例部署前必须外置（见 docs/engineering-baseline.md §2）。
  */
 import { config } from './config';
 import { logger } from './logger';

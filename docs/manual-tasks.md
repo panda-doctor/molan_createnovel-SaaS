@@ -199,7 +199,7 @@ curl -I https://你的域名/            # 200，且 Strict-Transport-Security �
 2. 新建一本书 → 生成第 1 卷 1 章 → 等待完成。
 3. 打开工作台，检查正文是否非模板内容；看板确认 `llm_calls` 计数增长。
 
-**完成标准**：生成成功且正文不是演示稿；单章耗时与费用在可接受范围（记录到本文件或 `docs/remediation.md` 的 VER-01 条目）；若失败，把 `X-Request-Id` 与日志片段留档。
+**完成标准**：生成成功且正文不是演示稿；单章耗时与费用在可接受范围（记录到本文件，并回写 `docs/backlog.md` B9 的状态）；若失败，把 `X-Request-Id` 与日志片段留档。
 
 **依赖**：M08 + 你的 DeepSeek 账号。**预计**：30 分钟。
 
@@ -309,7 +309,7 @@ DATABASE_PATH=/tmp/restore-test.db npm run db:verify -- /tmp/restore-test.db
 
 **依赖**：代码已完成，剩余法务与运营确认。**预计**：半天。
 
-> 执行细则（负责角色、材料、回退与归档）见 `docs/plan.md` 第八章 8.5 H4。
+> 执行细则（负责角色、材料、回退与归档）见 [`launch-runbooks.md`](launch-runbooks.md) §8.5（H4）。
 
 ---
 
@@ -328,7 +328,7 @@ DATABASE_PATH=/tmp/restore-test.db npm run db:verify -- /tmp/restore-test.db
 **依赖**：代码已完成（SMTP + `mail_outbox` 重试 + 四类模板）。**预计**：1 小时申请 + 域名验证 1–3 天。
 
 > 在此之前，用户可正常注册和创作，只是无法自助找回密码；验证链接只出现在容器日志里（生产不打印正文）。
-> 执行细则（负责角色、材料、回退与归档）见 `docs/plan.md` 第八章 8.3 H2。
+> 执行细则（负责角色、材料、回退与归档）见 [`launch-runbooks.md`](launch-runbooks.md) §8.3（H2）。
 
 ---
 
@@ -345,7 +345,7 @@ DATABASE_PATH=/tmp/restore-test.db npm run db:verify -- /tmp/restore-test.db
 **依赖**：代码已完成（微信 Native 下单 / 回调验签 / 幂等履约 / 对账 / 到期降级，见 `docs/billing.md`）。
 **预计**：3–10 个工作日资质 + 0.5 天联调。
 
-> 执行细则（负责角色、材料、回退与归档）见 `docs/plan.md` 第八章 8.2 H1、8.6 H5、8.7 H6。
+> 执行细则（负责角色、材料、回退与归档）见 [`launch-runbooks.md`](launch-runbooks.md) §8.2（H1）、§8.6（H5）、§8.7（H6）。
 
 ---
 

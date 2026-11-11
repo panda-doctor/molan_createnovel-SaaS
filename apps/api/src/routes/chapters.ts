@@ -171,7 +171,7 @@ chaptersRouter.patch('/:id/summary', asyncHandler(async (req, res) => {
     res.status(404).json({ error: 'not_found', message: '章节不存在' });
     return;
   }
-  // 试用到期不拦：摘要编辑属于「手动改稿」，与 PATCH /chapters/:id 的口径一致（plan.md §7.1）
+  // 试用到期不拦：摘要编辑属于「手动改稿」，与 PATCH /chapters/:id 的口径一致
   const parsed = z.object({
     summary: z.string().trim().min(1).max(600),
     updatedAt: z.string().min(1).max(40).optional(),

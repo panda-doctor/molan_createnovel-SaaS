@@ -1,10 +1,10 @@
 # 墨阑 novel-saas 工程基线
 
-> **最后核验**：2026-10-29　**代码快照**：`b3a8e5b`（main）
+> **最后核验**：2026-11-11（仅规模数字与失效链接）　**代码快照**：`5167b85`（main）；其余章节仍为 2026-10-29 口径
 > **核验方式**：静态阅读 + 本机实测（三包 `tsc --noEmit`、Vitest 全量、只读 SQLite 盘点）
 > **标记约定**：**【核验】**有代码或命令依据；**【推断】**由结构合理推导；**【未知】**仓库内无依据
 > **行动清单**：未完成与优化项见 [`backlog.md`](backlog.md)（按优先级与批次组织）。
-> 本文是"当前态"基线；`docs/onboarding-review-2026-10-27.md` 是两日前的快照，部分数字已过期（见 §14）。
+> 本文是"当前态"基线；历史快照（onboarding / admin 系列 / incident / remediation / plan）已于 2026-11-11 清理，需要时从 git 历史取回。
 
 ---
 
@@ -18,7 +18,7 @@
 | 怎么收费 | 订阅制：试用 14 天 / 创作者 ¥39/月 / 工作室 ¥199/月；**BYO Key**，平台不代付 token【核验】`apps/api/src/billing/plans.ts:38-70`、`README.md:7` |
 | 技术形态 | TypeScript 全栈；React 18 + Vite 8；Express 4 + zod；`node:sqlite` 单文件（WAL）；无 ORM / Redis / 消息队列；单进程单写【核验】三个 `package.json`、`apps/api/src/db.ts:9-19` |
 | 核心资产 | `packages/engine`：提示词构建、QC 硬门、审稿解析与判定、文风/群像/取向、指标（纯函数，被单测与黄金集锁定）【核验】`packages/engine/src/index.ts:1-11` |
-| 规模 | **66 个 API 端点 / 24 张表 / 56 个测试文件、436 例**（全部通过，15.06s）【核验】§12 |
+| 规模 | **87 个 API 端点 / 25 张表 / 64 个测试文件、约 480 例**【核验】§12（2026-11-11 复核） |
 | 跑起来 | `npm install && npm run seed && npm run dev` → API :8787 + Web :5173；`demo@molan.app / demo1234`【核验】`README.md:14-20` |
 | 最大风险 | 单实例不可扩容且无优雅停机；异常可把任务卡在 `running`；canon 绕过队列；用户会话不可吊销；字数目标与 QC 硬门区间不一致（§13） |
 
@@ -117,7 +117,7 @@ novel-saas/
 
 ## 4. 数据模型与不变量
 
-### 4.1 24 张表（`apps/api/src/db.ts`，与 `.data/novel.db` 实查一致）
+### 4.1 25 张表（`apps/api/src/db.ts`，与 `.data/novel.db` 实查一致）
 
 | 域 | 表 | 作用 |
 |---|---|---|
@@ -125,7 +125,7 @@ novel-saas/
 | 内容 | `books` `volumes` `chapters` `chapter_versions` `feedback` | 书（canon/策略/幂等键）/ 卷蓝图 / 章节 / 版本链 / 反馈 |
 | 任务 | `jobs` `generation_logs` `notifications` | 任务与进度 / 额度台账兼续跑依据 / 站内通知 |
 | 记忆与提示词 | `volume_summaries` `character_states` `prompt_segments` `prompt_eval_runs` | 卷概要 / 人物状态时间线 / 提示词版本 / A/B 评测 |
-| 商业化 | `orders` `billing_events` | 订单 / 支付审计 |
+| 商业化 | `orders` `billing_events` `quota_grants` | 订单 / 支付审计 / 后台按日补额度 |
 | 运维 | `llm_calls` `events` `mail_outbox` `moderation_logs` `leads` | 调用遥测 / 行为事件 / 发件箱 / 审核留痕（只存哈希）/ 留资 |
 
 ### 4.2 幂等靠约束，不靠"先查后写"
@@ -404,7 +404,7 @@ VACUUM INTO 临时明文 → PRAGMA integrity_check → AES-256-GCM 加密为 .d
 恢复：解密 → 校验 → 现库另存 .bak → 覆盖；MASTER_KEY 不匹配直接退出，现库不动
 ```
 
-默认保留 14 份；`db:backup` / `db:restore` / `db:verify` / `db:metrics`。**MASTER_KEY 丢失 = 备份不可恢复**，必须与备份分开保管【核验】`docs/plan.md:43-50`、`scripts/db-backup.ts`。
+默认保留 14 份；`db:backup` / `db:restore` / `db:verify` / `db:metrics`。**MASTER_KEY 丢失 = 备份不可恢复**，必须与备份分开保管【核验】`scripts/db-backup.ts`。
 
 ### 11.3 保留期与巡检
 
@@ -425,15 +425,15 @@ CI（`.github/workflows/ci.yml`）：`npm ci` → 依赖审计（high/critical �
 
 ## 12. 质量基线与复核命令
 
-### 12.1 本次实测（2026-10-29，Node 24.21.0）
+### 12.1 本次实测（2026-11-11 复核，Node 24.21.0）
 
 | 检查 | 结果 |
 |---|---|
-| `tsc --noEmit`（engine / api / web） | **0 error** |
-| `vitest run` | **56 files / 436 tests passed**，15.06s |
-| API 端点 | **66** 个（auth 7 / me 8 / credentials 3 / books 14 / chapters 13 / jobs 3 / billing 6 / leads 1 / admin 10 / health 1） |
-| 数据表 | **24**（代码与本地库一致） |
-| 唯一/部分唯一约束 | **19**（13 表内 + 6 部分索引） |
+| `tsc --noEmit`（engine / api / web） | **0 error**（2026-11-11 复跑三个包） |
+| `vitest run` | 本机沙箱内无法启动（`spawn EPERM`，见 §12.2 备注）；静态统计 **64 文件 / 约 480 例**，最后一次记录 64 / 478（2026-11-06） |
+| API 端点 | **87** 个（auth 15 / credentials 5 / books 14 / chapters 13 / jobs 3 / billing 6 / leads 1 / admin 30）+ `/api/health` |
+| 数据表 | **25**（新增 `quota_grants`；代码与本地库一致） |
+| 唯一/部分唯一约束 | **19**（2026-10-29 口径，本次未复核） |
 
 ### 12.2 复现
 
@@ -489,29 +489,22 @@ npx tsx packages/engine/evals/run-eval.ts      # 黄金集（只断言 hard 与�
 
 ## 14. 文档漂移、阅读路线与开放问题
 
-### 14.1 漂移对账
+### 14.1 仍存在的文档漂移
 
-| 文档 | 文档说法 | 实际（2026-10-29） | 证据 |
+| 文档 | 文档说法 | 实际 | 证据 |
 |---|---|---|---|
-| `docs/onboarding-review-2026-10-27.md` | 22 张表 | **24 张**（新增 `admin_users`、`admin_audit_logs`） | `db.ts`、本地库 |
-| 同上 | 48 文件 / 379 例 | **56 文件 / 436 例** | 本次 Vitest |
-| 同上 | 55 个端点 | **66 个**（新增 10 个 admin + 批量导出等） | 路由静态计数 |
-| 同上 | 无 admin 角色 / 无 RBAC / 无后台 | **已不成立**：4 角色、17 权限、独立会话与审计 | `admin/*`、`routes/admin/*` |
-| 同上 | `prisma/schema.prisma` 漂移 | **文件已删除**（commit `03fe429`） | git log |
-| `docs/plan.md` §一 | 18 张表 / 202 例 / 55 端点 | 历史快照，已过期 | 同上 |
-| `docs/plan.md` 首行 | 415 例 / 54 文件 | **436 例 / 56 文件**（与 415/54 的差额为 21 例、2 文件，对应 10-28 的后台 users/admins 测试） | 本次 Vitest、git log |
 | `README.md:116` | 记忆取"最近 3 章" | 可配 `policies.memory.recentChapters`，默认 3、范围 0–10 | `book-policies.ts:30-36` |
 | `.env.example` | 未列 `ADMIN_ORIGIN` | 代码读取并与 CORS 联动 | `config.ts:14`、`app.ts:43` |
 | `deploy/docker-compose.yml` | 只有 api + caddy | 后台前端 `../novel-regulation` 未纳入，`ADMIN_ORIGIN` 未注入 | 文件实查 |
 
-> 处理原则：历史文档是**时间点快照**，不改正文；本文取代其数字口径。`docs/plan.md` 的旧数字保留为演进记录。
+> 历史快照类文档已于 2026-11-11 删除，不再维护对账表；数字口径以本文 §12 为准。
 
 ### 14.2 建议阅读路线
 
 1. `README.md`（定位与验收）
 2. 根 `package.json` + `tsconfig.base.json`（怎么跑）
 3. `apps/api/src/app.ts` + `index.ts` + `config.ts`（请求与启动）
-4. `apps/api/src/db.ts`（24 表与约束）
+4. `apps/api/src/db.ts`（25 表与约束）
 5. `apps/api/src/generation.ts`（生成编排，读透即懂产品）
 6. `packages/engine/src/constants.ts` + `qc.ts` + `review.ts`（质量口径）
 7. `packages/engine/src/prompts.ts` + `fixtures/prompt-golden/*`（提示词契约）
@@ -525,11 +518,10 @@ npx tsx packages/engine/evals/run-eval.ts      # 黄金集（只断言 hard 与�
 ### 14.3 开放问题（需作者确认，不影响本文事实）
 
 1. **生产状态**：是否已公网运行？`docs/manual-tasks.md` 20 项全未勾选，仓库内无部署/收款证据。
-2. **测试口径**：436 / 56 是否作为新基线写回 `docs/plan.md`？（本文不改历史文档）
-3. **canon 队列**：绕过 `MAX_CONCURRENT_JOBS` 是有意（建书要快）还是遗留？
-4. **字数矛盾**：目标区间与 QC 硬门是已知取舍，还是待统一？
-5. **后台部署**：`novel-regulation` 走子域还是同域？`ADMIN_ORIGIN` 与反向代理怎么配？
-6. **后台改方案**：不设到期时间是否为"人工赠送永久有效"的有意设计？
+2. **canon 队列**：绕过 `MAX_CONCURRENT_JOBS` 是有意（建书要快）还是遗留？
+3. **字数矛盾**：目标区间与 QC 硬门是已知取舍，还是待统一？
+4. **后台部署**：`novel-regulation` 走子域还是同域？`ADMIN_ORIGIN` 与反向代理怎么配？
+5. **后台改方案**：不设到期时间是否为"人工赠送永久有效"的有意设计？
 
 ### 14.4 未知项（仓库内无依据）
 
