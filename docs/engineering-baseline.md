@@ -20,7 +20,7 @@
 | 核心资产 | `packages/engine`：提示词构建、QC 硬门、审稿解析与判定、文风/群像/取向、指标（纯函数，被单测与黄金集锁定）【核验】`packages/engine/src/index.ts:1-11` |
 | 规模 | **87 个 API 端点 / 25 张表 / 64 个测试文件、约 480 例**【核验】§12（2026-11-11 复核） |
 | 跑起来 | `npm install && npm run seed && npm run dev` → API :8787 + Web :5173；`demo@molan.app / demo1234`【核验】`README.md:14-20` |
-| 最大风险 | 单实例不可扩容且无优雅停机；异常可把任务卡在 `running`；canon 绕过队列；字数目标与 QC 硬门区间不一致（§13） |
+| 最大风险 | 单实例不可扩容且无优雅停机；canon 绕过队列；字数目标与 QC 硬门区间不一致（§13） |
 
 ---
 
@@ -166,7 +166,7 @@ novel-saas/
 
 ## 5. 启动与请求链路
 
-### 5.1 启动顺序（`apps/api/src/index.ts:11-28`）
+### 5.1 启动顺序（`apps/api/src/index.ts:11-30`）
 
 ```
 assertSecureConfig()          生产：默认/过短密钥直接 exit(1)
@@ -176,6 +176,7 @@ startDraftCleanup()           立即一次 + 每 1h；清理 24h 未处理的失
 startMailWorker()             每 15s；outbox 重试
 startBillingMaintenance()     立即 + 每 5min 查单 / 每 1h 到期降级
 startDbMaintenance()          每 24h（无立即执行）：PRAGMA optimize + 保留期清理
+startJobWatchdog()            每 60s；running 超 30min 未更新 → failed/job_timeout
 app.listen(PORT)
 ```
 
@@ -235,8 +236,9 @@ x-powered-by off → trust proxy(仅生产,1) → requestLogger(X-Request-Id)
 - 内存队列 `pending[] + running Map`，按 `planRank`（studio 2 > creator 1 > trial 0）降序、同优先级 FIFO 派发；并发上限 `MAX_CONCURRENT_JOBS`（默认 2，范围 1–8）。
 - 同一 `jobId` 重复入队被忽略；但"同一卷只允许一个活跃任务"由数据库部分唯一索引兜底。
 - 重启：队列为空，`recoverStaleJobs()` 以 `generation_logs.status='reserved'` 为"还剩哪些章"的唯一事实源重建任务；没有 reserved 的（含所有 canon 任务）一律判 `failed / interrupted`。
+- 看门狗：`startJobWatchdog()` 每 60s 扫 `status='running'` 且 `updated_at` 超过 `JOB_RUNNING_TIMEOUT_MS`（默认 30 分钟）的任务，`failJob(..., 'job_timeout')` 并释放该任务全部 `reserved` 额度。
 
-【核验】`job-queue.ts:25-73`、`config.ts:27`、`generation.ts:641-683`。
+【核验】`job-queue.ts:25-73`、`job-watchdog.ts`、`config.ts:27`、`generation.ts:641-683`。
 
 ### 6.3 设定卡（canon）
 
@@ -466,7 +468,6 @@ npx tsx packages/engine/evals/run-eval.ts      # 黄金集（只断言 hard 与�
 | ID | 级别 | 问题 | 证据 | 影响 |
 |---|---|---|---|---|
 | R1 | P0 | **单实例 + 无优雅停机**：队列/SSE/限流/导出计数全在内存；无 `SIGTERM` 处理 | `job-queue.ts:25-27`、`index.ts:11-28`、`deploy/docker-compose.yml:1-4` | 不可水平扩容；部署重启会中断在飞任务与 SSE |
-| R2 | P0 | **任务可卡死在 `running`**：异常收口与同书串行已补（2026-11-06），仍缺运行超时看门狗 | `generation.ts`、`job-queue.ts` | 任务永久 `running` 时额度被占、SSE 不结束 |
 | R3 | P0 | **canon 绕过队列**：`setImmediate` 直跑，不占并发、不写台账、重启不可恢复 | `canon.ts:154-159` | 多用户同时建书可打满模型限流；重启后设定卡白跑 |
 | R5 | P0 | **字数口径矛盾**：目标 `±10% × clamp(1800,2600)` vs 硬门 1800–2800 | `generation.ts:433-437`、`constants.ts:22-23` | 按目标写也可能 `needs_review`，白耗重写 |
 | R6 | P1 | **先查后插的竞态**：整卷/单章任务 INSERT 未捕获唯一约束；配额 check-then-reserve 非事务 | `generation.ts:152-203`、`routes/books.ts:736-745`、`db.ts:642-648` | 并发点击返回 500；日额度可超发 |

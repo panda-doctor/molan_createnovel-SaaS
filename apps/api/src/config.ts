@@ -25,6 +25,11 @@ export const config = {
    * 共用同一把 DeepSeek Key 很容易撞上自己的限流。
    */
   maxConcurrentJobs: Number(process.env.MAX_CONCURRENT_JOBS ?? 2),
+  /**
+   * running 任务超时阈值：超过该时长没有 updated_at 更新即判定卡死（默认 30 分钟）。
+   * 必须大于单章最长耗时（LLM 5 分钟超时 × 重试/重写），否则会误杀正常长章。
+   */
+  jobRunningTimeoutMs: Number(process.env.JOB_RUNNING_TIMEOUT_MS ?? 30 * 60 * 1000) || 30 * 60 * 1000,
   /** 草稿清理首日建议只观察不删除：DRAFT_CLEANUP_DRY_RUN=1 */
   draftCleanupDryRun: process.env.DRAFT_CLEANUP_DRY_RUN === '1' || process.env.DRAFT_CLEANUP_DRY_RUN === 'true',
   /** 内容审核：aliyun（需 AccessKey）| keyword | off */

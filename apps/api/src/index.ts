@@ -2,6 +2,7 @@ import { createApp } from './app';
 import { assertSecureConfig, config } from './config';
 import { startDraftCleanup } from './draft-cleanup';
 import { recoverStaleJobs } from './generation';
+import { startJobWatchdog } from './job-watchdog';
 import { startMailWorker } from './mail-worker';
 import { startBillingMaintenance } from './billing/maintenance';
 import { startDbMaintenance } from './db-maintenance';
@@ -20,6 +21,8 @@ startDraftCleanup();
 startMailWorker();
 // 关单、主动查单补偿与付费方案到期降级
 startBillingMaintenance();
+// running 任务超时看门狗：异常收口之外的最后一道保险，每分钟一轮
+startJobWatchdog();
 // SQLite 每日 PRAGMA optimize（Postgres 暂缓期的轻量维护）
 startDbMaintenance();
 
