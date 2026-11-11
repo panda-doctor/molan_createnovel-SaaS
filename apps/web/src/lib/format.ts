@@ -16,6 +16,13 @@ export function formatNumber(value: number): string {
   return value.toLocaleString('zh-CN');
 }
 
+/** 微元 → 人民币；金额很小时保留 4 位，避免整列都是 ¥0.00 */
+export function formatMoney(micros: number): string {
+  const yuan = (micros ?? 0) / 1_000_000;
+  if (yuan === 0) return '¥0';
+  return yuan < 0.01 ? `¥${yuan.toFixed(4)}` : `¥${yuan.toFixed(2)}`;
+}
+
 export function timeAgo(iso: string): string {
   const diff = Date.now() - new Date(iso).getTime();
   if (Number.isNaN(diff)) return '';

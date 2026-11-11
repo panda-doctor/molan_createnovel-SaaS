@@ -18,7 +18,7 @@
 | 怎么收费 | 订阅制：试用 14 天 / 创作者 ¥39/月 / 工作室 ¥199/月；**BYO Key**，平台不代付 token【核验】`apps/api/src/billing/plans.ts:38-70`、`README.md:7` |
 | 技术形态 | TypeScript 全栈；React 18 + Vite 8；Express 4 + zod；`node:sqlite` 单文件（WAL）；无 ORM / Redis / 消息队列；单进程单写【核验】三个 `package.json`、`apps/api/src/db.ts:9-19` |
 | 核心资产 | `packages/engine`：提示词构建、QC 硬门、审稿解析与判定、文风/群像/取向、指标（纯函数，被单测与黄金集锁定）【核验】`packages/engine/src/index.ts:1-11` |
-| 规模 | **87 个 API 端点 / 25 张表 / 64 个测试文件、约 480 例**【核验】§12（2026-11-11 复核） |
+| 规模 | **89 个 API 端点 / 25 张表 / 72 个测试文件、521 例**【核验】§12（2026-11-11 复核） |
 | 跑起来 | `npm install && npm run seed && npm run dev` → API :8787 + Web :5173；`demo@molan.app / demo1234`【核验】`README.md:14-20` |
 | 最大风险 | 单实例不可扩容且无优雅停机（§13） |
 
@@ -379,6 +379,14 @@ POST /api/billing/orders {plan, months}
 - DOCX：正文超 **300 万字** → 413；并发闸门全局 2、单用户 1（单本与批量共用，`export/slots.ts`）；批量导出仅工作室、≤10 本、合计 ≤300 万字。
 - **TXT 同样做 3M 检查**（2026-11-11 补齐）：不再只判断 DOCX；`exported_at` 移到渲染成功之后写入，渲染失败不会锁死免费版重生成【核验】`routes/books.ts:931-1005`、`export/slots.ts`。
 
+### 9.5 用量与费用（P1-A，2026-11-11）
+
+- `llm_calls` 新增 `provider/prompt_tokens/completion_tokens/cost_micros/usage_estimated`：真实 usage 优先，缺失时按 `chars × 0.6` 估算并置 `usage_estimated=1`。
+- 价格表在 `apps/api/src/llm-pricing.ts`：元/百万 token，带 `PRICING_VERSION`；**未知模型返回 null（只展示 token，不伪造费用）**，mock 记 0 元。
+- 接口：`GET /api/me/usage`（总量 + 按模型 + 按书）、`GET /api/books/:id/usage`（单本 + 按章）；默认近 30 天，支持 `from/to`。
+- 页面：设置页显示近 30 天 token / 估算费用；书籍详情侧栏显示单本成本。
+- 口径：费用为估算值，最终以厂商账单为准；历史行（无 token）计 `legacyCalls`，不参与费用。
+
 ---
 
 ## 10. 管理后台
@@ -434,8 +442,8 @@ CI（`.github/workflows/ci.yml`）：`npm ci` → 依赖审计（high/critical �
 | 检查 | 结果 |
 |---|---|
 | `tsc --noEmit`（engine / api / web） | **0 error**（2026-11-11 复跑三个包） |
-| `vitest run` | 本机沙箱内无法启动（`spawn EPERM`，见 §12.2 备注）；静态统计 **64 文件 / 约 480 例**，最后一次记录 64 / 478（2026-11-06） |
-| API 端点 | **87** 个（auth 15 / credentials 5 / books 14 / chapters 13 / jobs 3 / billing 6 / leads 1 / admin 30）+ `/api/health` |
+| `vitest run` | **72 files / 521 tests passed**（2026-11-11 本机全量，提升权限后运行） |
+| API 端点 | **89** 个（auth 16 / credentials 5 / books 15 / chapters 13 / jobs 3 / billing 6 / leads 1 / admin 30）+ `/api/health` |
 | 数据表 | **25**（新增 `quota_grants`；代码与本地库一致） |
 | 唯一/部分唯一约束 | **19**（2026-10-29 口径，本次未复核） |
 

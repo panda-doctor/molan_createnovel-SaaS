@@ -36,6 +36,52 @@ export interface User {
   usage: { calls: number; outputChars: number };
 }
 
+/** P1-A 用量与费用（费用为估算值，单位：微元；1 元 = 1,000,000） */
+export interface UsageTotals {
+  calls: number;
+  promptTokens: number;
+  completionTokens: number;
+  costMicros: number;
+  estimatedCalls: number;
+  unpricedCalls: number;
+  legacyCalls: number;
+}
+
+export interface UsageByModel extends UsageTotals {
+  provider: string | null;
+  model: string;
+}
+
+export interface UsageByBook extends UsageTotals {
+  bookId: string;
+  title: string;
+}
+
+export interface UsageByChapter extends UsageTotals {
+  chapterIndex: number | null;
+}
+
+export interface MeUsage {
+  from: string;
+  to: string;
+  pricingVersion: number;
+  note: string;
+  totals: UsageTotals;
+  byModel: UsageByModel[];
+  byBook: UsageByBook[];
+}
+
+export interface BookUsage {
+  bookId: string;
+  from: string;
+  to: string;
+  pricingVersion: number;
+  note: string;
+  totals: UsageTotals;
+  byChapter: UsageByChapter[];
+  byModel: UsageByModel[];
+}
+
 /** 服务端预置的 LLM 厂商目录（只读，前端不允许提交 Base URL） */
 export interface LlmProvider {
   id: string;

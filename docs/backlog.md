@@ -215,7 +215,7 @@ A 组人工任务（M01–M20）；D1–D3 产品决策；B9 真实模型联调�
 
 | ID | 任务 | 对应项 | 内容 | 验收 | 估时 |
 |---|---|---|---|---|---|
-| T7 | 成本与用量透明 | P1-A | `llm_calls` 加 `provider/prompt_tokens/completion_tokens/cost_micros/usage_estimated`；新增 `llm-pricing.ts`（价格表带版本号）；`GET /api/me/usage`、`GET /api/books/:id/usage`；设置页与书籍详情展示 | 真实调用 token 与厂商账单可核对；mock 不计费；旧数据不伪造精确值 | 2–3d |
+| T7 | 成本与用量透明 ✅ | P1-A | `llm_calls` 加 `provider/prompt_tokens/completion_tokens/cost_micros/usage_estimated`；新增 `llm-pricing.ts`（价格表带版本号）；`GET /api/me/usage`、`GET /api/books/:id/usage`；设置页与书籍详情展示 | 真实调用 token 与厂商账单可核对；mock 不计费；旧数据不伪造精确值 | 2–3d |
 | T8 | 真实模型跑 1 卷 | B9 | 真实 Key + 固定题材 5–10 章；记录 QC 通过率、`needs_review` 比例、单章耗时、token/费用、错误码分布 | 产出 `docs/real-model-validation-2026-11-xx.md`（不含 Key）；结论回写推荐厂商/模型 | 0.5–1d |
 | T9 | E2E 冒烟 | P0-C | `scripts/e2e.mjs`（Playwright）+ 临时库 seed + `PAYMENT_MOCK=1`：登录 → 建书 → 生成 1 章 → 改稿 → 回滚 → 导出 → 升级；失败截图；进 CI | 一条命令跑通全旅程；CI 失败能定位到具体步骤 | 1–2d |
 | T10 | 后台部署 | B4 | `deploy/Dockerfile.admin` + compose `admin` 服务 + Caddy `admin.<domain>` + `ADMIN_ORIGIN`；CI 构建 `novel-regulation` | 后台子域可登录；`/api/admin/*` 反代正常；主站 CORS 放行 | 1–2d |
@@ -251,6 +251,7 @@ T1 → T2 / T4 / T5 / T6（小改连续收）→ T3
 | T5 重生成不泄底 | 2026-11-11 | 本提交 | 新增 2 例（卷记忆 15 例通过）；api tsc 0 |
 | T6 导出保护补齐 | 2026-11-11 | 本提交 | 新增 8 例（闸门 4 + 上限 4）；api tsc 0 |
 | T3 canon 走队列 | 2026-11-11 | 本提交 | 新增 4 例；全量 70 文件 / 509 例通过；api tsc 0 |
+| T7 成本与用量透明 | 2026-11-11 | 本提交 | 新增 12 例（价格 6 + 用量 5 + LLM 记账 1）；全量 72 文件 / 521 例；web 构建通过 |
 
 ### 11.5 待拍板
 

@@ -1,7 +1,7 @@
 import type {
-  BillingOrder, BillingPlansResponse, BookDetail, BookMemory, BookSummary, ChapterDetail, CreateBookResult, Job,
-  LlmProvider, MetricsResponse, Notification, PaidPlanId, PlanBookResult, ProviderModelsResponse,
-  User, VersionItem,
+  BillingOrder, BillingPlansResponse, BookDetail, BookMemory, BookSummary, BookUsage, ChapterDetail,
+  CreateBookResult, Job, LlmProvider, MeUsage, MetricsResponse, Notification, PaidPlanId, PlanBookResult,
+  ProviderModelsResponse, User, VersionItem,
 } from './types';
 
 export class ApiError extends Error {
@@ -67,6 +67,8 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 
 export const api = {
   me: () => request<User>('/auth/me'),
+  meUsage: () => request<MeUsage>('/me/usage'),
+  bookUsage: (id: string) => request<BookUsage>(`/books/${id}/usage`),
   login: (email: string, password: string) =>
     request<User>('/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) }),
   register: (email: string, password: string, name: string, phone: string, termsAccepted = true) =>

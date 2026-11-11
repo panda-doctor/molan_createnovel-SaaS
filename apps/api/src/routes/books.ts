@@ -11,6 +11,7 @@ import { MAX_EXPORT_CHARS, loadExportBundle, renderTxt } from '../export/book-ex
 import { renderDocx } from '../export/docx';
 import { createZip, safeFileName, type ZipEntry } from '../export/zip';
 import { acquireExportSlot, releaseExportSlot } from '../export/slots';
+import { bookUsage, parseUsageRange, USAGE_PRICING } from '../usage';
 
 /** 批量导出一次最多几本（工作室档上限 6 本，留出余量） */
 const MAX_BATCH_BOOKS = 10;
@@ -824,6 +825,20 @@ booksRouter.get('/:id/metrics', (req, res) => {
   });
   res.json({ summary: aggregateMetrics(items), chapters: items });
 });
+
+/**
+ * 单本用量与费用（P1-A）：按章 + 按模型聚合。
+ * 费用为估算值（微元），未知模型只给 token 不给钱；历史行 token 为 NULL 时标 legacyCalls。
+ */
+booksRouter.get('/:id/usage', asyncHandler(async (req, res) => {
+  const book = ownBook(req.user!.id, req.params.id);
+  if (!book) {
+    res.status(404).json({ error: 'not_found' });
+    return;
+  }
+  const range = parseUsageRange(req.query.from, req.query.to);
+  res.json({ ...bookUsage(req.user!.id, book.id, range), ...USAGE_PRICING });
+}));
 
 /**
  * 全书记忆总览：一次性给出所有章节的摘要与 stale 状态，供作者发现「某章摘要漂了」再点进工作台修正。

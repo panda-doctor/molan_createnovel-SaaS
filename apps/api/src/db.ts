@@ -167,8 +167,16 @@ CREATE TABLE IF NOT EXISTS llm_calls (
   job_id TEXT,
   chapter_index INTEGER,
   model TEXT NOT NULL,
+  -- 厂商 id（deepseek/siliconflow/...）；历史数据与 mock 为 NULL/‘mock’
+  provider TEXT,
   prompt_chars INTEGER NOT NULL DEFAULT 0,
   completion_chars INTEGER NOT NULL DEFAULT 0,
+  -- 厂商返回的 usage；缺失时按字符估算并置 usage_estimated=1
+  prompt_tokens INTEGER,
+  completion_tokens INTEGER,
+  -- 估算费用（微元：1 元 = 1,000,000）；未知模型为 NULL，不伪造价格
+  cost_micros INTEGER,
+  usage_estimated INTEGER NOT NULL DEFAULT 0,
   latency_ms INTEGER NOT NULL DEFAULT 0,
   ok INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL
@@ -497,6 +505,21 @@ try {
   db.exec('ALTER TABLE jobs ADD COLUMN resume_state TEXT');
 } catch {
   /* 列已存在 */
+}
+
+// 轻量迁移：llm_calls 补厂商 / token / 估算费用（P1-A 成本透明）；历史行保持 NULL
+for (const ddl of [
+  'ALTER TABLE llm_calls ADD COLUMN provider TEXT',
+  'ALTER TABLE llm_calls ADD COLUMN prompt_tokens INTEGER',
+  'ALTER TABLE llm_calls ADD COLUMN completion_tokens INTEGER',
+  'ALTER TABLE llm_calls ADD COLUMN cost_micros INTEGER',
+  'ALTER TABLE llm_calls ADD COLUMN usage_estimated INTEGER NOT NULL DEFAULT 0',
+]) {
+  try {
+    db.exec(ddl);
+  } catch {
+    /* 列已存在 */
+  }
 }
 
 // 轻量迁移：手机号与试用期（新注册必填手机号；trial 到期时间）

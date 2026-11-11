@@ -18,8 +18,14 @@ type FetchInput = Parameters<typeof fetch>[0];
 vi.stubGlobal('fetch', async (input: FetchInput, init?: RequestInit) => {
   const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
   if (url.startsWith('https://api.siliconflow.cn/')) {
-    calls.push({ url, body: JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown> });
-    return new Response(JSON.stringify({ choices: [{ message: { content: '真实模型输出' } }] }), {
+    const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+    calls.push({ url, body });
+    // 未知模型故意不带 usage：用于验证"按字符估算并标记 estimated"
+    const withUsage = body.model !== 'no-usage-model';
+    return new Response(JSON.stringify({
+      choices: [{ message: { content: '真实模型输出' } }],
+      ...(withUsage ? { usage: { prompt_tokens: 120, completion_tokens: 80 } } : {}),
+    }), {
       status: 200,
       headers: { 'content-type': 'application/json' },
     });
@@ -63,7 +69,16 @@ describe('callLlm 厂商路由', () => {
       mock: () => 'mock',
     });
 
-    expect(result).toMatchObject({ mock: false, model: 'Qwen/Qwen2.5-72B-Instruct' });
+    expect(result).toMatchObject({
+      mock: false,
+      model: 'Qwen/Qwen2.5-72B-Instruct',
+      providerId: 'siliconflow',
+      promptTokens: 120,
+      completionTokens: 80,
+      usageEstimated: false,
+    });
+    // 硅基 Qwen2.5-72B：4.13 元/百万 token（双向）→ (120+80)×4.13 = 826 微元
+    expect(result.costMicros).toBe(826);
     expect(calls).toHaveLength(1);
     expect(calls[0].url).toBe('https://api.siliconflow.cn/v1/chat/completions');
     expect(calls[0].body).toMatchObject({
@@ -71,8 +86,42 @@ describe('callLlm 厂商路由', () => {
       response_format: { type: 'json_object' },
     });
 
-    const row = one<{ model: string; ok: number }>('SELECT model, ok FROM llm_calls ORDER BY created_at DESC LIMIT 1');
-    expect(row).toMatchObject({ model: 'Qwen/Qwen2.5-72B-Instruct', ok: 1 });
+    const row = one<{
+      model: string; ok: number; provider: string; prompt_tokens: number; completion_tokens: number;
+      cost_micros: number; usage_estimated: number;
+    }>(
+      `SELECT model, ok, provider, prompt_tokens, completion_tokens, cost_micros, usage_estimated
+         FROM llm_calls ORDER BY created_at DESC LIMIT 1`,
+    );
+    expect(row).toMatchObject({
+      model: 'Qwen/Qwen2.5-72B-Instruct', ok: 1, provider: 'siliconflow',
+      prompt_tokens: 120, completion_tokens: 80, cost_micros: 826, usage_estimated: 0,
+    });
+  });
+
+  it('厂商没返回 usage 时按字符估算并标记 estimated；未知模型不给费用', async () => {
+    const prompt = 'x'.repeat(1000);
+    const result = await callLlm({
+      userId: 'u-llm',
+      apiKey: 'sk-llm-test-123456',
+      model: 'no-usage-model',
+      prompt,
+      mock: () => 'mock',
+    });
+
+    expect(result.usageEstimated).toBe(true);
+    // 1000 字符 × 0.6 = 600 prompt tokens；输出 6 字符 → 4 tokens
+    expect(result.promptTokens).toBe(600);
+    expect(result.completionTokens).toBe(4);
+    expect(result.costMicros).toBeNull();
+
+    const row = one<{ provider: string; prompt_tokens: number; cost_micros: number | null; usage_estimated: number }>(
+      `SELECT provider, prompt_tokens, cost_micros, usage_estimated
+         FROM llm_calls ORDER BY created_at DESC LIMIT 1`,
+    );
+    expect(row).toMatchObject({
+      provider: 'siliconflow', prompt_tokens: 600, cost_micros: null, usage_estimated: 1,
+    });
   });
 
   it('未绑定 Key 时仍走 mock，不请求厂商', async () => {

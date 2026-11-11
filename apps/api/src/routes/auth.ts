@@ -15,6 +15,7 @@ import { limitsFor, trialEndsAtFrom, trialState } from '../plans';
 import { AI_LABEL_VERSION } from '../ai-label';
 import { moderationStatus } from '../moderation';
 import { llmProviderOrDefault, maskedKey, resolveLlmModel } from '../llm-providers';
+import { parseUsageRange, usageByBook, usageByModel, usageTotals, USAGE_PRICING } from '../usage';
 
 export const authRouter = Router();
 
@@ -294,6 +295,23 @@ authRouter.get('/me', asyncHandler(async (req, res) => {
 
 export const meRouter = Router();
 meRouter.use(requireAuth);
+
+/**
+ * 近 30 天（或指定区间）用量与费用汇总（P1-A）。
+ * 费用是估算值（微元），未知模型只给 token；历史行没有 token 数据时用 legacyCalls 标出。
+ */
+meRouter.get('/usage', asyncHandler(async (req, res) => {
+  const userId = req.user!.id;
+  const range = parseUsageRange(req.query.from, req.query.to);
+  res.json({
+    from: range.from,
+    to: range.to,
+    ...USAGE_PRICING,
+    totals: usageTotals(userId, range),
+    byModel: usageByModel(userId, range),
+    byBook: usageByBook(userId, range),
+  });
+}));
 
 meRouter.get('/notifications', asyncHandler(async (req, res) => {
   const rows = await store.many<Record<string, unknown>>(

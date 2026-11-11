@@ -2,8 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, BarChart3, ChevronRight, Download, Loader2, Pencil, RefreshCw, Sparkles, Trash2, Users } from 'lucide-react';
 import { ApiError, api, downloadBookExport } from '../lib/api';
-import type { BookDetail, Canon, ChapterItem } from '../lib/types';
-import { PLATFORM_LABEL, cn, formatWords, percent, statusMeta, timeAgo } from '../lib/format';
+import type { BookDetail, BookUsage, Canon, ChapterItem } from '../lib/types';
+import { PLATFORM_LABEL, cn, formatMoney, formatNumber, formatWords, percent, statusMeta, timeAgo } from '../lib/format';
 import { stylePresetLabel } from '../lib/stylePresets';
 import { useAuth } from '../hooks/useAuth';
 import { Modal } from '../components/ui/Modal';
@@ -60,6 +60,7 @@ export default function BookDetailPage() {
   const [exportError, setExportError] = useState('');
   const [exportNotice, setExportNotice] = useState('');
   const [openVolumes, setOpenVolumes] = useState<Set<number>>(new Set());
+  const [usage, setUsage] = useState<BookUsage | null>(null);
   const job = useJobStream(jobId);
   const chapterJob = useJobStream(chapterJobId);
 
@@ -68,6 +69,22 @@ export default function BookDetailPage() {
     const first = book.chapters[0]?.volumeIndex ?? book.volumes[0]?.volumeIndex ?? 1;
     setOpenVolumes(new Set([first]));
   }, [book?.id]);
+
+  // 成本是增强信息：失败时保持占位，不阻塞书籍主流程
+  useEffect(() => {
+    if (!id) return;
+    let active = true;
+    void api.bookUsage(id)
+      .then((result) => {
+        if (active) setUsage(result);
+      })
+      .catch(() => {
+        /* 忽略：成本卡片显示占位 */
+      });
+    return () => {
+      active = false;
+    };
+  }, [id]);
 
   const toggleVolume = (index: number) => {
     setOpenVolumes((previous) => {
@@ -646,8 +663,26 @@ export default function BookDetailPage() {
           </div>
 
           <div className="surface p-5">
-            <p className="label">设定卡</p>
-            <p className="mt-2.5 line-clamp-3 text-[12.5px] leading-relaxed text-ink-soft">
+            <div className="flex items-center justify-between">
+              <p className="label">成本</p>
+              <span className="text-[10.5px] text-ink-faint">估算</span>
+            </div>
+            <p className="mt-2 text-[18px] font-medium">{formatMoney(usage?.totals.costMicros ?? 0)}</p>
+            <p className="mt-1 text-[11.5px] leading-relaxed text-ink-faint">
+              {formatNumber(usage?.totals.calls ?? 0)} 次调用 · 输入 {formatNumber(usage?.totals.promptTokens ?? 0)}
+              {' / '}输出 {formatNumber(usage?.totals.completionTokens ?? 0)} token
+            </p>
+            {usage && usage.totals.unpricedCalls > 0 ? (
+              <p className="mt-2 text-[11px] text-clay">{usage.totals.unpricedCalls} 次调用使用未知模型，只计 token。</p>
+            ) : null}
+            {usage && usage.totals.legacyCalls > 0 ? (
+              <p className="mt-1 text-[11px] text-ink-faint">{usage.totals.legacyCalls} 次历史调用无 token 数据。</p>
+            ) : null}
+            <p className="mt-2 text-[10.5px] leading-relaxed text-ink-faint">费用为估算值，最终以厂商账单为准。</p>
+          </div>
+
+          <div className="surface p-5">
+            <p className="label">设定卡</p>            <p className="mt-2.5 line-clamp-3 text-[12.5px] leading-relaxed text-ink-soft">
               {book.canon?.main_line?.overall_goal ?? book.topic}
             </p>
             <div className="mt-3 flex flex-wrap gap-1.5">

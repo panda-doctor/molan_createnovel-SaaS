@@ -2,6 +2,7 @@ import { exec, now, uid } from './db';
 import { logger } from './logger';
 import { llmTargetFor } from './api-key';
 import { chatCompletionsUrl } from './llm-providers';
+import { costMicrosFor, estimateTokens } from './llm-pricing';
 
 export interface LlmRequest {
   userId: string;
@@ -27,17 +28,50 @@ export interface LlmResponse {
   model: string;
   /** 实际厂商 id；mock 时为 mock */
   providerId: string;
+  /** 本次调用消耗的 token（厂商 usage 或字符估算） */
+  promptTokens: number;
+  completionTokens: number;
+  /** true = 厂商没返回 usage，按字符估算 */
+  usageEstimated: boolean;
+  /** 估算费用（微元）；未知模型为 null */
+  costMicros: number | null;
+}
+
+interface SettledUsage {
+  promptTokens: number;
+  completionTokens: number;
+  usageEstimated: boolean;
+  costMicros: number | null;
+}
+
+/** 优先用厂商返回的 usage；缺失时按字符估算并标记 estimated，绝不伪装成精确值。 */
+function settleUsage(
+  providerId: string,
+  model: string,
+  promptChars: number,
+  completionChars: number,
+  usage?: { prompt_tokens?: number; completion_tokens?: number },
+): SettledUsage {
+  const precise = typeof usage?.prompt_tokens === 'number' && typeof usage?.completion_tokens === 'number';
+  const promptTokens = precise ? Math.round(usage!.prompt_tokens!) : estimateTokens(promptChars);
+  const completionTokens = precise ? Math.round(usage!.completion_tokens!) : estimateTokens(completionChars);
+  const cost = costMicrosFor(providerId, model, promptTokens, completionTokens);
+  return { promptTokens, completionTokens, usageEstimated: !precise, costMicros: cost.costMicros };
 }
 
 function record(args: {
-  userId: string; jobId?: string; chapterIndex?: number; model: string;
+  userId: string; jobId?: string; chapterIndex?: number; model: string; providerId: string;
   promptChars: number; completionChars: number; latencyMs: number; ok: boolean;
+  promptTokens: number; completionTokens: number; usageEstimated: boolean; costMicros: number | null;
 }): void {
   exec(
-    `INSERT INTO llm_calls (id, user_id, job_id, chapter_index, model, prompt_chars, completion_chars, latency_ms, ok, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    uid(), args.userId, args.jobId ?? null, args.chapterIndex ?? null, args.model,
-    args.promptChars, args.completionChars, args.latencyMs, args.ok ? 1 : 0, now(),
+    `INSERT INTO llm_calls (id, user_id, job_id, chapter_index, model, provider, prompt_chars,
+                            completion_chars, prompt_tokens, completion_tokens, cost_micros,
+                            usage_estimated, latency_ms, ok, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    uid(), args.userId, args.jobId ?? null, args.chapterIndex ?? null, args.model, args.providerId,
+    args.promptChars, args.completionChars, args.promptTokens, args.completionTokens, args.costMicros,
+    args.usageEstimated ? 1 : 0, args.latencyMs, args.ok ? 1 : 0, now(),
   );
 }
 
@@ -51,11 +85,19 @@ export async function callLlm(req: LlmRequest): Promise<LlmResponse> {
 
   if (!req.apiKey) {
     const content = req.mock();
+    const promptTokens = estimateTokens(req.prompt.length);
+    const completionTokens = estimateTokens(content.length);
     record({
       userId: req.userId, jobId: req.jobId, chapterIndex: req.chapterIndex, model: 'mock',
-      promptChars: req.prompt.length, completionChars: content.length, latencyMs: 0, ok: true,
+      providerId: 'mock', promptChars: req.prompt.length, completionChars: content.length,
+      promptTokens, completionTokens, usageEstimated: true,
+      // 演示模式不产生费用：明确记 0，而不是让报表出现"未知费用"
+      costMicros: 0, latencyMs: 0, ok: true,
     });
-    return { content, mock: true, latencyMs: 0, model: 'mock', providerId: 'mock' };
+    return {
+      content, mock: true, latencyMs: 0, model: 'mock', providerId: 'mock',
+      promptTokens, completionTokens, usageEstimated: true, costMicros: 0,
+    };
   }
 
   const started = Date.now();
@@ -86,16 +128,24 @@ export async function callLlm(req: LlmRequest): Promise<LlmResponse> {
 
       const payload = (await response.json()) as {
         choices?: Array<{ message?: { content?: string } }>;
+        usage?: { prompt_tokens?: number; completion_tokens?: number };
       };
       const content = payload.choices?.[0]?.message?.content?.trim() ?? '';
       if (!content) throw new Error('LLM 输出为空');
 
       const latencyMs = Date.now() - started;
+      const settled = settleUsage(target.provider.id, model, req.prompt.length, content.length, payload.usage);
       record({
         userId: req.userId, jobId: req.jobId, chapterIndex: req.chapterIndex, model,
-        promptChars: req.prompt.length, completionChars: content.length, latencyMs, ok: true,
+        providerId: target.provider.id, promptChars: req.prompt.length, completionChars: content.length,
+        promptTokens: settled.promptTokens, completionTokens: settled.completionTokens,
+        usageEstimated: settled.usageEstimated, costMicros: settled.costMicros, latencyMs, ok: true,
       });
-      return { content, mock: false, latencyMs, model, providerId: target.provider.id };
+      return {
+        content, mock: false, latencyMs, model, providerId: target.provider.id,
+        promptTokens: settled.promptTokens, completionTokens: settled.completionTokens,
+        usageEstimated: settled.usageEstimated, costMicros: settled.costMicros,
+      };
     } catch (error) {
       lastError = error as Error;
       logger.warn('llm_call_failed', { attempt, provider: target.provider.id, message: lastError.message.slice(0, 120) });
@@ -107,7 +157,10 @@ export async function callLlm(req: LlmRequest): Promise<LlmResponse> {
 
   record({
     userId: req.userId, jobId: req.jobId, chapterIndex: req.chapterIndex, model,
-    promptChars: req.prompt.length, completionChars: 0, latencyMs: Date.now() - started, ok: false,
+    providerId: target.provider.id, promptChars: req.prompt.length, completionChars: 0,
+    // 失败调用没有 completion，token 只能估算；费用记 null，不臆造扣费
+    promptTokens: estimateTokens(req.prompt.length), completionTokens: 0,
+    usageEstimated: true, costMicros: null, latencyMs: Date.now() - started, ok: false,
   });
   throw lastError ?? new Error('LLM 调用失败');
 }
