@@ -212,3 +212,66 @@ A 组人工任务（M01–M20）；D1–D3 产品决策；B9 真实模型联调�
 - 新增项必须有来源（文档承诺/线上问题/代码证据），不接受"拍脑袋优化"。
 - 批次 0/1 完成、且真实用户开始进入后，再评估 F1/F2（外置队列/Postgres）。
 - 人工任务状态以 [`manual-tasks.md`](manual-tasks.md) 为准，本文不重复维护勾选。
+
+---
+
+## 11. 下一阶段排期（2026-11-11）
+
+> **目标**：从"功能完成"走到"可收费上线"——Sprint 1 关 P0 可靠性/安全，Sprint 2 做真实模型验证、成本透明、E2E 与后台部署；人工线并行。
+> **节奏**：每项独立 commit + 测试；完成后从 §2/§3 移出，并在 §11.4 追加完成记录。
+> **基线**：`046a738`（文档清理）之后；约 480 例测试、87 端点、25 表。
+
+### 11.1 Sprint 1 · P0 收尾（第 1 周，5–6 人日）
+
+| ID | 任务 | 对应项 | 改动点 | 验收 | 估时 |
+|---|---|---|---|---|---|
+| T1 | 用户会话可吊销 | R4 | `users` 加 `session_epoch`（DDL + 轻量 ALTER）；`auth.ts#currentUser` 校验 `status` 与 `payload.epoch`；登录签发带 epoch；登出/重置密码/后台停用自增；管理员会话不受影响 | 登出、改密、停用后旧 Cookie 立即 401；存量用户 `epoch=0` 不掉线；管理员会话不受影响；≥5 条集成测试 | 1–1.5d |
+| T2 | `running` 超时看门狗 | R2 剩余 | `generation.ts` + `index.ts`：每 60s 扫 `running` 且 `updated_at` 超阈值（默认 30 分钟，`JOB_RUNNING_TIMEOUT_MS` 可覆盖）→ `failJob(job_timeout)` + 释放 `generation_logs.reserved` + 结构化日志 | 注入永久 `running` 任务能被收敛；正常长章不误杀（阈值 > 单章最长耗时） | 0.5–1d |
+| T3 | canon 走队列 | R3 | `canon.ts:154` 的 `setImmediate` 改为 `enqueueJob`；用 `jobs.resume_state`（或独立 `job_steps`）记录进度，不写 `generation_logs` 额度 | 并发上限=1 时两个 canon 串行；重启后未完成 canon 能续跑；建书变慢可接受 | 1–2d |
+| T4 | 字数口径统一 | R5 | `generation.ts:511` 目标区间与 `constants.ts:22-23` 硬门求交：`[max(1800, 0.9w), min(2800, 1.1w)]`；同步更新黄金夹具 | 1800/2000/2600 三档目标区间都落在 1800–2800；夹具 diff 可解释 | 0.5d |
+| T5 | 重生成不泄底 | R7 | `volume-memory.ts:116` 注入时过滤 `volume_index < currentVolume`（卷概要与人物状态同口径） | 重生成第 1 卷第 2 章不含本卷概要与人物状态；生成第 2 章时含第 1 卷概要 | 0.5d |
+| T6 | 导出保护补齐 | R10 | `books.ts:945` 的 3M 检查覆盖 TXT；批量导出计入 DOCX 并发计数；`exported_at` 移到渲染成功之后 | 300 万字 + 1 的 TXT 返回 413；渲染抛错时 `exported_at` 仍为 NULL | 0.5d |
+
+**Sprint 1 完成定义**：每项有单测/集成测试；三包 `tsc` 0；现有约 480 例不回归；`backlog` 对应条目移出。
+
+### 11.2 Sprint 2 · 可验证 + 可回归（第 2 周，5–7 人日）
+
+| ID | 任务 | 对应项 | 内容 | 验收 | 估时 |
+|---|---|---|---|---|---|
+| T7 | 成本与用量透明 | P1-A | `llm_calls` 加 `provider/prompt_tokens/completion_tokens/cost_micros/usage_estimated`；新增 `llm-pricing.ts`（价格表带版本号）；`GET /api/me/usage`、`GET /api/books/:id/usage`；设置页与书籍详情展示 | 真实调用 token 与厂商账单可核对；mock 不计费；旧数据不伪造精确值 | 2–3d |
+| T8 | 真实模型跑 1 卷 | B9 | 真实 Key + 固定题材 5–10 章；记录 QC 通过率、`needs_review` 比例、单章耗时、token/费用、错误码分布 | 产出 `docs/real-model-validation-2026-11-xx.md`（不含 Key）；结论回写推荐厂商/模型 | 0.5–1d |
+| T9 | E2E 冒烟 | P0-C | `scripts/e2e.mjs`（Playwright）+ 临时库 seed + `PAYMENT_MOCK=1`：登录 → 建书 → 生成 1 章 → 改稿 → 回滚 → 导出 → 升级；失败截图；进 CI | 一条命令跑通全旅程；CI 失败能定位到具体步骤 | 1–2d |
+| T10 | 后台部署 | B4 | `deploy/Dockerfile.admin` + compose `admin` 服务 + Caddy `admin.<domain>` + `ADMIN_ORIGIN`；CI 构建 `novel-regulation` | 后台子域可登录；`/api/admin/*` 反代正常；主站 CORS 放行 | 1–2d |
+
+**依赖**：T7 必须先于 T8（否则没有成本数据）；T8 需要真实 Key 与预算；T9/T10 可与 T8 并行。
+
+### 11.3 并行人工线（非代码，长前置）
+
+| 组 | 内容 | 启动时点 | 阻塞 |
+|---|---|---|---|
+| M01–M06 | 服务器、域名、ICP 备案、生产密钥、`.env`/Caddy | **本周**（备案 3–20 个工作日） | 公网 |
+| M17/M18 | SMTP 域名验证、微信商户资质 | 本周（3–10 个工作日） | 收款 |
+| M14–M16 | 法务终审、备案号上页面、审核 SOP | 与 Sprint 1 并行 | 合规 |
+
+### 11.4 执行顺序与完成定义
+
+```text
+T1 → T2 / T4 / T5 / T6（小改连续收）→ T3
+第 2 周：T7 → T8；T9、T10 并行
+```
+
+- 每项独立 commit（`fix(api): ...` / `feat(api): ...`），提交信息写清验收点；
+- 完成一项：从 §2/§3 移出对应条目，并在本节追加“完成记录：日期 / commit / 测试数”；
+- 发布前统一跑：三包 `tsc --noEmit`、`vitest run`、`npm run smoke`。
+
+**完成记录**
+
+| 任务 | 日期 | commit | 验证 |
+|---|---|---|---|
+| T1 用户会话可吊销 | — | — | — |
+
+### 11.5 待拍板
+
+1. **T8 的真实 Key 与预算**：厂商（DeepSeek/硅基流动/月之暗面/智谱/百炼）、章节数、金额上限；
+2. **T9 的浏览器范围**：只覆盖 C 端旅程，还是加后台登录 + 10 个菜单冒烟；
+3. **T10 的部署拓扑**：确认走 `admin.<domain>` 子域（文档既定），是否需要同域 `/admin` 兜底。
