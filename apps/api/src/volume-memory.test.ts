@@ -214,3 +214,50 @@ describe('人物状态（P2b：卷概要的结构化副产物）', () => {
     expect(mem.characterStatesText(BOOK_ID)).toContain('陈默（');
   });
 });
+
+describe('当前卷过滤（R7 防泄底）', () => {
+  function writeSummary(volumeIndex: number, summary: string): void {
+    db.exec(
+      `INSERT INTO volume_summaries (id, book_id, volume_index, summary, source, chars, created_at)
+       VALUES (?, ?, ?, ?, 'ai', ?, ?)`,
+      `vs-${volumeIndex}`, BOOK_ID, volumeIndex, summary, summary.length, new Date().toISOString(),
+    );
+  }
+
+  function writeState(characterId: string, volumeIndex: number, state: Record<string, unknown>): void {
+    db.exec(
+      'INSERT INTO character_states (id, book_id, character_id, volume_index, state_json, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+      `${characterId}-v${volumeIndex}`, BOOK_ID, characterId, volumeIndex, JSON.stringify(state), new Date().toISOString(),
+    );
+  }
+
+  it('重生成第 1 卷章节时，第 1 卷概要与人物状态都不注入', () => {
+    writeSummary(1, '第1卷：主角揭穿账本，反派浮出水面');
+    writeState('C01', 1, {
+      id: 'C01', name: '陈默', status: '被追杀', knows: '账本真相', relations: '孤身', goals: '活下去',
+    });
+
+    // 当前卷=1：本卷概要与"本卷结局状态"都必须被过滤掉
+    expect(mem.volumeSummariesText(BOOK_ID, 1)).toBe('');
+    expect(mem.characterStatesText(BOOK_ID, 1)).toBe('');
+  });
+
+  it('生成第 2 卷时注入第 1 卷，但不注入第 2 卷自身', () => {
+    writeSummary(1, '第1卷：主角揭穿账本');
+    writeSummary(2, '第2卷：反派反扑，主角假死');
+    writeState('C01', 1, {
+      id: 'C01', name: '陈默', status: '在校', knows: '账本', relations: '同盟', goals: '查账',
+    });
+    writeState('C01', 2, {
+      id: 'C01', name: '陈默', status: '假死', knows: '幕后主使', relations: '决裂', goals: '复仇',
+    });
+
+    const summaries = mem.volumeSummariesText(BOOK_ID, 2);
+    expect(summaries).toContain('第1卷');
+    expect(summaries).not.toContain('第2卷');
+
+    const states = mem.characterStatesText(BOOK_ID, 2);
+    expect(states).toContain('在校');
+    expect(states).not.toContain('假死');
+  });
+});

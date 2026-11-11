@@ -20,7 +20,7 @@
 | 核心资产 | `packages/engine`：提示词构建、QC 硬门、审稿解析与判定、文风/群像/取向、指标（纯函数，被单测与黄金集锁定）【核验】`packages/engine/src/index.ts:1-11` |
 | 规模 | **87 个 API 端点 / 25 张表 / 64 个测试文件、约 480 例**【核验】§12（2026-11-11 复核） |
 | 跑起来 | `npm install && npm run seed && npm run dev` → API :8787 + Web :5173；`demo@molan.app / demo1234`【核验】`README.md:14-20` |
-| 最大风险 | 单实例不可扩容且无优雅停机；canon 绕过队列；字数目标与 QC 硬门区间不一致（§13） |
+| 最大风险 | 单实例不可扩容且无优雅停机；canon 绕过队列（§13） |
 
 ---
 
@@ -315,7 +315,7 @@ x-powered-by off → trust proxy(仅生产,1) → requestLogger(X-Request-Id)
 - 循环 `round 0..2`：每轮先审稿；通过或到第 3 轮即停；否则重写。即 **最多 3 次审稿、2 次重写**。
 - 重写提示词只带：上一版正文、QC 清零指令、P0 意见、细纲、红线、目标字数；**不带 canon/群像/账本**（`generation.ts:528-531`）。
 - 审稿提示词带 canon/群像/人物状态/前文/红线，但**不带金手指账本**，却被要求判断"虚构能力结算"（`generation.ts:508-516`、`engine/review.ts:82-102`）。
-- **字数口径矛盾【核验】**：生成目标是 `±10% × clamp(book,1800,2600)`，即 1800 字书的目标区间 1620–1980、2600 字书 2340–2860；而 QC 硬门固定 1800–2800。模型严格按目标写，也可能在两端直接判硬伤。见 `generation.ts:433-437` 与 `constants.ts:22-23`。
+- **字数口径已统一（2026-11-11）**：目标区间改为与 QC 硬门求交（`chapterTargetWords`），1800 字书目标 1800–1980、2600 字书 2340–2800，模型按目标写不会再被判硬伤。见 `apps/api/src/chapter-target.ts`。
 
 ---
 
@@ -326,14 +326,14 @@ x-powered-by off → trust proxy(仅生产,1) → requestLogger(X-Request-Id)
 | L1 全局设定 | `books.canon_json` | `canonSlim()` + `pickCast()` 按角色定位选 2–6 人 + 红线 + 金手指账本 | 见 `generation.ts:52-83` |
 | L2 卷蓝图 | `volumes.chapter_plan` | 当前章任务一句话 | — |
 | L3 近程 | `chapters.summary` | 最近 N 章（书级策略 `recentChapters`，默认 3，0–10） | N 章 |
-| L4 长程 | `volume_summaries` + `character_states` | 最近 5 卷概要（总量 ≤2000 字）+ 每人最新一卷的差异字段（≤800 字） | 5 卷 / 2000 / 800 |
+| L4 长程 | `volume_summaries` + `character_states` | 当前卷之前的最近 5 卷概要（总量 ≤2000 字）+ 每人最新一卷的差异字段（≤800 字） | 5 卷 / 2000 / 800 |
 | 一致性 | `summary_stale` + `memory_json` | 改稿/回滚置 1；生成前 `refreshStaleWindow()`；后台异步重算；可手动重试 | — |
 
 【核验】`generation.ts:440-467`、`memory.ts`、`volume-memory.ts:24-130`、`book-policies.ts:30-36`。
 
 **可追溯**：每章落库 `prompt_hash`、`prompt_versions_json`、`memory_json`（只记段数/字数，不含正文），前端「记忆」页签与工作台可见【核验】`generation.ts:398-421,558-560`。
 
-**已知泄漏风险【核验】**：`volumeSummariesText()` 取"最近 5 卷"，若当前卷已有概要（重生成场景）会把**本卷结局**注入；`characterStatesText()` 取每个角色**最新**状态，不看当前章号。重生成早期章节时，模型可能看到后续剧情。见 `volume-memory.ts:60-97,116-130`。
+**泄底已修复（R7，2026-11-11）【核验】**：`volumeSummariesText(bookId, currentVolume)` 与 `characterStatesText(bookId, currentVolume)` 只取 `volume_index < currentVolume`；重生成第 N 卷章节时，第 N 卷概要与"本卷结局状态"都不会进入提示词。默认 Infinity 仅为兼容旧调用，生产调用由 `generation.ts` 显式传当前卷号。
 
 ---
 
@@ -374,8 +374,8 @@ POST /api/billing/orders {plan, months}
 
 ### 9.4 导出保护
 
-- DOCX：正文超 **300 万字** → 413；全局并发 2、单用户 1；批量导出仅工作室、≤10 本、合计 ≤300 万字。
-- **TXT 没有 3M 字检查**（判断写在 `counting = format === 'docx'` 分支内），批量路径也绕过 DOCX 并发计数；`exported_at` 在渲染前写入，渲染失败仍会锁死免费版重生成【核验】`routes/books.ts:873-929,945-1001`。
+- DOCX：正文超 **300 万字** → 413；并发闸门全局 2、单用户 1（单本与批量共用，`export/slots.ts`）；批量导出仅工作室、≤10 本、合计 ≤300 万字。
+- **TXT 同样做 3M 检查**（2026-11-11 补齐）：不再只判断 DOCX；`exported_at` 移到渲染成功之后写入，渲染失败不会锁死免费版重生成【核验】`routes/books.ts:931-1005`、`export/slots.ts`。
 
 ---
 
@@ -469,12 +469,9 @@ npx tsx packages/engine/evals/run-eval.ts      # 黄金集（只断言 hard 与�
 |---|---|---|---|---|
 | R1 | P0 | **单实例 + 无优雅停机**：队列/SSE/限流/导出计数全在内存；无 `SIGTERM` 处理 | `job-queue.ts:25-27`、`index.ts:11-28`、`deploy/docker-compose.yml:1-4` | 不可水平扩容；部署重启会中断在飞任务与 SSE |
 | R3 | P0 | **canon 绕过队列**：`setImmediate` 直跑，不占并发、不写台账、重启不可恢复 | `canon.ts:154-159` | 多用户同时建书可打满模型限流；重启后设定卡白跑 |
-| R5 | P0 | **字数口径矛盾**：目标 `±10% × clamp(1800,2600)` vs 硬门 1800–2800 | `generation.ts:433-437`、`constants.ts:22-23` | 按目标写也可能 `needs_review`，白耗重写 |
 | R6 | P1 | **先查后插的竞态**：整卷/单章任务 INSERT 未捕获唯一约束；配额 check-then-reserve 非事务 | `generation.ts:152-203`、`routes/books.ts:736-745`、`db.ts:642-648` | 并发点击返回 500；日额度可超发 |
-| R7 | P1 | **重生成会看到后续剧情**：卷概要含当前卷、人物状态取最新 | `volume-memory.ts:60-97,116-130`、`generation.ts:461-463` | 早期章重写可能提前泄底 |
 | R8 | P1 | **`DEEPSEEK_MODEL` 实际不生效**：原先摘要/记忆显式传 `deepseek-chat`，其余走默认；该变量只用于落库标记 | `llm.ts`、`generation.ts` | 已在 2026-11-05 多厂商改造中修复：按用户厂商/模型请求，`ai_model` 记录真实模型 |
 | R9 | P1 | **续跑缺口**：最后一章 `markChapterLog` 与 `markJobLogs` 之间崩溃 → 无 reserved → 下次启动把已完成卷判 `interrupted` | `generation.ts:278-303,655-665` | 任务显示失败，但章节已在库里 |
-| R10 | P1 | **导出保护不均**：TXT 无 300 万字上限；批量绕过 DOCX 并发；`exported_at` 渲染前写入 | `routes/books.ts:873-1001` | 内存压力；渲染失败仍锁死免费重生成 |
 | R11 | P1 | **后台与部署错位**：菜单多于接口（审计无读接口）；改方案不设到期；`must_change_password` 不强制；`ADMIN_ORIGIN` 未进 `.env.example`/compose；后台前端未部署 | `admin/menu.ts:17-40`、`routes/admin/index.ts:14-16`、`routes/admin/users.ts:245-258`、`config.ts:14` | 运营功能"看得见点不通"；方案可能永不到期 |
 | R12 | P1 | **文档漂移**：表数 18/22/24、测试 379/415/436、端点 55/66、`prisma` 已删除、"无后台"已不成立 | 见 §14 | 误导新人，降低文档可信度 |
 | R13 | P2 | **CSRF/限流/PII**：无 CSRF token；限流仅 9 处且进程内；登录失败日志含邮箱 | `app.ts:44`、`rate-limit.ts`、`routes/auth.ts:196` | 风险可控但不为零 |

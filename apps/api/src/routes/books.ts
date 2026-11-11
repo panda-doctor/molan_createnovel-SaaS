@@ -10,6 +10,7 @@ import { buildAiDisclosure, modelSummary } from '../ai-label';
 import { MAX_EXPORT_CHARS, loadExportBundle, renderTxt } from '../export/book-export';
 import { renderDocx } from '../export/docx';
 import { createZip, safeFileName, type ZipEntry } from '../export/zip';
+import { acquireExportSlot, releaseExportSlot } from '../export/slots';
 
 /** 批量导出一次最多几本（工作室档上限 6 本，留出余量） */
 const MAX_BATCH_BOOKS = 10;
@@ -895,43 +896,50 @@ booksRouter.post('/export-batch', asyncHandler(async (req, res) => {
     return;
   }
 
-  const entries: ZipEntry[] = [];
-  let totalChars = 0;
-  for (const row of rows) {
-    const bundle = loadExportBundle(req.user!.id, row.id);
-    if (!bundle) continue;
-    totalChars += bundle.totalChars;
-    if (totalChars > MAX_EXPORT_CHARS) {
-      res.status(413).json({
-        error: 'export_too_large',
-        message: '本批正文合计超过 300 万字，请减少书目或改用单本导出',
-      });
-      return;
-    }
-    const base = safeFileName(bundle.book.title, 'book');
-    entries.push(format === 'docx'
-      ? { name: `${base}.docx`, data: Buffer.from(await renderDocx(bundle)) }
-      : { name: `${base}.txt`, data: Buffer.from(renderTxt(bundle), 'utf8') });
-  }
-  if (!entries.length) {
-    res.status(404).json({ error: 'not_found' });
+  const needsSlot = format === 'docx';
+  if (needsSlot && !acquireExportSlot(req.user!.id)) {
+    res.status(429).json({ error: 'export_busy', message: '导出任务较多，请稍后重试' });
     return;
   }
 
-  const zip = createZip(entries);
-  logEvent(req.user!.id, 'books_exported_batch', { count: entries.length, format, chars: totalChars });
-  res.setHeader('Content-Type', 'application/zip');
-  res.setHeader(
-    'Content-Disposition',
-    `attachment; filename="molan-books.zip"; filename*=UTF-8''${encodeURIComponent('墨阑-批量导出.zip')}`,
-  );
-  res.send(zip);
+  try {
+    const entries: ZipEntry[] = [];
+    let totalChars = 0;
+    for (const row of rows) {
+      const bundle = loadExportBundle(req.user!.id, row.id);
+      if (!bundle) continue;
+      totalChars += bundle.totalChars;
+      if (totalChars > MAX_EXPORT_CHARS) {
+        res.status(413).json({
+          error: 'export_too_large',
+          message: '本批正文合计超过 300 万字，请减少书目或改用单本导出',
+        });
+        return;
+      }
+      const base = safeFileName(bundle.book.title, 'book');
+      entries.push(format === 'docx'
+        ? { name: `${base}.docx`, data: Buffer.from(await renderDocx(bundle)) }
+        : { name: `${base}.txt`, data: Buffer.from(renderTxt(bundle), 'utf8') });
+    }
+    if (!entries.length) {
+      res.status(404).json({ error: 'not_found' });
+      return;
+    }
+
+    const zip = createZip(entries);
+    logEvent(req.user!.id, 'books_exported_batch', { count: entries.length, format, chars: totalChars });
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="molan-books.zip"; filename*=UTF-8''${encodeURIComponent('墨阑-批量导出.zip')}`,
+    );
+    res.send(zip);
+  } finally {
+    if (needsSlot) releaseExportSlot(req.user!.id);
+  }
 }));
 
-// DOCX 导出并发保护：全局 2、单用户 1，避免大文件同时占用内存
-let activeDocxExports = 0;
-const docxExportsByUser = new Map<string, number>();
-
+// DOCX 导出并发保护：全局 2、单用户 1；单本与批量共用同一闸门（export/slots.ts）
 booksRouter.get('/:id/export', asyncHandler(async (req, res) => {
   const format = req.query.format === 'docx' ? 'docx' : 'txt';
   const bundle = loadExportBundle(req.user!.id, req.params.id);
@@ -942,61 +950,54 @@ booksRouter.get('/:id/export', asyncHandler(async (req, res) => {
 
   const { book, chapters, disclosure } = bundle;
   const userId = req.user!.id;
-  const counting = format === 'docx';
-  let countForUser = docxExportsByUser.get(userId) ?? 0;
-
-  if (counting) {
-    if (bundle.totalChars > MAX_EXPORT_CHARS) {
-      res.status(413).json({
-        error: 'export_too_large',
-        message: '正文超过 300 万字，请改用 TXT 导出或分批导出',
-      });
-      return;
-    }
-    if (activeDocxExports >= 2 || countForUser >= 1) {
-      res.status(429).json({ error: 'export_busy', message: '导出任务较多，请稍后重试' });
-      return;
-    }
-    activeDocxExports += 1;
-    countForUser += 1;
-    docxExportsByUser.set(userId, countForUser);
+  // 300 万字上限对所有格式生效：TXT 也要先在内存里拼完整正文，没有豁免理由
+  if (bundle.totalChars > MAX_EXPORT_CHARS) {
+    res.status(413).json({
+      error: 'export_too_large',
+      message: '正文超过 300 万字，暂不支持单次导出，请拆分或分批导出',
+    });
+    return;
+  }
+  const needsSlot = format === 'docx';
+  if (needsSlot && !acquireExportSlot(userId)) {
+    res.status(429).json({ error: 'export_busy', message: '导出任务较多，请稍后重试' });
+    return;
   }
 
-  try {
-    // 首次导出留痕：免费版导出后不再允许「免费重生成」
-    if (!book.exported_at) {
-      const exportedAt = now();
-      exec('UPDATE books SET exported_at = ? WHERE id = ?', exportedAt, book.id);
-      logEvent(userId, 'book_exported', {
-        bookId: book.id,
-        chapters: chapters.length,
-        exportedAt,
-        format,
-        aiLabelVersion: disclosure.version,
-      });
-    }
+  // 首次导出留痕必须发生在渲染成功之后：渲染失败不能锁死免费版的重生成
+  const markExported = (): void => {
+    if (book.exported_at) return;
+    const exportedAt = now();
+    exec('UPDATE books SET exported_at = ? WHERE id = ?', exportedAt, book.id);
+    logEvent(userId, 'book_exported', {
+      bookId: book.id,
+      chapters: chapters.length,
+      exportedAt,
+      format,
+      aiLabelVersion: disclosure.version,
+    });
+  };
 
+  try {
     res.setHeader('X-AIGC-Label', encodeURIComponent(disclosure.explicit));
     res.setHeader('X-AIGC-Model', encodeURIComponent(disclosure.model));
     res.setHeader('X-AIGC-Label-Version', disclosure.version);
 
     if (format === 'docx') {
       const buffer = await renderDocx(bundle);
+      markExported();
       res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
       res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(book.title)}.docx"`);
       res.send(buffer);
       return;
     }
 
+    const text = renderTxt(bundle);
+    markExported();
     res.setHeader('Content-Type', 'text/plain; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(book.title)}.txt"`);
-    res.send(renderTxt(bundle));
+    res.send(text);
   } finally {
-    if (counting) {
-      activeDocxExports = Math.max(0, activeDocxExports - 1);
-      const next = (docxExportsByUser.get(userId) ?? 1) - 1;
-      if (next <= 0) docxExportsByUser.delete(userId);
-      else docxExportsByUser.set(userId, next);
-    }
+    if (needsSlot) releaseExportSlot(userId);
   }
 }));

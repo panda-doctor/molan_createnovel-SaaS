@@ -56,9 +56,13 @@ export function listCharacterStates(bookId: string): CharacterStateRow[] {
  * 重复一遍，就会挤掉细纲与红线的注意力。只有"变了的部分"才是这一章真正需要的信息。
  * 首次出现（没有上一卷）时输出全部字段；与上一卷完全相同则整条不注入。
  * 没有任何状态记录时返回空串 —— 调用方据此不注入该段（存量书输出不变）。
+ *
+ * `currentVolume` 用于防泄底（R7）：只取 `volume_index < currentVolume` 的状态。
+ * 重生成第 N 卷的章节时，第 N 卷及以后的"结局状态"不能进入提示词。
+ * 默认值为 Infinity 仅为兼容旧调用/测试；生产调用必须显式传当前卷号。
  */
-export function characterStatesText(bookId: string): string {
-  const rows = listCharacterStates(bookId);
+export function characterStatesText(bookId: string, currentVolume = Number.POSITIVE_INFINITY): string {
+  const rows = listCharacterStates(bookId).filter((row) => row.volume_index < currentVolume);
   if (!rows.length) return '';
 
   // 按角色归并，保留最后两卷用于比对
@@ -110,11 +114,15 @@ export function listVolumeSummaries(bookId: string): VolumeSummaryRow[] {
 }
 
 /**
- * 注入用文本：取最近 MAX_VOLUME_SUMMARIES 卷，并按总字数上限截断。
+ * 注入用文本：取当前卷之前的最近 MAX_VOLUME_SUMMARIES 卷，并按总字数上限截断。
  * 没有任何卷概要时返回空串 —— 调用方据此不注入该段（存量书输出不变）。
+ *
+ * `currentVolume` 用于防泄底（R7）：只取 `volume_index < currentVolume` 的概要。
+ * 重生成第 N 卷章节时若把第 N 卷概要注入，模型会提前看到本卷结局。
+ * 默认值为 Infinity 仅为兼容旧调用/测试；生产调用必须显式传当前卷号。
  */
-export function volumeSummariesText(bookId: string): string {
-  const rows = listVolumeSummaries(bookId);
+export function volumeSummariesText(bookId: string, currentVolume = Number.POSITIVE_INFINITY): string {
+  const rows = listVolumeSummaries(bookId).filter((row) => row.volume_index < currentVolume);
   if (!rows.length) return '';
 
   const recent = rows.slice(-MAX_VOLUME_SUMMARIES);

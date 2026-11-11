@@ -20,6 +20,7 @@ import {
 import { exec, many, now, one, parseJson, uid } from './db';
 import { apiKeyFor } from './api-key';
 import { AI_LABEL_VERSION } from './ai-label';
+import { chapterTargetWords } from './chapter-target';
 import { refreshStaleWindow } from './memory';
 import { enqueueJobDoneMail } from './mail-outbox';
 import { markChapterAi, markChapterLog, markJobLogs, reserveNew, reserveRegen } from './quotas';
@@ -508,11 +509,7 @@ async function produceChapter(
   const canon = parseJson<Record<string, unknown>>(book.canon_json, {});
   // 书级策略：未配置时全部取默认值，与改造前行为一致
   const policies = normalizeBookPolicies(parseJson(book.policies_json, null));
-  const wordsPerChapter = Math.min(Math.max(book.words_per_chapter, 1800), 2600);
-  const targetWords = {
-    min: Math.round(wordsPerChapter * 0.9),
-    max: Math.round(wordsPerChapter * 1.1),
-  };
+  const targetWords = chapterTargetWords(book.words_per_chapter);
 
   // 人工改稿后摘要可能落后于正文：先补齐近 3 章里标记为 stale 的记忆，再拼提示词
   await refreshStaleWindow(book.id, chapterIndex, jobId);
@@ -536,9 +533,10 @@ async function produceChapter(
   const canonText = canonSlim(canon);
   const castText = castFor(canon, chapterIndex, policies.cast);
   const redlineText = redlineFor(canon);
-  const volumeText = volumeSummariesText(book.id);
+  // 跨卷长程记忆只注入「当前卷之前」的卷：重生成本卷章节时不能提前看到本卷结局（R7）
+  const volumeText = volumeSummariesText(book.id, volume.volume_index);
   // 人物当前状态（只含与上一卷不同的字段）：缺失时为空串，两处提示词都不产生该段
-  const statesText = characterStatesText(book.id);
+  const statesText = characterStatesText(book.id, volume.volume_index);
   const memoryTrace = memoryTraceOf({
     volumeSummaries: volumeText, prevSummaries, canonText, castText, outlineText, redlineText,
     characterStates: statesText,

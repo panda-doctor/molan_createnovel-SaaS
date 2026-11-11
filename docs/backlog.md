@@ -15,7 +15,7 @@
 | 方向 | 规模 | 是否阻塞上线 | 说明 |
 |---|---|---|---|
 | 人工/外部任务 | 20 项（M01–M20） | **是** | 服务器、备案、密钥、微信商户、SMTP、Sentry、法务——代码替不了 |
-| P0 可靠性/安全 | 4 项（批次 0 剩 3 项） | 接近阻塞 | canon 绕过队列、字数矛盾、泄底、导出上限；另 P1 优雅停机 |
+| P0 可靠性/安全 | 1 项（批次 0 剩余） | 接近阻塞 | canon 绕过队列；另 P1 优雅停机 |
 | 后台/商业化/验证 | 6 组（B4–B9） | 否 | 后台部署、退款 API、申诉台、双钥轮换、方案到期策略、真实模型联调 |
 | 工程卫生/体验 | 9 项 | 否 | lint、OpenAPI、E2E、N+1、超大页面、常量重复、前端状态恢复、a11y |
 
@@ -90,11 +90,8 @@
 |---|---|---|---|---|---|---|
 | R1a | P0 | **无优雅停机**：没有 `SIGTERM`/`SIGINT`，重启直接中断在飞任务 | `index.ts` | M | 1 | 停止接收新请求 → 等待运行中任务（超时则标记 interrupted）→ 关闭 SSE → 退出；有集成测试 |
 | R3 | P0 | **canon 绕过队列**：`setImmediate` 直跑、不占并发、不写台账、重启不可恢复 | `canon.ts:154-159` | M | 0 | canon 走 `enqueueJob`；有可恢复的步骤记录（canon 无章号，**不要**硬塞 `generation_logs.chapter_index`；建议 `jobs.resume_state` 或独立 `job_steps`） |
-| R5 | P0 | **字数口径矛盾**：目标 `±10% × clamp(1800,2600)`，硬门固定 1800–2800 | `generation.ts:433-437`、`constants.ts:22-23` | S | 0 | 二选一：A) 目标区间与硬门求交（推荐，1800 书下限=1800、2600 书上上限=2800）；B) 放宽 QC。改完更新黄金夹具 |
 | R6 | P1 | **入队/配额竞态**：先查后插未捕获唯一约束；配额 check-then-reserve 非事务 | `generation.ts:152-203`、`routes/books.ts:736-745`、`db.ts:642-648` | M | 1 | 捕获唯一约束并回查活跃任务；额度预留与任务创建同事务（或单条 INSERT…SELECT 带额度条件） |
-| R7 | P0 | **重生成泄底**：卷概要含本卷、人物状态取最新，不看章号 | `volume-memory.ts:60-97,116-130`、`generation.ts:461-463` | S | 0 | 注入时过滤 `volume_index < currentVolume`（概要）与 `volume_index < currentVolume`（状态）；有"重生成第 2 章不含本卷结局"的测试 |
 | R9 | P1 | **续跑缺口**：最后一章 `markChapterLog` 与 `markJobLogs` 之间崩溃 → 无 reserved → 已完成卷被判 `interrupted` | `generation.ts:278-303,655-665` | M | 1 | 收尾原子化或恢复时以章节实际存在为准；模拟崩溃窗口测试 |
-| R10 | P0 | **导出保护不均（可用性）**：TXT 无 300 万字上限；批量绕过 DOCX 并发计数；`exported_at` 渲染前写入 | `routes/books.ts:873-1001` | S | 0 | TXT 也做 3M 检查；批量路径计入 DOCX 并发计数（或明确串行上限）；`exported_at` 移到渲染成功之后；失败渲染不锁免费重生成 |
 | R13 | P2 | **CSRF/限流/PII**：无 CSRF token；限流仅 9 处且进程内；登录失败日志含邮箱 | `app.ts:44`、`rate-limit.ts`、`routes/auth.ts:196` | M | 1 | 对 Cookie 写接口校验 Origin（或 CSRF token）；给生成/导出/后台列表加限流；日志去邮箱或哈希 |
 | R14 | P2 | **前端状态恢复**：`VerifyEmail` 标记不重置（二次进入永久转圈）；自动保存失败不重试；每次停顿写一个版本；编辑器/页签 ARIA 不足 | `VerifyEmail.tsx:7,15-17`、`Workbench.tsx:233-249`、`chapters.ts:141`、`ReviewPanel.tsx:108-123` | M | 3 | 标记按 token 重置；失败退避重试；版本合并/最小间隔；补 `aria-label`/`role=tab`/`aria-selected` |
 | R15 | P2 | **保留期只覆盖 4 表**：`moderation_logs`、`admin_audit_logs`、`billing_events`、`mail_outbox` 无限增长 | `retention.ts:106-111` | S–M | 1 | 四表纳入保留期；合规表用更长保留（如 365 天）并可 dry-run；有每表统计与测试 |
@@ -152,14 +149,13 @@
 
 ## 7. 建议批次
 
-### 批次 0 · P0（约 5–8 人日）
+### 批次 0 · P0（剩余 1 项，约 1–2 人日）
+
+> R2/R4/R5/R7/R10 已于 2026-11-11 完成（T2/T1/T4/T5/T6），仅剩 R3。
 
 | 顺序 | 项 | 为什么先做 |
 |---|---|---|
 | 1 | R3 canon 入队 | 多用户建书会打满模型限流；重启白跑 |
-| 2 | R5 字数口径 | 直接影响成稿率与重写成本 |
-| 3 | R7 重生成泄底 | 重写早期章节会"提前看到结局" |
-| 4 | R10 导出上限 | 内存压力 + 失败仍锁免费重生成 |
 
 **批次 0 验收**：每项都有回归测试；`npm test` 全绿；`tsc` 0；允许必要的列新增（如 `users.session_epoch` 走轻量迁移），不改部署拓扑。
 
@@ -184,9 +180,6 @@ A 组人工任务（M01–M20）；D1–D3 产品决策；B9 真实模型联调�
 ## 8. 批次 0 的验收细则
 
 1. **R3 canon 队列**：并发上限=1 时两个 canon 任务串行；进程重启后未完成 canon 能续跑；不把 canon 塞进额度台账。
-2. **R5 字数**：`wordsPerChapter` 取 1800/2000/2600 时，目标区间均落在 1800–2800；提示词黄金夹具同步更新。
-3. **R7 泄底**：重生成第 1 卷第 2 章时，注入文本不含第 1 卷概要/人物状态；第 2 章生成含第 1 卷概要。
-4. **R10 导出**：300 万字 + 1 字的 TXT 返回 413；渲染抛错时 `exported_at` 仍为 NULL。
 
 ---
 
@@ -222,9 +215,9 @@ A 组人工任务（M01–M20）；D1–D3 产品决策；B9 真实模型联调�
 | T1 | 用户会话可吊销 ✅ | R4 | `users` 加 `session_epoch`（DDL + 轻量 ALTER）；`auth.ts#currentUser` 校验 `status` 与 `payload.epoch`；登录签发带 epoch；登出/重置密码/后台停用自增；管理员会话不受影响 | 登出、改密、停用后旧 Cookie 立即 401；存量用户 `epoch=0` 不掉线；管理员会话不受影响；≥5 条集成测试 | 1–1.5d |
 | T2 | `running` 超时看门狗 ✅ | R2 剩余 | `generation.ts` + `index.ts`：每 60s 扫 `running` 且 `updated_at` 超阈值（默认 30 分钟，`JOB_RUNNING_TIMEOUT_MS` 可覆盖）→ `failJob(job_timeout)` + 释放 `generation_logs.reserved` + 结构化日志 | 注入永久 `running` 任务能被收敛；正常长章不误杀（阈值 > 单章最长耗时） | 0.5–1d |
 | T3 | canon 走队列 | R3 | `canon.ts:154` 的 `setImmediate` 改为 `enqueueJob`；用 `jobs.resume_state`（或独立 `job_steps`）记录进度，不写 `generation_logs` 额度 | 并发上限=1 时两个 canon 串行；重启后未完成 canon 能续跑；建书变慢可接受 | 1–2d |
-| T4 | 字数口径统一 | R5 | `generation.ts:511` 目标区间与 `constants.ts:22-23` 硬门求交：`[max(1800, 0.9w), min(2800, 1.1w)]`；同步更新黄金夹具 | 1800/2000/2600 三档目标区间都落在 1800–2800；夹具 diff 可解释 | 0.5d |
-| T5 | 重生成不泄底 | R7 | `volume-memory.ts:116` 注入时过滤 `volume_index < currentVolume`（卷概要与人物状态同口径） | 重生成第 1 卷第 2 章不含本卷概要与人物状态；生成第 2 章时含第 1 卷概要 | 0.5d |
-| T6 | 导出保护补齐 | R10 | `books.ts:945` 的 3M 检查覆盖 TXT；批量导出计入 DOCX 并发计数；`exported_at` 移到渲染成功之后 | 300 万字 + 1 的 TXT 返回 413；渲染抛错时 `exported_at` 仍为 NULL | 0.5d |
+| T4 | 字数口径统一 ✅ | R5 | `generation.ts:511` 目标区间与 `constants.ts:22-23` 硬门求交：`[max(1800, 0.9w), min(2800, 1.1w)]`；同步更新黄金夹具 | 1800/2000/2600 三档目标区间都落在 1800–2800；夹具 diff 可解释 | 0.5d |
+| T5 | 重生成不泄底 ✅ | R7 | `volume-memory.ts:116` 注入时过滤 `volume_index < currentVolume`（卷概要与人物状态同口径） | 重生成第 1 卷第 2 章不含本卷概要与人物状态；生成第 2 章时含第 1 卷概要 | 0.5d |
+| T6 | 导出保护补齐 ✅ | R10 | `books.ts:945` 的 3M 检查覆盖 TXT；批量导出计入 DOCX 并发计数；`exported_at` 移到渲染成功之后 | 300 万字 + 1 的 TXT 返回 413；渲染抛错时 `exported_at` 仍为 NULL | 0.5d |
 
 **Sprint 1 完成定义**：每项有单测/集成测试；三包 `tsc` 0；现有约 480 例不回归；`backlog` 对应条目移出。
 
@@ -262,8 +255,11 @@ T1 → T2 / T4 / T5 / T6（小改连续收）→ T3
 
 | 任务 | 日期 | commit | 验证 |
 |---|---|---|---|
-| T1 用户会话可吊销 | 2026-11-11 | 本提交 | 新增 6 例；全量 65 文件 / 486 例通过；api tsc 0 |
-| T2 `running` 超时看门狗 | 2026-11-11 | 本提交 | 新增 4 例；api tsc 0 |
+| T1 用户会话可吊销 | 2026-11-11 | `b09c39e` | 新增 6 例；全量 65 文件 / 486 例通过；api tsc 0 |
+| T2 `running` 超时看门狗 | 2026-11-11 | `e79cd65` | 新增 4 例；全量 66 文件 / 490 例通过；api tsc 0 |
+| T4 字数口径统一 | 2026-11-11 | 本提交 | 新增 5 例；api tsc 0 |
+| T5 重生成不泄底 | 2026-11-11 | 本提交 | 新增 2 例（卷记忆 15 例通过）；api tsc 0 |
+| T6 导出保护补齐 | 2026-11-11 | 本提交 | 新增 8 例（闸门 4 + 上限 4）；api tsc 0 |
 
 ### 11.5 待拍板
 
