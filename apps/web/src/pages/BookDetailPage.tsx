@@ -30,7 +30,7 @@ const BLUEPRINT_META: Record<string, { label: string; chip: string }> = {
 /** 失败码 → 可操作提示（比原始上游报文更适合给作者看） */
 const FAILURE_HINTS: Record<string, string> = {
   llm_auth: 'API Key 无效或已过期：请到设置页重新绑定后再试。',
-  llm_budget: '模型输出预算耗尽（思考内容占满或输出过长）：建议换用非思考型模型，或调高 LLM_MAX_OUTPUT_TOKENS。',
+  llm_budget: '当前模型把输出预算用在了思考过程上，没有产出正文。系统会为 DeepSeek Flash 自动关闭思考模式；如果仍然失败，请在设置中改用非思考模型（如 deepseek-chat），或让管理员调高 LLM_MAX_OUTPUT_TOKENS。',
   llm_truncated: '模型输出被截断：建议换模型或提高输出上限后重试。',
   llm_blocked: '内容被模型安全策略拦截：请调整章节任务后重试。',
   llm_empty: '模型没有返回内容：可直接重试；若持续出现请更换模型。',
@@ -603,6 +603,11 @@ export default function BookDetailPage() {
               {job.failures?.length && FAILURE_HINTS[job.failures[0].code ?? ''] ? (
                 <p className="mt-2 rounded-lg border border-clay/20 bg-clay/[0.06] px-3 py-2 text-[11.5px] leading-relaxed text-clay">
                   {FAILURE_HINTS[job.failures[0].code ?? '']}
+                  {job.failures[0].code === 'llm_budget' || job.failures[0].code === 'llm_truncated' ? (
+                    <Link to="/app/settings" className="ml-2 whitespace-nowrap font-medium underline">
+                      去模型设置
+                    </Link>
+                  ) : null}
                 </p>
               ) : null}
               {job.failures?.length ? (

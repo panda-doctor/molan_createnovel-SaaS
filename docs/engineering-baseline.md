@@ -18,7 +18,7 @@
 | 怎么收费 | 订阅制：试用 14 天 / 创作者 ¥39/月 / 工作室 ¥199/月；**BYO Key**，平台不代付 token【核验】`apps/api/src/billing/plans.ts:38-70`、`README.md:7` |
 | 技术形态 | TypeScript 全栈；React 18 + Vite 8；Express 4 + zod；`node:sqlite` 单文件（WAL）；无 ORM / Redis / 消息队列；单进程单写【核验】三个 `package.json`、`apps/api/src/db.ts:9-19` |
 | 核心资产 | `packages/engine`：提示词构建、QC 硬门、审稿解析与判定、文风/群像/取向、指标（纯函数，被单测与黄金集锁定）【核验】`packages/engine/src/index.ts:1-11` |
-| 规模 | **91 个 API 端点 / 25 张表（+ `customer_users` 视图）/ 77 个测试文件、555 例**【核验】§12（2026-11-17 复核） |
+| 规模 | **91 个 API 端点 / 25 张表（+ `customer_users` 视图）/ 78 个测试文件、559 例**【核验】§12（2026-11-17 复核） |
 | 跑起来 | `npm install && npm run seed && npm run dev` → API :8787 + Web :5173；`demo@molan.app / demo1234`【核验】`README.md:14-20` |
 | 最大风险 | 单实例不可扩容且无优雅停机（§13） |
 
@@ -307,6 +307,7 @@ x-powered-by off → trust proxy(仅生产,1) → requestLogger(X-Request-Id)
 - **预算**：集中在 `llm-budgets.ts`；实际 `max_tokens = min(调用点预算, 厂商 maxOutputTokens, LLM_MAX_OUTPUT_TOKENS)`。
 - **错误语义**：`callLlm` 解析 `finish_reason`——`length` + 空内容 → `llm_budget`，`length` + 有内容 → `llm_truncated`，`content_filter` → `llm_blocked`；401/403 → `llm_auth`。auth/blocked/取消不重试；budget/truncated 放大 1.5 倍重试一次；空输出重试一次；其余最多 3 次。
 - **可观测**：每次调用把 `finish_reason/error_code/attempts/reasoning_chars` 写入 `llm_calls`。
+- **思考模式**：DeepSeek `deepseek-flash` / `v4-pro` 默认开启思考；生成时默认发送 `thinking:{type:"disabled"}`（`LLM_THINKING=off`）。实测出现过思考 18,720 字符、正文 0 字符的 `llm_budget`；`deepseek-chat` / `deepseek-reasoner` 不发该参数，代理不支持时 400 自动去掉重试。
 - **蓝图**：真实模型必须覆盖全部章号，否则抛 `blueprint_failed/blueprint_incomplete`，**不写占位任务**；只有演示模式允许 `mockBlueprint`；`volumes.blueprint_source` 记录 `llm|demo|manual|unknown`，历史占位文案在读取时识别为 `fallback`。
 - **取消**：`POST /api/jobs/:id/cancel`；`job-cancel.ts` 维护进程内 AbortController，排队任务移出队列并释放额度，运行中任务 abort 在飞 LLM 请求；`jobs.status='cancelled'` 为终态，SSE 立即关闭，`updateJob/failJob` 拒绝覆盖终态。
 
@@ -464,7 +465,7 @@ CI（`.github/workflows/ci.yml`）：`npm ci` → 依赖审计（high/critical �
 | 检查 | 结果 |
 |---|---|
 | `tsc --noEmit`（engine / api / web） | **0 error**（2026-11-11 复跑三个包） |
-| `vitest run` | **77 files / 555 tests passed**（2026-11-17 本机全量，提升权限后运行） |
+| `vitest run` | **78 files / 559 tests passed**（2026-11-17 本机全量，提升权限后运行） |
 | API 端点 | **91** 个（auth 16 / credentials 5 / books 16 / chapters 13 / jobs 4 / billing 6 / leads 1 / admin 30）+ `/api/health` |
 | 数据表 | **25**（新增 `quota_grants`；代码与本地库一致） |
 | 唯一/部分唯一约束 | **19**（2026-10-29 口径，本次未复核） |

@@ -35,6 +35,11 @@ export const config = {
    * 截断/空输出时预算升级也不会超过它。厂商上限在 `llm-providers.ts` 维护。
    */
   llmMaxOutputTokens: Number(process.env.LLM_MAX_OUTPUT_TOKENS ?? 16384) || 16384,
+  /**
+   * DeepSeek 思考模式：off=生成时自动关闭（默认，避免思维链耗尽输出预算）；
+   * on=保留思考，仅建议质量实验使用。
+   */
+  llmThinking: (process.env.LLM_THINKING ?? 'off').trim().toLowerCase() === 'on' ? 'on' as const : 'off' as const,
   /** 草稿清理首日建议只观察不删除：DRAFT_CLEANUP_DRY_RUN=1 */
   draftCleanupDryRun: process.env.DRAFT_CLEANUP_DRY_RUN === '1' || process.env.DRAFT_CLEANUP_DRY_RUN === 'true',
   /** 内容审核：aliyun（需 AccessKey）| keyword | off */

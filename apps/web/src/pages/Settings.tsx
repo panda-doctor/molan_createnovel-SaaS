@@ -272,6 +272,10 @@ export default function Settings() {
             </span>
             <span className="font-mono text-[13px]">{user.keyMasked}</span>
             <span className="text-[11.5px] text-ink-faint">模型 {user.keyModel ?? '默认'}</span>
+            {user.keyProvider === 'deepseek' && user.keyModel && /flash|v4-pro/i.test(user.keyModel)
+              && !/reasoner/i.test(user.keyModel) ? (
+                <span className="chip border-clay/25 bg-clay/10 text-[10px] text-clay">思考型 · 生成时自动关闭</span>
+              ) : null}
             <span className="text-[11.5px] text-ink-faint">更新于 {user.keyUpdatedAt?.slice(0, 10)}</span>
             <div className="ml-auto flex items-center gap-2">
               <button
@@ -360,6 +364,10 @@ export default function Settings() {
         <p className="mt-2 text-[11.5px] text-ink-faint">
           接入地址：<code className="rounded bg-ink/[0.04] px-1 py-0.5">{selectedProvider?.address ?? '加载中…'}</code>
           {models.length > 0 ? ` · 已获取 ${models.length} 个模型，已自动选择推荐项` : null}
+        </p>
+        <p className="mt-1 text-[11.5px] leading-relaxed text-ink-faint">
+          DeepSeek <code className="rounded bg-ink/[0.04] px-1 py-0.5">deepseek-flash</code> 默认开启思考模式；
+          本平台生成时会自动关闭，避免思维链占满输出预算。deepseek-reasoner 等强制思考模型仍可能耗尽预算，长任务建议选非思考模型。
         </p>
         {modelsError && canUseModels ? (
           <p className="mt-1 text-[11.5px] text-brick">{modelsError}。仍可手动输入模型名。</p>

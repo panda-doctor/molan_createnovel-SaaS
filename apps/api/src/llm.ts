@@ -2,7 +2,7 @@ import { config } from './config';
 import { exec, now, uid } from './db';
 import { logger } from './logger';
 import { llmTargetFor } from './api-key';
-import { chatCompletionsUrl, type LlmProvider } from './llm-providers';
+import { chatCompletionsUrl, shouldDisableThinking, supportsThinkingToggle, type LlmProvider } from './llm-providers';
 import { costMicrosFor, estimateTokens } from './llm-pricing';
 import { LLM_BUDGETS, LLM_BUDGET_ESCALATION } from './llm-budgets';
 import { isCancelled, signalForJob } from './job-cancel';
@@ -176,6 +176,10 @@ export async function callLlm(req: LlmRequest): Promise<LlmResponse> {
   const cap = Math.max(256, Math.min(provider.maxOutputTokens, config.llmMaxOutputTokens));
   const baseBudget = Math.max(256, Math.min(req.maxTokens ?? LLM_BUDGETS.chapter, cap));
   const timeoutMs = req.timeoutMs ?? 300_000;
+  // DeepSeek Flash / V4 Pro 默认思考且 effort=high；写作/JSON 任务关闭思考，
+  // 否则思维链会和正文抢 max_tokens，出现“思考 1.8 万字符、正文为空”。
+  let thinkingDisabled = shouldDisableThinking(provider.id, model, config.llmThinking);
+  let thinkingFallbackTried = false;
 
   if (isCancelled(req.jobId)) throw cancelledError();
 
@@ -230,6 +234,7 @@ export async function callLlm(req: LlmRequest): Promise<LlmResponse> {
           max_tokens: budget,
           stream: false,
           ...(req.json ? { response_format: { type: 'json_object' } } : {}),
+          ...(thinkingDisabled ? { thinking: { type: 'disabled' } } : {}),
         }),
         signal: controller.signal,
       });
@@ -258,9 +263,12 @@ export async function callLlm(req: LlmRequest): Promise<LlmResponse> {
         throw new LlmCallError('llm_blocked', '内容被模型安全策略拦截', { finishReason });
       }
       if (finishReason === 'length' && !content) {
+        const thinkingLabel = supportsThinkingToggle(provider.id, model)
+          ? (thinkingDisabled ? '思考模式已关闭' : '思考模式开启')
+          : '该模型无思考开关';
         throw new LlmCallError(
           'llm_budget',
-          `模型输出预算耗尽（max_tokens=${budget}，思考内容 ${reasoning.length} 字符）`,
+          `模型输出预算耗尽（model=${model}，max_tokens=${budget}，${thinkingLabel}，思考内容 ${reasoning.length} 字符）`,
           { finishReason },
         );
       }
@@ -299,7 +307,13 @@ export async function callLlm(req: LlmRequest): Promise<LlmResponse> {
 
       const nextBudget = Math.min(cap, Math.ceil(budget * LLM_BUDGET_ESCALATION));
       let retry = false;
-      if (error.code === 'llm_budget' || error.code === 'llm_truncated') {
+      if (thinkingDisabled && !thinkingFallbackTried && error.status === 400
+        && /thinking|unknown field|unsupported/i.test(error.message)) {
+        // 代理/旧网关不认识 thinking 参数：去掉参数原样再试一次，避免把兼容性问题当模型故障
+        thinkingDisabled = false;
+        thinkingFallbackTried = true;
+        retry = true;
+      } else if (error.code === 'llm_budget' || error.code === 'llm_truncated') {
         // 预算不够：放大一次；已经到上限就立刻失败，别用同样的预算重跑
         if (!escalated && nextBudget > budget) {
           budget = nextBudget;
@@ -329,6 +343,7 @@ export async function callLlm(req: LlmRequest): Promise<LlmResponse> {
         status: error.status,
         finishReason: lastFinishReason,
         maxTokens: budget,
+        thinkingDisabled,
         message: error.message.slice(0, 160),
       });
 

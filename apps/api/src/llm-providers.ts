@@ -119,6 +119,22 @@ export function resolveLlmModel(provider: LlmProvider, model: string | null | un
   return trimmed || provider.defaultModel;
 }
 
+/**
+ * DeepSeek Flash / V4 Pro 默认开启思考模式，且支持 thinking:{type:'disabled'}。
+ * deepseek-chat、deepseek-reasoner 不发该参数：前者无思考，后者强制思考。
+ */
+export function supportsThinkingToggle(providerId: string, model: string): boolean {
+  if (providerId !== 'deepseek') return false;
+  if (/reasoner/i.test(model)) return false;
+  return /flash|v4-pro/i.test(model);
+}
+
+export function shouldDisableThinking(
+  providerId: string, model: string, mode: 'on' | 'off',
+): boolean {
+  return mode === 'off' && supportsThinkingToggle(providerId, model);
+}
+
 export function chatCompletionsUrl(provider: LlmProvider): string {
   return `${provider.baseUrl.replace(/\/+$/, '')}/chat/completions`;
 }

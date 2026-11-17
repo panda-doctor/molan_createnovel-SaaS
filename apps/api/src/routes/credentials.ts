@@ -7,9 +7,10 @@ import { rateLimit } from '../rate-limit';
 import { logger } from '../logger';
 import { asyncHandler } from '../http';
 import { llmTargetFor } from '../api-key';
+import { config } from '../config';
 import {
   chatCompletionsUrl, findLlmProvider, llmProviderOrDefault, maskedKey, modelsUrl,
-  publicLlmProviders, resolveLlmModel,
+  publicLlmProviders, resolveLlmModel, shouldDisableThinking,
 } from '../llm-providers';
 
 export const credentialsRouter = Router();
@@ -248,6 +249,9 @@ credentialsRouter.post('/test', rateLimit({ windowMs: 60_000, max: 6 }), asyncHa
         model: target.model,
         messages: [{ role: 'user', content: 'ping' }],
         max_tokens: 1,
+        ...(shouldDisableThinking(target.provider.id, target.model, config.llmThinking)
+          ? { thinking: { type: 'disabled' } }
+          : {}),
       }),
       signal: controller.signal,
     });

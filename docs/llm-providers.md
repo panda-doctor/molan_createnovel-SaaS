@@ -105,5 +105,6 @@ model    TEXT
 - **错误语义**：`finish_reason=length` 且内容为空 → `llm_budget`；有内容 → `llm_truncated`；`content_filter` → `llm_blocked`；401/403 → `llm_auth`（不重试）。
 - **重试**：预算/截断放大 1.5 倍重试一次；厂商拒绝更大的 `max_tokens` 时回落原预算；空输出只重试一次；5xx/超时/限流最多 3 次。
 - **可观测**：`llm_calls` 记录 `finish_reason`、`error_code`、`attempts`、`reasoning_chars`，能区分“预算不足”和“模型异常”。
+- **思考模式**：DeepSeek `deepseek-flash` / `v4-pro` 默认开启思考且 effort=high；生成时默认发送 `thinking:{type:"disabled"}`（`LLM_THINKING=off`）。实测出现过思考 18,720 字符、正文 0 字符的 `llm_budget`；`deepseek-chat` / `deepseek-reasoner` 不发该参数，代理不支持时 400 自动去掉参数重试。
 - **卷蓝图**：真实模型必须覆盖本卷全部章号；失败返回 `blueprint_failed/blueprint_incomplete`，**不写占位任务**；设置页/书籍页可点「重新生成蓝图」。
 - **取消**：书籍页或工作台「停止生成」会调用 `POST /api/jobs/:id/cancel`，中断在飞请求并释放未用额度；已完成章节保留。

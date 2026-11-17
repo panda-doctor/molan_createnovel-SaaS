@@ -40,6 +40,8 @@ const FAILURE_HINT: Record<string, string> = {
   llm_timeout: '模型响应超时，网络恢复后可以直接重试。',
   llm_upstream: '模型服务暂时不可用，请稍后重试。',
   llm_empty: '模型这次没有返回内容，重试通常可以解决。',
+  llm_budget: '当前模型把预算用在思考上，没有产出内容；系统会自动关闭 DeepSeek Flash 的思考模式。仍失败请到设置改用 deepseek-chat 后重试。',
+  llm_truncated: '模型输出被截断，请重试或换用输出上限更高的模型。',
   canon_invalid: '模型给出的设定结构不完整，重试或补充核心设定后再生成。',
   moderation_blocked: '内容未通过安全审核，请修改主题、核心设定或蓝图后重试。',
   book_missing: '这本书已被删除，请重新创建。',
