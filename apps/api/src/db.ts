@@ -28,6 +28,8 @@ CREATE TABLE IF NOT EXISTS users (
   status TEXT NOT NULL DEFAULT 'active',
   -- 会话纪元：登出 / 重置密码 / 停用时自增，已签发的旧 Cookie 立即作废
   session_epoch INTEGER NOT NULL DEFAULT 0,
+  -- 内部账号：1 = 绕过方案/额度限制（只能由运维脚本设置，不开放 HTTP 修改）
+  unlimited INTEGER NOT NULL DEFAULT 0,
   -- 手机号：新注册必填，仅做格式 + 唯一校验（不发短信）；历史账号可为 NULL
   phone TEXT,
   -- trial 账号的到期时间（注册时间 + 14 天）；creator/studio 为 NULL
@@ -786,6 +788,13 @@ try {
 
 try {
   db.exec('ALTER TABLE users ADD COLUMN session_epoch INTEGER NOT NULL DEFAULT 0');
+} catch {
+  /* 列已存在 */
+}
+
+// 轻量迁移：内部账号标志（绕过方案/额度限制）
+try {
+  db.exec('ALTER TABLE users ADD COLUMN unlimited INTEGER NOT NULL DEFAULT 0');
 } catch {
   /* 列已存在 */
 }

@@ -36,8 +36,11 @@ export function grantedChapters(userId: string, bookId: string, day = dayKey()):
   return Number(row?.n ?? 0);
 }
 
-export function quotaFor(userId: string, bookId: string, plan: string | null | undefined): QuotaState {
-  const base = limitsFor(plan).chaptersPerDay;
+export function quotaFor(
+  userId: string, bookId: string, plan: string | null | undefined, unlimited = false,
+): QuotaState {
+  // 内部账号：limit/remaining 为 null（不限），仍返回 used 供页面展示
+  const base = unlimited ? null : limitsFor(plan).chaptersPerDay;
   // 试用版的 1 章/天覆盖“新章 + 重生成”；付费方案仍只把新章计入每日额度，
   // 重生成由 freeRegeneratePerChapter（null=不限）单独控制。
   const used = generatedToday(userId, bookId, planOf(plan) === 'trial');
@@ -88,7 +91,9 @@ export function canFreeRegenerate(
   exportedAt: string | null,
   bookId: string,
   chapterIndex: number,
+  unlimited = false,
 ): boolean {
+  if (unlimited) return true;
   const limit = limitsFor(plan).freeRegeneratePerChapter;
   if (limit == null) return true;
   if (exportedAt) return false;

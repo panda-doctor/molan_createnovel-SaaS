@@ -30,6 +30,24 @@ export const PLAN_LIMITS: Record<PlanId, PlanLimits> = {
 export interface PlanUser {
   plan?: string | null;
   trial_ends_at?: string | null;
+  /** 内部账号：1/true = 绕过所有方案与额度限制（见 scripts/internal-account.mjs） */
+  unlimited?: number | boolean | null;
+}
+
+/**
+ * 内部账号的限额口径：书数用 9999 而不是 null，保持 `PlanLimits.books: number`
+ * 的类型不变，前端无需新增 null 分支；每日章数与重生成次数为真正不限。
+ */
+export const UNLIMITED_LIMITS: PlanLimits = {
+  label: '内部',
+  books: 9999,
+  chaptersPerDay: null,
+  volumeSize: 30,
+  freeRegeneratePerChapter: null,
+};
+
+export function isUnlimited(user: PlanUser | null | undefined): boolean {
+  return Boolean(user && (user.unlimited === 1 || user.unlimited === true));
 }
 
 export function planOf(plan: string | null | undefined): PlanId {
@@ -39,6 +57,11 @@ export function planOf(plan: string | null | undefined): PlanId {
 
 export function limitsFor(plan: string | null | undefined): PlanLimits {
   return PLAN_LIMITS[planOf(plan)];
+}
+
+/** 路由统一用这个：内部账号返回无限制口径，普通用户回落到方案限额。 */
+export function limitsForUser(user: PlanUser | null | undefined): PlanLimits {
+  return isUnlimited(user) ? UNLIMITED_LIMITS : limitsFor(user?.plan);
 }
 
 export function trialEndsAtFrom(startIso: string): string {
@@ -53,8 +76,9 @@ export interface TrialState {
   expired: boolean;
 }
 
-/** 只有 trial 方案有到期时间；creator/studio 返回 expired=false。 */
+/** 只有 trial 方案有到期时间；creator/studio 与内部账号返回 expired=false。 */
 export function trialState(user: PlanUser): TrialState {
+  if (isUnlimited(user)) return { endsAt: null, daysLeft: null, expired: false };
   if (planOf(user.plan) !== 'trial') return { endsAt: null, daysLeft: null, expired: false };
   const endsAt = user.trial_ends_at ?? null;
   if (!endsAt) return { endsAt: null, daysLeft: null, expired: false };
@@ -78,6 +102,7 @@ export interface PlanBlock {
 
 /** 试用到期后统一拦截面：新建书籍、生成章节、重生成、canon 与局部重写。 */
 export function trialBlock(user: PlanUser): PlanBlock | null {
+  if (isUnlimited(user)) return null;
   if (!isTrialExpired(user)) return null;
   return {
     error: 'trial_expired',

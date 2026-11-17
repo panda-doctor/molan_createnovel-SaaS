@@ -21,7 +21,7 @@ import { mockCanon } from '../mock';
 import { asyncHandler } from '../http';
 import { promptOverrides } from '../prompt-store';
 import { MAX_RECENT_CHAPTERS, normalizeBookPolicies, reviewToneIds } from '../book-policies';
-import { limitsFor, planOf, trialBlock, trialState } from '../plans';
+import { isUnlimited, limitsForUser, planOf, trialBlock, trialState } from '../plans';
 import { quotaFor } from '../quotas';
 import { rateLimit } from '../rate-limit';
 
@@ -173,7 +173,7 @@ booksRouter.post('/', asyncHandler(async (req, res) => {
     res.status(403).json(blocked);
     return;
   }
-  const limits = limitsFor(req.user!.plan);
+  const limits = limitsForUser(req.user!);
   const owned = one<{ n: number }>('SELECT COUNT(*) AS n FROM books WHERE user_id = ?', req.user!.id)?.n ?? 0;
   if (owned >= limits.books) {
     res.status(403).json({
@@ -230,8 +230,8 @@ booksRouter.get('/:id', (req, res) => {
     book.id,
   );
   const progress = progressOf(book.id);
-  const limits = limitsFor(req.user!.plan);
-  const quota = quotaFor(req.user!.id, book.id, req.user!.plan);
+  const limits = limitsForUser(req.user!);
+  const quota = quotaFor(req.user!.id, book.id, req.user!.plan, isUnlimited(req.user!));
   const trial = trialState(req.user!);
   res.json({
     id: book.id,
@@ -371,7 +371,7 @@ booksRouter.patch('/:id', asyncHandler(async (req, res) => {
     throw error;
   }
 
-  const limits = limitsFor(req.user!.plan);
+  const limits = limitsForUser(req.user!);
   const nextVolumeSize = patch.volumeSize === undefined
     ? book.volume_size
     : Math.min(patch.volumeSize, limits.volumeSize);
@@ -767,7 +767,7 @@ booksRouter.post('/:id/generate', (req, res) => {
     res.status(403).json(blocked);
     return;
   }
-  if (planOf(req.user!.plan) === 'trial') {
+  if (!isUnlimited(req.user!) && planOf(req.user!.plan) === 'trial') {
     res.status(403).json({
       error: 'plan_requires_chapter',
       message: '免费版每天生成 1 章，请使用「生成下一章」',
@@ -802,7 +802,7 @@ booksRouter.post('/:id/generate', (req, res) => {
     return;
   }
 
-  const quota = quotaFor(req.user!.id, book.id, req.user!.plan);
+  const quota = quotaFor(req.user!.id, book.id, req.user!.plan, isUnlimited(req.user!));
   if (quota.remaining !== null && quota.remaining <= 0) {
     res.status(403).json({
       error: 'daily_limit',
@@ -856,7 +856,7 @@ booksRouter.post('/:id/generate-next', (req, res) => {
     return;
   }
 
-  const quota = quotaFor(req.user!.id, book.id, req.user!.plan);
+  const quota = quotaFor(req.user!.id, book.id, req.user!.plan, isUnlimited(req.user!));
   if (quota.remaining !== null && quota.remaining <= 0) {
     res.status(403).json({
       error: 'daily_limit',
@@ -954,7 +954,7 @@ booksRouter.get('/:id/memory', (req, res) => {
  * 逐本串行渲染：DOCX 生成是 CPU 密集的，并行会同时占用多份内存。
  */
 booksRouter.post('/export-batch', asyncHandler(async (req, res) => {
-  if (planOf(req.user!.plan) !== 'studio') {
+  if (!isUnlimited(req.user!) && planOf(req.user!.plan) !== 'studio') {
     res.status(403).json({
       error: 'plan_required',
       message: '批量导出为工作室档功能，升级后可一次导出多本书',

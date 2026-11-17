@@ -11,7 +11,7 @@ import { logger } from '../logger';
 import { consumeAuthToken, invalidateAuthTokens, issueAuthToken } from '../auth-tokens';
 import { enqueueMail } from '../mail-outbox';
 import { resetPasswordMail, verificationMail } from '../mail-templates';
-import { limitsFor, trialEndsAtFrom, trialState } from '../plans';
+import { isUnlimited, limitsForUser, trialEndsAtFrom, trialState } from '../plans';
 import { AI_LABEL_VERSION } from '../ai-label';
 import { moderationStatus } from '../moderation';
 import { llmProviderOrDefault, maskedKey, resolveLlmModel } from '../llm-providers';
@@ -258,13 +258,15 @@ authRouter.get('/me', asyncHandler(async (req, res) => {
     'SELECT email_verified_at, email_notify_jobs, terms_accepted_at FROM users WHERE id = ?', user.id,
   );
   const trial = trialState(user);
-  const planLimits = limitsFor(user.plan);
+  const planLimits = limitsForUser(user);
   const moderation = moderationStatus();
   res.json({
     id: user.id,
     email: user.email,
     name: user.name,
     plan: user.plan,
+    /** 内部账号：UI 据此显示“内部 · 无限制”并隐藏升级入口 */
+    unlimited: isUnlimited(user),
     phone: user.phone,
     trialEndsAt: trial.endsAt,
     trialDaysLeft: trial.daysLeft,

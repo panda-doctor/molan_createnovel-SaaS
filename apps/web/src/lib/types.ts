@@ -7,6 +7,8 @@ export interface User {
   name: string;
   plan: 'trial' | 'creator' | 'studio';
   phone?: string | null;
+  /** 内部账号：绕过方案/额度限制；UI 隐藏升级入口并显示“无限制” */
+  unlimited?: boolean;
   /** trial 到期时间；creator/studio 为 null */
   trialEndsAt?: string | null;
   trialDaysLeft?: number | null;

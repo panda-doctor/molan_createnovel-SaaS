@@ -12,6 +12,8 @@ export interface AuthUser {
   trial_ends_at: string | null;
   /** 付费方案到期时间；NULL 表示试用或未购买 */
   plan_expires_at: string | null;
+  /** 内部账号：1 = 绕过方案/额度限制 */
+  unlimited: number;
 }
 
 declare global {
@@ -28,7 +30,7 @@ export function currentUser(req: Request): AuthUser | null {
   if (!payload) return null;
   const row = one<AuthUser & { status: string; session_epoch: number }>(
     `SELECT id, email, name, plan, phone, trial_ends_at, plan_expires_at,
-            status, session_epoch
+            status, session_epoch, unlimited
        FROM users WHERE id = ?`,
     payload.userId,
   );

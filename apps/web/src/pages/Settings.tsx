@@ -433,18 +433,20 @@ export default function Settings() {
             <div className="flex justify-between">
               <dt className="text-ink-faint">当前方案</dt>
               <dd className="flex items-center gap-2">
-                <span className="chip border-teal-600/25 bg-teal-600/[0.06] text-teal-700">
-                  {PLAN_LABEL[user?.plan ?? 'trial']}
+                <span className={`chip ${user?.unlimited ? 'border-clay/25 bg-clay/10 text-clay' : 'border-teal-600/25 bg-teal-600/[0.06] text-teal-700'}`}>
+                  {user?.unlimited ? '内部 · 无限制' : PLAN_LABEL[user?.plan ?? 'trial']}
                 </span>
-                <button
-                  onClick={() => setUpgradeOpen(true)}
-                  className="text-[12px] text-teal-700 hover:underline"
-                >
-                  {user?.plan === 'trial' ? '升级' : '续费'}
-                </button>
+                {user?.unlimited ? null : (
+                  <button
+                    onClick={() => setUpgradeOpen(true)}
+                    className="text-[12px] text-teal-700 hover:underline"
+                  >
+                    {user?.plan === 'trial' ? '升级' : '续费'}
+                  </button>
+                )}
               </dd>
             </div>
-            {user?.plan !== 'trial' && user?.planExpiresAt ? (
+            {!user?.unlimited && user?.plan !== 'trial' && user?.planExpiresAt ? (
               <div className="flex justify-between">
                 <dt className="text-ink-faint">方案到期</dt>
                 <dd className="font-mono text-[12px]">{user.planExpiresAt.slice(0, 10)}</dd>

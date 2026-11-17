@@ -6,6 +6,7 @@ import { asyncHandler } from '../http';
 import { requireAuth } from '../auth';
 import { logger } from '../logger';
 import { PAID_PLANS, planNameOf, quote } from '../billing/plans';
+import { isUnlimited } from '../plans';
 import {
   decryptNotifyResource, createNativeOrder, WechatError, wechatConfigured, verifyNotifySignature,
   type NotifyResource,
@@ -130,6 +131,11 @@ billingRouter.get('/plans', (req, res) => {
 
 /** 下单：金额与方案由服务端价目表决定，前端只传方案与月数。 */
 billingRouter.post('/orders', asyncHandler(async (req, res) => {
+  // 内部无限制账号不参与售卖：避免误下单/误付款
+  if (isUnlimited(req.user!)) {
+    res.status(403).json({ error: 'unlimited_account', message: '内部账号无需购买方案' });
+    return;
+  }
   const parsed = z.object({
     plan: z.enum(['creator', 'studio']),
     months: z.union([z.literal(1), z.literal(3), z.literal(12)]),

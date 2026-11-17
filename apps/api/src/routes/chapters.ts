@@ -5,7 +5,7 @@ import { exec, logEvent, many, now, one, parseJson, run, uid } from '../db';
 import { requireAuth } from '../auth';
 import { apiKeyFor, enqueueChapter } from '../generation';
 import { refreshChapterSummary, scheduleSummaryRefresh } from '../memory';
-import { limitsFor, planOf, trialBlock } from '../plans';
+import { isUnlimited, limitsForUser, planOf, trialBlock } from '../plans';
 import { quotaFor, regenUsed } from '../quotas';
 import { callLlm } from '../llm';
 import { assertContentAllowed, isModerationBlocked } from '../moderation';
@@ -253,7 +253,7 @@ chaptersRouter.post('/:id/regenerate', asyncHandler(async (req, res) => {
   }
 
   // 免费版：导出 TXT 后不再允许重生成；每章仅 1 次免费重生成
-  if (planOf(req.user!.plan) === 'trial') {
+  if (!isUnlimited(req.user!) && planOf(req.user!.plan) === 'trial') {
     const book = one<{ exported_at: string | null }>(
       'SELECT exported_at FROM books WHERE id = ? AND user_id = ?',
       chapter.book_id, req.user!.id,
@@ -267,7 +267,7 @@ chaptersRouter.post('/:id/regenerate', asyncHandler(async (req, res) => {
     }
 
     // 试用版每日额度覆盖“新章 + 重生成”：当天已生成过一章后，旧章也不能再重生成。
-    const quota = quotaFor(req.user!.id, chapter.book_id, req.user!.plan);
+    const quota = quotaFor(req.user!.id, chapter.book_id, req.user!.plan, isUnlimited(req.user!));
     if (planOf(req.user!.plan) === 'trial' && quota.remaining !== null && quota.remaining <= 0) {
       res.status(403).json({
         error: 'daily_limit',
@@ -276,7 +276,7 @@ chaptersRouter.post('/:id/regenerate', asyncHandler(async (req, res) => {
       return;
     }
 
-    const limit = limitsFor(req.user!.plan).freeRegeneratePerChapter ?? 0;
+    const limit = limitsForUser(req.user!).freeRegeneratePerChapter ?? 0;
     if (regenUsed(chapter.book_id, chapter.chapter_index) >= limit) {
       res.status(403).json({
         error: 'regen_limit',
