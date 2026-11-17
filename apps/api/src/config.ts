@@ -30,6 +30,11 @@ export const config = {
    * 必须大于单章最长耗时（LLM 5 分钟超时 × 重试/重写），否则会误杀正常长章。
    */
   jobRunningTimeoutMs: Number(process.env.JOB_RUNNING_TIMEOUT_MS ?? 30 * 60 * 1000) || 30 * 60 * 1000,
+  /**
+   * 单次 LLM 输出的全局上限（token）。实际值 = min(调用点预算, 厂商上限, 本值)；
+   * 截断/空输出时预算升级也不会超过它。厂商上限在 `llm-providers.ts` 维护。
+   */
+  llmMaxOutputTokens: Number(process.env.LLM_MAX_OUTPUT_TOKENS ?? 16384) || 16384,
   /** 草稿清理首日建议只观察不删除：DRAFT_CLEANUP_DRY_RUN=1 */
   draftCleanupDryRun: process.env.DRAFT_CLEANUP_DRY_RUN === '1' || process.env.DRAFT_CLEANUP_DRY_RUN === 'true',
   /** 内容审核：aliyun（需 AccessKey）| keyword | off */

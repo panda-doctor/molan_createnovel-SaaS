@@ -4,6 +4,8 @@ import { apiKeyFor } from './api-key';
 import { callLlm, classifyLlmError, extractJson, type LlmFailureCode } from './llm';
 import { failJob, updateJob } from './generation';
 import { enqueueJob, planRank } from './job-queue';
+import { LLM_BUDGETS } from './llm-budgets';
+import { isCancelled } from './job-cancel';
 import { assertContentAllowed, isModerationBlocked } from './moderation';
 import { logger } from './logger';
 import { promptOverrides } from './prompt-store';
@@ -205,6 +207,7 @@ export async function runCanonJob(jobId: string): Promise<void> {
     updateJob(jobId, { status: 'succeeded', stage: '完成', message: '设定卡已存在，已跳过' });
     return;
   }
+  if (isCancelled(jobId)) return;
 
   try {
     updateJob(jobId, { status: 'running', ...phasePatch('prepared', '准备提示词') });
@@ -229,12 +232,13 @@ export async function runCanonJob(jobId: string): Promise<void> {
       prompt,
       json: true,
       temperature: 0.5,
-      maxTokens: 8192,
+      maxTokens: LLM_BUDGETS.canon,
       timeoutMs: 180_000,
       jobId,
       mock: () => JSON.stringify(mockCanon(book.topic)),
     });
 
+    if (isCancelled(jobId)) return;
     updateJob(jobId, phasePatch('generated', '校验结构'));
     const canon = extractJson<Record<string, unknown>>(result.content);
     // 记录本次取向：作者能在「JSON 高级」里看到，也解释了不同书的人设为何不同

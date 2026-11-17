@@ -21,6 +21,7 @@ import { exec, many, now, one, parseJson, uid } from './db';
 import { apiKeyFor } from './api-key';
 import { AI_LABEL_VERSION } from './ai-label';
 import { chapterTargetWords } from './chapter-target';
+import { LLM_BUDGETS } from './llm-budgets';
 import { refreshStaleWindow } from './memory';
 import { enqueueJobDoneMail } from './mail-outbox';
 import { markChapterAi, markChapterLog, markJobLogs, reserveNew, reserveRegen } from './quotas';
@@ -31,13 +32,27 @@ import { composeChapter, mockBlueprint, mockCanon, mockReview, mockSummary } fro
 import { castFromCanon } from './mock-cast';
 import { normalizeBookPolicies } from './book-policies';
 import { characterStatesText, compressVolume, volumeSummariesText } from './volume-memory';
-import { enqueueJob, planRank } from './job-queue';
+import { enqueueJob, planRank, removePending } from './job-queue';
+import { isCancelled, markCancelled, clearJob } from './job-cancel';
 import {
   platformBlockFor, promptOverrides, reviewRoleText, reviewStructText, segmentSnapshot, styleBlockFor,
 } from './prompt-store';
 
 // 保持既有 import 路径可用（chapters.ts 等仍从 generation 取 apiKeyFor）
 export { apiKeyFor } from './api-key';
+
+/** 失败码 → 任务汇总里的人类可读短语（只用于 message，不替代机器码） */
+const FAILURE_LABEL: Record<string, string> = {
+  llm_auth: 'API Key 无效',
+  llm_budget: '输出预算耗尽',
+  llm_truncated: '输出被截断',
+  llm_blocked: '内容被模型拦截',
+  llm_empty: '模型未返回内容',
+  llm_rate_limit: '模型限流',
+  llm_timeout: '模型超时',
+  blueprint_failed: '卷蓝图生成失败',
+  blueprint_incomplete: '卷蓝图不完整',
+};
 
 export const jobEvents = new EventEmitter();
 
@@ -50,7 +65,10 @@ interface BookRow {
   canon_json: string | null; volumes_json: string | null; style_preset: string | null;
   policies_json: string | null;
 }
-interface VolumeRow { id: string; book_id: string; volume_index: number; title: string; theme: string; cliffhanger: string; chapter_plan: string; }
+interface VolumeRow {
+  id: string; book_id: string; volume_index: number; title: string; theme: string;
+  cliffhanger: string; chapter_plan: string; blueprint_source: string; blueprint_error: string | null;
+}
 
 function canonSlim(canon: Record<string, unknown>): string {
   const worldview = (canon.worldview ?? {}) as Record<string, unknown>;
@@ -84,27 +102,124 @@ function ledgerFor(canon: Record<string, unknown>): string {
   return [power.acquire, power.redeem, power.cost, power.bottom_line].filter(Boolean).join('；');
 }
 
+/**
+ * 蓝图是结构化产物：失败必须显式抛出，由任务层收口为 blueprint_failed，
+ * 不能像旧版那样静默写占位任务（否则作者会误以为必须逐章手填）。
+ */
+export class BlueprintError extends Error {
+  code: 'blueprint_failed' | 'blueprint_incomplete';
+
+  constructor(code: 'blueprint_failed' | 'blueprint_incomplete', message: string) {
+    super(message);
+    this.name = 'BlueprintError';
+    this.code = code;
+  }
+}
+
+/** 旧版 mockBlueprint 的占位文案特征，用于识别历史数据、提示作者重新生成。 */
+const PLACEHOLDER_PATTERNS = [/^以一次异常事件切入/, /^推进第\d+个调查节点/, /^本卷最高冲突爆发/];
+
+export function isPlaceholderBlueprintPlan(plan: Record<string, string>): boolean {
+  const values = Object.values(plan).filter((value) => typeof value === 'string' && value.trim());
+  if (!values.length) return false;
+  return values.every((value) => PLACEHOLDER_PATTERNS.some((pattern) => pattern.test(value)));
+}
+
+interface BlueprintPayload {
+  title?: string;
+  theme?: string;
+  chapters?: Record<string, unknown>;
+  volume_cliffhanger?: string;
+}
+
+function parseBlueprint(content: string): BlueprintPayload | null {
+  return extractJson<BlueprintPayload>(content);
+}
+
+/** 逐章检查覆盖：缺章返回 missing，不再用占位任务补齐真实模型的输出。 */
+function coverBlueprint(raw: Record<string, unknown> | undefined, start: number, count: number) {
+  const plan: Record<string, string> = {};
+  const missing: number[] = [];
+  for (let index = start; index < start + count; index += 1) {
+    const value = raw?.[String(index)];
+    if (typeof value === 'string' && value.trim()) plan[String(index)] = value.trim();
+    else missing.push(index);
+  }
+  return { plan, missing };
+}
+
+function persistVolume(input: {
+  existing?: VolumeRow;
+  book: BookRow;
+  volumeIndex: number;
+  title: string;
+  theme: string;
+  cliffhanger: string;
+  plan: Record<string, string>;
+  source: string;
+}): VolumeRow {
+  const planJson = JSON.stringify(input.plan);
+  if (input.existing) {
+    exec(
+      `UPDATE volumes SET title = ?, theme = ?, cliffhanger = ?, chapter_plan = ?,
+              blueprint_source = ?, blueprint_error = NULL WHERE id = ?`,
+      input.title, input.theme, input.cliffhanger, planJson, input.source, input.existing.id,
+    );
+    return {
+      ...input.existing,
+      title: input.title, theme: input.theme, cliffhanger: input.cliffhanger,
+      chapter_plan: planJson, blueprint_source: input.source, blueprint_error: null,
+    };
+  }
+
+  const id = uid();
+  try {
+    exec(
+      `INSERT INTO volumes (id, book_id, volume_index, title, theme, cliffhanger, chapter_plan, status, blueprint_source)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'planned', ?)`,
+      id, input.book.id, input.volumeIndex, input.title, input.theme, input.cliffhanger, planJson, input.source,
+    );
+  } catch (error) {
+    // 多实例/极端竞态：另一个任务已经写入同卷，直接读取已有行，而不是把任务炸成 running。
+    if (!String((error as Error).message).includes('UNIQUE constraint failed: volumes')) throw error;
+    const raced = one<VolumeRow>('SELECT * FROM volumes WHERE book_id = ? AND volume_index = ?', input.book.id, input.volumeIndex);
+    if (raced) return raced;
+    throw error;
+  }
+  return one<VolumeRow>('SELECT * FROM volumes WHERE id = ?', id) as VolumeRow;
+}
+
 /** 取卷定义；并发任务共享同一次蓝图生成，避免同卷双写。 */
-export function ensureVolume(userId: string, book: BookRow, volumeIndex: number): Promise<VolumeRow> {
+export function ensureVolume(userId: string, book: BookRow, volumeIndex: number, jobId?: string): Promise<VolumeRow> {
   const key = `${book.id}:${volumeIndex}`;
   const inflight = volumeInflight.get(key);
   if (inflight) return inflight;
 
-  const pending = buildVolume(userId, book, volumeIndex).finally(() => {
+  const pending = buildVolume(userId, book, volumeIndex, { jobId }).finally(() => {
     if (volumeInflight.get(key) === pending) volumeInflight.delete(key);
   });
   volumeInflight.set(key, pending);
   return pending;
 }
 
-/** 若 chapter_plan 缺失或为占位，则现场生成蓝图并写回（对应旧流程 :97-160）。 */
-async function buildVolume(userId: string, book: BookRow, volumeIndex: number): Promise<VolumeRow> {
+/**
+ * 生成卷蓝图。
+ * - 真实模型：必须返回覆盖全部章号的合法 JSON，否则抛 BlueprintError；
+ * - 演示模式（未绑定 Key）：允许 mock 占位，并标记 blueprint_source=demo；
+ * - force=true 时忽略已有计划，用于「重新生成蓝图」。
+ */
+async function buildVolume(
+  userId: string,
+  book: BookRow,
+  volumeIndex: number,
+  options: { jobId?: string; force?: boolean } = {},
+): Promise<VolumeRow> {
   const existing = one<VolumeRow>('SELECT * FROM volumes WHERE book_id = ? AND volume_index = ?', book.id, volumeIndex);
   const volumes = parseJson<{ volumes?: Array<Record<string, unknown>> }>(book.volumes_json, {});
   const meta = (volumes.volumes ?? []).find((v) => Number(v.volume_index) === volumeIndex) ?? {};
   const planKeys = Object.keys((meta.chapter_plan as Record<string, unknown>) ?? {});
 
-  if (existing && planKeys.length > 0 && existing.chapter_plan !== '{}') return existing;
+  if (!options.force && existing && planKeys.length > 0 && existing.chapter_plan !== '{}') return existing;
 
   const start = (volumeIndex - 1) * book.volume_size + 1;
   const count = Math.min(book.volume_size, book.total_chapters - start + 1);
@@ -123,50 +238,105 @@ async function buildVolume(userId: string, book: BookRow, volumeIndex: number): 
     overrides: promptOverrides(),
   });
 
-  const result = await callLlm({
+  const call = (extra: string) => callLlm({
     userId,
     apiKey: apiKeyFor(userId),
-    prompt,
+    prompt: extra ? `${prompt}\n\n${extra}` : prompt,
     json: true,
     temperature: 0.4,
-    // 每卷 20/25 章时需要更多输出预算，旧的 2200 会把蓝图截断成空计划
-    maxTokens: 4000,
+    maxTokens: LLM_BUDGETS.blueprint,
+    timeoutMs: 180_000,
+    jobId: options.jobId,
     mock: () => JSON.stringify(mockBlueprint(volumeIndex, start, count)),
   });
 
-  const parsed = extractJson<{ title?: string; theme?: string; chapters?: Record<string, string>; volume_cliffhanger?: string }>(result.content);
-  const fallback = mockBlueprint(volumeIndex, start, count);
-  const rawPlan = parsed?.chapters ?? {};
-  // 模型偶尔漏章或返回空串：逐章兜底，避免整卷蓝图变成空数组
-  const chapterPlan: Record<string, string> = {};
-  for (let index = start; index < start + count; index += 1) {
-    const value = rawPlan[String(index)];
-    chapterPlan[String(index)] = typeof value === 'string' && value.trim()
-      ? value.trim()
-      : fallback.chapters[String(index)] ?? '按主线推进，制造新的阻力与代价';
-  }
-  const title = parsed?.title ?? `第${volumeIndex}卷`;
-  const theme = parsed?.theme ?? '';
+  const persist = (payload: BlueprintPayload | null, plan: Record<string, string>, source: string) => persistVolume({
+    existing,
+    book,
+    volumeIndex,
+    title: payload?.title?.trim() || `第${volumeIndex}卷`,
+    theme: payload?.theme?.trim() ?? '',
+    cliffhanger: payload?.volume_cliffhanger?.trim() ?? '',
+    plan,
+    source,
+  });
 
-  if (existing) {
-    exec('UPDATE volumes SET title = ?, theme = ?, chapter_plan = ? WHERE id = ?', title, theme, JSON.stringify(chapterPlan), existing.id);
-    return { ...existing, title, theme, chapter_plan: JSON.stringify(chapterPlan) };
-  }
-
-  const id = uid();
   try {
-    exec(
-      'INSERT INTO volumes (id, book_id, volume_index, title, theme, cliffhanger, chapter_plan, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-      id, book.id, volumeIndex, title, theme, parsed?.volume_cliffhanger ?? '', JSON.stringify(chapterPlan), 'planned',
-    );
+    const first = await call('');
+    if (first.mock) {
+      const demo = mockBlueprint(volumeIndex, start, count);
+      const covered = coverBlueprint(demo.chapters, start, count);
+      return persist(
+        { title: demo.title, theme: demo.theme, chapters: demo.chapters, volume_cliffhanger: demo.volume_cliffhanger },
+        covered.plan,
+        'demo',
+      );
+    }
+
+    let payload = parseBlueprint(first.content);
+    if (!payload) {
+      // 非法 JSON：带格式约束重试一次（不把半截/夹带解释的内容当成功）
+      const retry = await call('【格式】只输出一个合法 JSON 对象；不要 Markdown 代码块，不要任何解释。');
+      payload = retry.mock ? null : parseBlueprint(retry.content);
+    }
+    if (!payload) {
+      throw new BlueprintError('blueprint_failed', '卷蓝图 JSON 解析失败（输出可能被截断），请重试或更换模型');
+    }
+
+    let covered = coverBlueprint(payload.chapters, start, count);
+    if (covered.missing.length) {
+      // 缺章：一次带缺失清单的重试；仍缺则显式失败，绝不写占位任务
+      const retry = await call(
+        `【必须补齐】上次缺少第 ${covered.missing.join('、')} 章。本次必须输出第 ${start}-${start + count - 1} 章的全部条目，一章都不能省略。`,
+      );
+      const retryPayload = retry.mock ? null : parseBlueprint(retry.content);
+      if (!retryPayload) {
+        throw new BlueprintError('blueprint_incomplete', `卷蓝图缺少第 ${covered.missing.join('、')} 章（重试后仍不完整）`);
+      }
+      payload = retryPayload;
+      covered = coverBlueprint(payload.chapters, start, count);
+      if (covered.missing.length) {
+        throw new BlueprintError('blueprint_incomplete', `卷蓝图缺少第 ${covered.missing.join('、')} 章（重试后仍不完整）`);
+      }
+    }
+
+    return persist(payload, covered.plan, 'llm');
   } catch (error) {
-    // 多实例/极端竞态：另一个任务已经写入同卷，直接读取已有行，而不是把任务炸成 running。
-    if (!String((error as Error).message).includes('UNIQUE constraint failed: volumes')) throw error;
-    const raced = one<VolumeRow>('SELECT * FROM volumes WHERE book_id = ? AND volume_index = ?', book.id, volumeIndex);
-    if (raced) return raced;
+    // 保留旧计划，只记录失败原因，避免一次失败把可用蓝图清空
+    if (existing) {
+      exec(
+        'UPDATE volumes SET blueprint_error = ? WHERE id = ?',
+        String((error as Error).message).slice(0, 500), existing.id,
+      );
+    }
     throw error;
   }
-  return one<VolumeRow>('SELECT * FROM volumes WHERE id = ?', id) as VolumeRow;
+}
+
+export interface VolumeBlueprintView {
+  volumeIndex: number;
+  title: string;
+  theme: string;
+  cliffhanger: string;
+  chapterPlan: Record<string, string>;
+  blueprintSource: string;
+}
+
+/** 编辑器「重新生成蓝图」入口：强制重跑；失败时旧计划保留，blueprint_error 记录原因。 */
+export async function regenerateVolumeBlueprint(
+  userId: string, bookId: string, volumeIndex: number,
+): Promise<VolumeBlueprintView> {
+  const book = one<BookRow>('SELECT * FROM books WHERE id = ? AND user_id = ?', bookId, userId);
+  if (!book) throw new BlueprintError('blueprint_failed', '书籍不存在');
+  const volume = await buildVolume(userId, book, volumeIndex, { force: true });
+  return {
+    volumeIndex: volume.volume_index,
+    title: volume.title,
+    theme: volume.theme,
+    cliffhanger: volume.cliffhanger,
+    chapterPlan: parseJson<Record<string, string>>(volume.chapter_plan, {}),
+    blueprintSource: volume.blueprint_source,
+  };
 }
 
 /**
@@ -251,6 +421,10 @@ export function enqueueChapter(
 }
 
 export function updateJob(id: string, patch: Record<string, string | number>): void {
+  const current = one<{ status: string }>('SELECT status FROM jobs WHERE id = ?', id)?.status;
+  if (!current) return;
+  // 已进入终态的任务不再接受进度/结果写入，避免取消后被后续代码覆盖
+  if (current === 'succeeded' || current === 'failed' || current === 'cancelled') return;
   const keys = Object.keys(patch);
   const sets = keys.map((key) => `${key} = ?`).join(', ');
   exec(`UPDATE jobs SET ${sets}, updated_at = ? WHERE id = ?`, ...keys.map((k) => patch[k]), now(), id);
@@ -262,13 +436,17 @@ interface JobFailure {
   chapterIndex: number | null;
   message: string;
   at: string;
+  /** 机器可读失败分类，前端据此给可操作提示 */
+  code?: string | null;
 }
 
 /** 失败原因落库：jobs.failed 只是计数，排障需要知道是哪一章、为什么失败。 */
-function appendJobFailure(jobId: string, chapterIndex: number | null, message: string): void {
+function appendJobFailure(
+  jobId: string, chapterIndex: number | null, message: string, code: string | null = null,
+): void {
   const row = one<{ failures: string | null }>('SELECT failures FROM jobs WHERE id = ?', jobId);
   const list = parseJson<JobFailure[]>(row?.failures, []);
-  list.push({ chapterIndex, message: message.slice(0, 300), at: now() });
+  list.push({ chapterIndex, message: message.slice(0, 300), at: now(), code });
   exec('UPDATE jobs SET failures = ?, updated_at = ? WHERE id = ?', JSON.stringify(list.slice(-20)), now(), jobId);
 }
 
@@ -279,14 +457,53 @@ function appendJobFailure(jobId: string, chapterIndex: number | null, message: s
 export function failJob(
   id: string, message: string, chapterIndex: number | null = null, errorCode: string | null = null,
 ): void {
-  appendJobFailure(id, chapterIndex, message);
+  const current = one<{ status: string }>('SELECT status FROM jobs WHERE id = ?', id)?.status;
+  // 已取消/已结束的任务不能被迟到的异常改写成 failed
+  if (current !== 'queued' && current !== 'running') return;
+  appendJobFailure(id, chapterIndex, message, errorCode);
   // 失败即释放额度：reserved 记录不参与后续配额统计
   markJobLogs(id, 'failed');
   exec('UPDATE jobs SET error_code = ? WHERE id = ?', errorCode, id);
   updateJob(id, { status: 'failed', error: message, stage: '失败' });
 }
 
+/**
+ * 取消任务（P3）：
+ *   - 排队中：移出队列，立即 cancelled，释放全部 reserved 额度；
+ *   - 运行中：中断在飞请求，立即 cancelled；runner 检测到取消后退出，不再写终态。
+ */
+export type CancelOutcome = 'not_found' | 'finished' | 'pending' | 'running';
+
+export function cancelJob(jobId: string, userId: string): CancelOutcome {
+  const job = one<{ status: string }>(
+    'SELECT status FROM jobs WHERE id = ? AND user_id = ?', jobId, userId,
+  );
+  if (!job) return 'not_found';
+  if (job.status !== 'queued' && job.status !== 'running') return 'finished';
+
+  markCancelled(jobId);
+  const removed = removePending(jobId);
+  // 释放剩余额度；已完成章节的 done 不受影响
+  markJobLogs(jobId, 'failed');
+  exec(
+    `UPDATE jobs SET status = 'cancelled', stage = ?, error_code = 'cancelled', error = ?, updated_at = ?
+      WHERE id = ?`,
+    removed ? '已取消' : '正在停止', removed ? '用户取消' : '用户取消，正在停止在飞请求', now(), jobId,
+  );
+  const row = one<Record<string, unknown>>('SELECT * FROM jobs WHERE id = ?', jobId);
+  if (row) jobEvents.emit(`job:${jobId}`, row);
+  // 排队任务不会经过 runner 的 finally，这里直接清理信号
+  if (removed) clearJob(jobId);
+  logger.info('job_cancelled', { jobId, removed });
+  return removed ? 'pending' : 'running';
+}
+
 function errorCodeFor(error: unknown): string {
+  // 蓝图/结构化错误自带语义化 code，优先透传
+  const custom = (error as { code?: string })?.code;
+  if (custom === 'blueprint_failed' || custom === 'blueprint_incomplete' || custom === 'llm_cancelled') {
+    return custom;
+  }
   const code = classifyLlmError(error);
   // 唯一约束/代码异常不应展示成“模型未知错误”；前端按可重试的内部错误处理。
   return code === 'llm_unknown' ? 'job_internal' : code;
@@ -303,6 +520,11 @@ async function runJobSafely(
   try {
     await task();
   } catch (error) {
+    // 取消是预期路径：不写失败明细、不释放第二次额度
+    if (isCancelled(jobId)) {
+      logger.info('job_cancelled_runner', { jobId });
+      return;
+    }
     const status = one<{ status: string }>('SELECT status FROM jobs WHERE id = ?', jobId)?.status;
     const message = (error as Error)?.message?.slice(0, 300) || '任务执行失败';
     // 已经 succeeded 的任务不能因为收尾通知/邮件失败被反向改成 failed
@@ -328,7 +550,8 @@ async function runVolumeJob(jobId: string, chapterIndexes: number[]): Promise<vo
   }
 
   updateJob(jobId, { status: 'running', total: chapterIndexes.length, stage: '准备卷蓝图' });
-  const volume = await ensureVolume(job.user_id, book, job.volume_index);
+  const volume = await ensureVolume(job.user_id, book, job.volume_index, jobId);
+  if (isCancelled(jobId)) return;
   const plan = parseJson<Record<string, string>>(volume.chapter_plan, {});
 
   if (!chapterIndexes.length) {
@@ -340,14 +563,20 @@ async function runVolumeJob(jobId: string, chapterIndexes: number[]): Promise<vo
   let completed = 0;
   let failed = 0;
   let moderationBlocked = false;
+  const failureCodes = new Set<string>();
   for (const chapterIndex of chapterIndexes) {
+    if (isCancelled(jobId)) return;
     updateJob(jobId, { stage: `第 ${chapterIndex} 章 · 生成正文` });
     let saved = false;
     let failure = '';
+    let failureCode: string | null = null;
     try {
       saved = await generateChapter(job.user_id, book, volume, chapterIndex, plan[String(chapterIndex)] ?? '', jobId);
     } catch (error) {
+      // 取消导致的中断不是章节失败
+      if (isCancelled(jobId)) return;
       failure = (error as Error).message.slice(0, 300);
+      failureCode = (error as { code?: string }).code ?? classifyLlmError(error);
       if (isModerationBlocked(error)) moderationBlocked = true;
       logger.error('chapter_failed', { bookId: book.id, chapterIndex, message: failure.slice(0, 160) });
     }
@@ -356,8 +585,9 @@ async function runVolumeJob(jobId: string, chapterIndexes: number[]): Promise<vo
       markChapterLog(jobId, chapterIndex, 'done');
     } else {
       failed += 1;
+      if (failureCode) failureCodes.add(failureCode);
       markChapterLog(jobId, chapterIndex, 'failed');
-      appendJobFailure(jobId, chapterIndex, failure || '章节未能落库（可能已被其他任务写入）');
+      appendJobFailure(jobId, chapterIndex, failure || '章节未能落库（可能已被其他任务写入）', failureCode);
     }
     updateJob(jobId, {
       completed,
@@ -367,16 +597,20 @@ async function runVolumeJob(jobId: string, chapterIndexes: number[]): Promise<vo
   }
 
   // 整卷都因审核被阻断时，任务按失败收口，前端据此提示修改设定而不是重试
+  if (isCancelled(jobId)) return;
   if (failed > 0 && failed === completed && moderationBlocked) {
     failJob(jobId, '内容未通过审核，已停止本卷生成，请修改设定或蓝图后重试', null, 'moderation_blocked');
     return;
   }
 
+  if (isCancelled(jobId)) return;
   markJobLogs(jobId, 'done');
+  const dominantCode = failureCodes.size === 1 ? [...failureCodes][0] : null;
+  const failureHint = dominantCode ? `（${FAILURE_LABEL[dominantCode] ?? dominantCode}）` : '';
   updateJob(jobId, {
     status: 'succeeded',
     stage: '完成',
-    message: failed ? `本卷完成：${completed} 章，失败 ${failed} 章` : `本卷完成：${completed} 章`,
+    message: failed ? `本卷完成：${completed} 章，失败 ${failed} 章${failureHint}` : `本卷完成：${completed} 章`,
   });
 
   // 整卷写完后压缩出卷级概要，供后续卷做长程记忆（跨卷防重演）。
@@ -384,6 +618,7 @@ async function runVolumeJob(jobId: string, chapterIndexes: number[]): Promise<vo
   if (failed < completed) {
     await compressVolume(job.user_id, book.id, book.title, job.volume_index).catch(() => false);
   }
+  if (isCancelled(jobId)) return;
   exec(
     'INSERT INTO notifications (id, user_id, kind, title, body, link, read, created_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?)',
     uid(), job.user_id, 'job', '本卷生成完成', `《${book.title}》第${job.volume_index}卷，共 ${completed} 章`,
@@ -414,7 +649,9 @@ async function runChapterJob(jobId: string, kind: 'new' | 'regen'): Promise<void
     status: 'running',
     stage: `第 ${job.chapter_index} 章 · ${kind === 'new' ? '生成正文' : '准备重生成'}`,
   });
-  const volume = await ensureVolume(job.user_id, book, job.volume_index);
+  if (isCancelled(jobId)) return;
+  const volume = await ensureVolume(job.user_id, book, job.volume_index, jobId);
+  if (isCancelled(jobId)) return;
   const plan = parseJson<Record<string, string>>(volume.chapter_plan, {});
   const chapterTask = plan[String(job.chapter_index)] ?? '';
 
@@ -425,6 +662,7 @@ async function runChapterJob(jobId: string, kind: 'new' | 'regen'): Promise<void
     await regenerateChapter(job.user_id, book, volume, job.chapter_index, chapterTask, jobId);
   }
 
+  if (isCancelled(jobId)) return;
   markChapterLog(jobId, job.chapter_index, 'done');
   updateJob(jobId, {
     status: 'succeeded', completed: 1, stage: '完成',
@@ -567,7 +805,7 @@ async function produceChapter(
   // 演示模式的人名取自这本书的 canon：正文必须与设定卡一致（作者改过名字也要跟着变）
   const demoCast = castFromCanon(canon, book.topic);
   const mainResult = await callLlm({
-    userId, apiKey: key, prompt, temperature: 0.7, maxTokens: 8192, jobId, chapterIndex,
+    userId, apiKey: key, prompt, temperature: 0.7, maxTokens: LLM_BUDGETS.chapter, jobId, chapterIndex,
     mock: () => { usedMock[0] = true; return composeChapter(chapterIndex, demoCast); },
   });
 
@@ -580,7 +818,7 @@ async function produceChapter(
   for (let round = 0; round <= 2; round += 1) {
     rounds = round + 1;
     const review = await callLlm({
-      userId, apiKey: key, temperature: 0.3, maxTokens: 5000, json: true, jobId, chapterIndex,
+      userId, apiKey: key, temperature: 0.3, maxTokens: LLM_BUDGETS.review, json: true, jobId, chapterIndex,
       prompt: buildReviewPrompt({
         chapterIndex, chapterTitle: '', content: text, wordCount: qc.wordCount,
         chapterTask, volumeTheme: volume.theme,
@@ -600,7 +838,7 @@ async function produceChapter(
 
     updateJob(jobId, { stage: `第 ${chapterIndex} 章 · 重写 ${round + 1}` });
     const rewrite = await callLlm({
-      userId, apiKey: key, temperature: 0.7, maxTokens: 8192, jobId, chapterIndex,
+      userId, apiKey: key, temperature: 0.7, maxTokens: LLM_BUDGETS.rewrite, jobId, chapterIndex,
       prompt: buildRewritePrompt({
         chapterIndex, previousText: text, qcBlock: buildQcBlock(qc), p0Block: buildP0Block(report),
         reviewIssues: formatIssues(report, qc), outlineText, redlineText: redlineFor(canon), targetWords,
@@ -615,7 +853,7 @@ async function produceChapter(
   await assertContentAllowed({ text, scene: 'chapter_output', userId, jobId });
 
   const summaryResult = await callLlm({
-    userId, apiKey: key, temperature: 0.3, maxTokens: 800, jobId, chapterIndex,
+    userId, apiKey: key, temperature: 0.3, maxTokens: LLM_BUDGETS.summary, jobId, chapterIndex,
     prompt: buildSummaryPrompt(text, promptOverrides()),
     mock: () => mockSummary(text, chapterIndex, demoCast),
   });

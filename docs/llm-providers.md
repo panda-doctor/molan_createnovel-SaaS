@@ -98,3 +98,12 @@ model    TEXT
 - `llm.integration.test.ts`：`callLlm` 使用所选厂商与模型，`llm_calls.model` 正确。
 - 后端全量 63 文件 / 475 用例通过；Web `tsc` + `vite build` 通过。
 - **真实 API 验证**：2026-11-06 用户侧使用真实 Key 验证通过（厂商/模型发现与测试连接）。自动化测试仍使用 mock 上游，避免 CI 依赖外部网络与真实 Key。
+
+## 10. 输出预算、截断与取消（2026-11-17）
+
+- **预算**：集中在 `apps/api/src/llm-budgets.ts`；实际请求 `max_tokens = min(调用点预算, provider.maxOutputTokens, LLM_MAX_OUTPUT_TOKENS)`。
+- **错误语义**：`finish_reason=length` 且内容为空 → `llm_budget`；有内容 → `llm_truncated`；`content_filter` → `llm_blocked`；401/403 → `llm_auth`（不重试）。
+- **重试**：预算/截断放大 1.5 倍重试一次；厂商拒绝更大的 `max_tokens` 时回落原预算；空输出只重试一次；5xx/超时/限流最多 3 次。
+- **可观测**：`llm_calls` 记录 `finish_reason`、`error_code`、`attempts`、`reasoning_chars`，能区分“预算不足”和“模型异常”。
+- **卷蓝图**：真实模型必须覆盖本卷全部章号；失败返回 `blueprint_failed/blueprint_incomplete`，**不写占位任务**；设置页/书籍页可点「重新生成蓝图」。
+- **取消**：书籍页或工作台「停止生成」会调用 `POST /api/jobs/:id/cancel`，中断在飞请求并释放未用额度；已完成章节保留。

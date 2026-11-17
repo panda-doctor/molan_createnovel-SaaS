@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, BarChart3, ChevronRight, Download, Loader2, Pencil, RefreshCw, Sparkles, Trash2, Users } from 'lucide-react';
+import { ArrowLeft, BarChart3, ChevronRight, Download, Loader2, Pencil, RefreshCw, Sparkles, Square, Trash2, Users } from 'lucide-react';
 import { ApiError, api, downloadBookExport } from '../lib/api';
 import type { BookDetail, BookUsage, Canon, ChapterItem } from '../lib/types';
 import { PLATFORM_LABEL, cn, formatMoney, formatNumber, formatWords, percent, statusMeta, timeAgo } from '../lib/format';
 import { stylePresetLabel } from '../lib/stylePresets';
 import { useAuth } from '../hooks/useAuth';
 import { Modal } from '../components/ui/Modal';
+import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { PageError, PageLoading } from '../components/ui/PageState';
 import { CanonPreview } from '../components/book/CanonPreview';
 import { CastEditor } from '../components/book/CastEditor';
@@ -15,6 +16,26 @@ import { UpgradeDialog } from '../components/billing/UpgradeDialog';
 import { ProgressRing } from '../components/ui/ProgressRing';
 import { StatusChip } from '../components/ui/StatusChip';
 import { useJobStream } from '../hooks/useJobStream';
+
+/** 蓝图来源徽标：让作者一眼看出是 AI 生成、演示、手动还是旧的占位任务 */
+const BLUEPRINT_META: Record<string, { label: string; chip: string }> = {
+  llm: { label: 'AI 蓝图', chip: 'border-teal-600/25 bg-teal-600/10 text-teal-700' },
+  demo: { label: '演示蓝图', chip: 'border-clay/25 bg-clay/10 text-clay' },
+  manual: { label: '手动蓝图', chip: 'border-ink/12 bg-paper text-ink-soft' },
+  fallback: { label: '占位蓝图', chip: 'border-brick/25 bg-brick/10 text-brick' },
+  unknown: { label: '蓝图未标记', chip: 'border-ink/12 bg-paper text-ink-faint' },
+};
+
+/** 失败码 → 可操作提示（比原始上游报文更适合给作者看） */
+const FAILURE_HINTS: Record<string, string> = {
+  llm_auth: 'API Key 无效或已过期：请到设置页重新绑定后再试。',
+  llm_budget: '模型输出预算耗尽（思考内容占满或输出过长）：建议换用非思考型模型，或调高 LLM_MAX_OUTPUT_TOKENS。',
+  llm_truncated: '模型输出被截断：建议换模型或提高输出上限后重试。',
+  llm_blocked: '内容被模型安全策略拦截：请调整章节任务后重试。',
+  llm_empty: '模型没有返回内容：可直接重试；若持续出现请更换模型。',
+  blueprint_failed: '卷蓝图生成失败：可点「重新生成蓝图」重试，不必逐章手填。',
+  blueprint_incomplete: '卷蓝图缺少章节：可点「重新生成蓝图」重试。',
+};
 
 function loadErrorMessage(caught: unknown): string {
   if (caught instanceof ApiError) {
@@ -61,6 +82,10 @@ export default function BookDetailPage() {
   const [exportNotice, setExportNotice] = useState('');
   const [openVolumes, setOpenVolumes] = useState<Set<number>>(new Set());
   const [usage, setUsage] = useState<BookUsage | null>(null);
+  const [blueprintBusy, setBlueprintBusy] = useState<number | null>(null);
+  const [blueprintError, setBlueprintError] = useState('');
+  const [stopOpen, setStopOpen] = useState(false);
+  const [stopBusy, setStopBusy] = useState(false);
   const job = useJobStream(jobId);
   const chapterJob = useJobStream(chapterJobId);
 
@@ -355,6 +380,39 @@ export default function BookDetailPage() {
     }
   };
 
+  /** 用当前设定卡重新生成整卷的章节分工（仅本卷尚无章节时可用）。 */
+  const regenerateBlueprint = async (volumeIndex: number) => {
+    if (!book || blueprintBusy) return;
+    setBlueprintBusy(volumeIndex);
+    setBlueprintError('');
+    try {
+      await api.regenerateBlueprint(book.id, volumeIndex);
+      await load();
+    } catch (caught) {
+      setBlueprintError(caught instanceof Error ? caught.message : '蓝图生成失败，请稍后重试');
+    } finally {
+      setBlueprintBusy(null);
+    }
+  };
+
+  /** 停止当前生成：已生成章节保留，未开始的章节释放额度。 */
+  const stopGeneration = async () => {
+    const targetJobId = job?.id ?? jobId;
+    if (!targetJobId) {
+      setStopOpen(false);
+      return;
+    }
+    setStopBusy(true);
+    try {
+      await api.cancelJob(targetJobId);
+      setStopOpen(false);
+    } catch (caught) {
+      setActionError(caught instanceof Error ? caught.message : '取消失败，请稍后重试');
+    } finally {
+      setStopBusy(false);
+    }
+  };
+
   if (!book) {
     if (loading) return <PageLoading label="正在打开书籍" />;
     return (
@@ -436,34 +494,42 @@ export default function BookDetailPage() {
           >
             {exporting === 'docx' ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />} DOCX
           </button>
-          <div className="flex items-center gap-1 rounded-xl border border-ink/12 bg-white/70 p-1">
-            {isTrial ? null : (
-              <select
-                className="h-7 rounded-lg bg-transparent px-2 text-[12.5px] outline-hidden"
-                value={volume}
-                onChange={(event) => setVolume(Number(event.target.value))}
-              >
-                {Array.from({ length: totalVolumes }, (_, index) => (
-                  <option key={index} value={index + 1}>第 {index + 1} 卷</option>
-                ))}
-              </select>
-            )}
+          {jobRunning ? (
             <button
-              onClick={() => void start()}
-              disabled={generateDisabled}
-              title={quota.trialExpired
-                ? '试用已结束，仍可阅读、改稿与导出'
-                : jobRunning
-                  ? '当前已有生成任务，完成后再试'
+              onClick={() => setStopOpen(true)}
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-brick/25 bg-brick/[0.06] px-3 text-[13px] text-brick transition hover:bg-brick/10"
+              title="停止当前生成，已生成的章节会保留"
+            >
+              <Square size={13} /> 停止生成
+            </button>
+          ) : (
+            <div className="flex items-center gap-1 rounded-xl border border-ink/12 bg-white/70 p-1">
+              {isTrial ? null : (
+                <select
+                  className="h-7 rounded-lg bg-transparent px-2 text-[12.5px] outline-hidden"
+                  value={volume}
+                  onChange={(event) => setVolume(Number(event.target.value))}
+                >
+                  {Array.from({ length: totalVolumes }, (_, index) => (
+                    <option key={index} value={index + 1}>第 {index + 1} 卷</option>
+                  ))}
+                </select>
+              )}
+              <button
+                onClick={() => void start()}
+                disabled={generateDisabled}
+                title={quota.trialExpired
+                  ? '试用已结束，仍可阅读、改稿与导出'
                   : !quota.canGenerate
                     ? '今日生成额度已用完，或当前方案不允许继续生成'
                     : '按当前卷生成正文'}
-              className="inline-flex h-7 items-center gap-1.5 rounded-lg bg-teal-600 px-2.5 text-[12.5px] font-medium text-white transition hover:bg-teal-500 disabled:opacity-50"
-            >
-              {jobRunning ? <Loader2 size={13} className="animate-spin" /> : <Sparkles size={13} />}
-              {generateLabel}
-            </button>
-          </div>
+                className="inline-flex h-7 items-center gap-1.5 rounded-lg bg-teal-600 px-2.5 text-[12.5px] font-medium text-white transition hover:bg-teal-500 disabled:opacity-50"
+              >
+                <Sparkles size={13} />
+                {generateLabel}
+              </button>
+            </div>
+          )}
         </div>
       </header>
 
@@ -475,6 +541,11 @@ export default function BookDetailPage() {
       ) : null}
       {actionError ? (
         <p className="mt-4 rounded-xl border border-brick/20 bg-brick/5 px-4 py-2 text-[12.5px] text-brick">{actionError}</p>
+      ) : null}
+      {blueprintError ? (
+        <p className="mt-4 rounded-xl border border-brick/20 bg-brick/5 px-4 py-2 text-[12.5px] text-brick">
+          蓝图生成失败：{blueprintError}
+        </p>
       ) : null}
 
       {quota.trialExpired ? (
@@ -516,6 +587,11 @@ export default function BookDetailPage() {
                 />
               </div>
               {job.error ? <p className="mt-2 text-[11.5px] text-brick">{job.error}</p> : null}
+              {job.failures?.length && FAILURE_HINTS[job.failures[0].code ?? ''] ? (
+                <p className="mt-2 rounded-lg border border-clay/20 bg-clay/[0.06] px-3 py-2 text-[11.5px] leading-relaxed text-clay">
+                  {FAILURE_HINTS[job.failures[0].code ?? '']}
+                </p>
+              ) : null}
               {job.failures?.length ? (
                 <div className="mt-2 max-h-28 space-y-1 overflow-auto border-t border-ink/8 pt-2">
                   {job.failures.slice().reverse().map((failure, index) => (
@@ -548,12 +624,37 @@ export default function BookDetailPage() {
                     {volumeIndex}
                   </span>
                   <div className="min-w-0 flex-1">
-                    <p className="text-[13.5px] font-medium">第 {volumeIndex} 卷</p>
+                    <div className="flex items-center gap-2">
+                      <p className="text-[13.5px] font-medium">第 {volumeIndex} 卷</p>
+                      {volumeMeta ? (
+                        <span className={cn(
+                          'chip border text-[10px]',
+                          (BLUEPRINT_META[volumeMeta.blueprintSource ?? 'unknown'] ?? BLUEPRINT_META.unknown).chip,
+                        )}
+                        >
+                          {(BLUEPRINT_META[volumeMeta.blueprintSource ?? 'unknown'] ?? BLUEPRINT_META.unknown).label}
+                        </span>
+                      ) : null}
+                    </div>
                     <p className="mt-0.5 text-[11.5px] text-ink-faint">
                       {generated} / {book.volumeSize} 章已生成
                       {generated === book.volumeSize ? ' · 本卷已完成' : ''}
                     </p>
                   </div>
+                  {volumeMeta && generated === 0
+                    && ['fallback', 'demo', 'unknown'].includes(volumeMeta.blueprintSource ?? 'unknown') ? (
+                      <button
+                        className="inline-flex h-7 items-center gap-1 rounded-lg border border-clay/30 bg-clay/[0.06] px-2.5 text-[12px] text-clay transition hover:bg-clay/10 disabled:opacity-40"
+                        disabled={Boolean(blueprintBusy) || generateDisabled}
+                        onClick={() => void regenerateBlueprint(volumeIndex)}
+                        title="用当前设定卡重新生成这一卷的章节分工"
+                      >
+                        {blueprintBusy === volumeIndex
+                          ? <Loader2 size={12} className="animate-spin" />
+                          : <RefreshCw size={12} />}
+                        重新生成蓝图
+                      </button>
+                    ) : null}
                   <button
                     className="inline-flex h-7 items-center gap-1 rounded-lg border border-ink/12 bg-white/70 px-2.5 text-[12px] text-ink-soft transition hover:border-teal-500/40"
                     onClick={() => openVolumeEditor(volumeIndex)}
@@ -577,9 +678,16 @@ export default function BookDetailPage() {
                     {generated} / {book.volumeSize} 章已生成，点击卷头展开
                   </p>
                 ) : chapters.length === 0 ? (
-                  <p className="px-5 py-6 text-[12.5px] text-ink-faint">
-                    尚未生成。可以先「创建蓝图」补章节分工；直接触发生成时也会自动补齐 {book.volumeSize} 章。
-                  </p>
+                  <div className="px-5 py-6">
+                    {volumeMeta?.blueprintError ? (
+                      <p className="mb-2 rounded-lg border border-brick/20 bg-brick/5 px-3 py-2 text-[12px] text-brick">
+                        上次蓝图生成失败：{volumeMeta.blueprintError}
+                      </p>
+                    ) : null}
+                    <p className="text-[12.5px] text-ink-faint">
+                      尚未生成。直接「生成本卷」会先生成蓝图再写正文；蓝图失败可点「重新生成蓝图」，不必逐章手填。
+                    </p>
+                  </div>
                 ) : (
                   <ul className="divide-y divide-ink/6">
                     {chapters.map((chapter) => (
@@ -860,7 +968,7 @@ export default function BookDetailPage() {
         open={Boolean(volumeEdit)}
         onClose={() => setVolumeEdit(null)}
         title={volumeEdit ? `第 ${volumeEdit.index} 卷 · 编辑蓝图` : '编辑蓝图'}
-        subtitle="改了标题与分工后，重新生成本卷即可生效"
+        subtitle="蓝图由 AI 生成，可在此调整；生成失败时点「重新生成蓝图」，不必逐章手填"
         width="max-w-3xl"
       >
         {volumeEdit ? (
@@ -1037,6 +1145,17 @@ export default function BookDetailPage() {
           </div>
         </div>
       </Modal>
+
+      <ConfirmDialog
+        open={stopOpen}
+        title="停止生成"
+        description="已生成的章节会保留；尚未开始的章节会释放今日额度。停止后可以随时重新触发。"
+        confirmLabel="停止生成"
+        tone="danger"
+        busy={stopBusy}
+        onConfirm={() => void stopGeneration()}
+        onClose={() => setStopOpen(false)}
+      />
 
       <UpgradeDialog
         open={upgradeOpen}

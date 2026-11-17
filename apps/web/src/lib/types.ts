@@ -219,6 +219,10 @@ export interface VolumeItem {
   /** 逐章任务，键为章号；后端 GET /books/:id 返回明细供蓝图编辑 */
   chapterPlan?: Record<string, string>;
   status: string;
+  /** 蓝图来源：llm | demo | manual | fallback | unknown */
+  blueprintSource?: string;
+  /** 最近一次蓝图生成失败原因（旧计划仍保留） */
+  blueprintError?: string | null;
 }
 
 export interface ChapterItem {
@@ -251,17 +255,25 @@ export type JobErrorCode =
   | 'llm_timeout'
   | 'llm_upstream'
   | 'llm_empty'
+  | 'llm_budget'
+  | 'llm_truncated'
+  | 'llm_blocked'
+  | 'llm_cancelled'
   | 'llm_unknown'
   | 'canon_invalid'
   | 'book_missing'
   | 'canon_ready'
   | 'interrupted'
-  | 'moderation_blocked';
+  | 'moderation_blocked'
+  | 'blueprint_failed'
+  | 'blueprint_incomplete'
+  | 'volume_has_chapters'
+  | 'cancelled';
 
 export interface CanonJobView {
   id: string;
   type: 'canon';
-  status: 'queued' | 'running' | 'succeeded' | 'failed';
+  status: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
   stage: string;
   message: string;
   errorCode: JobErrorCode | null;
@@ -434,6 +446,8 @@ export interface JobFailure {
   chapterIndex: number | null;
   message: string;
   at: string;
+  /** 机器可读失败分类，用于展示可操作提示 */
+  code?: string | null;
 }
 
 export interface Job {
@@ -443,7 +457,7 @@ export interface Job {
   type: string;
   volumeIndex: number;
   chapterIndex?: number | null;
-  status: 'queued' | 'running' | 'succeeded' | 'failed';
+  status: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
   total: number;
   completed: number;
   failed: number;

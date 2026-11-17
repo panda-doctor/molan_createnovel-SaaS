@@ -20,6 +20,8 @@ export interface LlmProvider {
   keyPlaceholder: string;
   defaultModel: string;
   suggestedModels: string[];
+  /** 单次响应可接受的最大输出 token；用于预算夹取，防止把厂商拒单当成模型故障 */
+  maxOutputTokens: number;
 }
 
 const BUILTIN_PROVIDERS: readonly LlmProvider[] = Object.freeze([
@@ -33,6 +35,7 @@ const BUILTIN_PROVIDERS: readonly LlmProvider[] = Object.freeze([
     keyPlaceholder: 'sk-...',
     defaultModel: config.llmModel,
     suggestedModels: unique([config.llmModel, 'deepseek-reasoner']),
+    maxOutputTokens: 16384,
   },
   {
     id: 'siliconflow',
@@ -44,6 +47,7 @@ const BUILTIN_PROVIDERS: readonly LlmProvider[] = Object.freeze([
     keyPlaceholder: 'sk-...',
     defaultModel: 'Qwen/Qwen2.5-72B-Instruct',
     suggestedModels: ['Qwen/Qwen2.5-72B-Instruct', 'deepseek-ai/DeepSeek-V3'],
+    maxOutputTokens: 16384,
   },
   {
     id: 'moonshot',
@@ -55,6 +59,7 @@ const BUILTIN_PROVIDERS: readonly LlmProvider[] = Object.freeze([
     keyPlaceholder: 'sk-...',
     defaultModel: 'moonshot-v1-8k',
     suggestedModels: ['moonshot-v1-8k', 'moonshot-v1-32k'],
+    maxOutputTokens: 8192,
   },
   {
     id: 'zhipu',
@@ -66,6 +71,7 @@ const BUILTIN_PROVIDERS: readonly LlmProvider[] = Object.freeze([
     keyPlaceholder: 'API Key',
     defaultModel: 'glm-4-flash',
     suggestedModels: ['glm-4-flash', 'glm-4-plus'],
+    maxOutputTokens: 8192,
   },
   {
     id: 'dashscope',
@@ -77,6 +83,7 @@ const BUILTIN_PROVIDERS: readonly LlmProvider[] = Object.freeze([
     keyPlaceholder: 'sk-...',
     defaultModel: 'qwen-plus',
     suggestedModels: ['qwen-plus', 'qwen-max'],
+    maxOutputTokens: 8192,
   },
 ]);
 

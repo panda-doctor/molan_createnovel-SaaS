@@ -84,6 +84,9 @@ CREATE TABLE IF NOT EXISTS volumes (
   cliffhanger TEXT NOT NULL DEFAULT '',
   chapter_plan TEXT NOT NULL DEFAULT '{}',
   status TEXT NOT NULL DEFAULT 'planned',
+  -- 蓝图来源：llm | demo | manual | unknown；生成失败时 blueprint_error 记录原因
+  blueprint_source TEXT NOT NULL DEFAULT 'unknown',
+  blueprint_error TEXT,
   UNIQUE (book_id, volume_index)
 );
 
@@ -177,6 +180,11 @@ CREATE TABLE IF NOT EXISTS llm_calls (
   -- 估算费用（微元：1 元 = 1,000,000）；未知模型为 NULL，不伪造价格
   cost_micros INTEGER,
   usage_estimated INTEGER NOT NULL DEFAULT 0,
+  -- 本次调用的结束原因 / 失败分类 / 尝试次数 / 思考内容长度（只记长度，不落内容）
+  finish_reason TEXT,
+  error_code TEXT,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  reasoning_chars INTEGER,
   latency_ms INTEGER NOT NULL DEFAULT 0,
   ok INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL
@@ -507,6 +515,18 @@ try {
   /* 列已存在 */
 }
 
+// 轻量迁移：卷蓝图来源与失败原因（区分 AI 生成 / 演示 / 手动 / 占位）
+for (const ddl of [
+  "ALTER TABLE volumes ADD COLUMN blueprint_source TEXT NOT NULL DEFAULT 'unknown'",
+  'ALTER TABLE volumes ADD COLUMN blueprint_error TEXT',
+]) {
+  try {
+    db.exec(ddl);
+  } catch {
+    /* 列已存在 */
+  }
+}
+
 // 轻量迁移：llm_calls 补厂商 / token / 估算费用（P1-A 成本透明）；历史行保持 NULL
 for (const ddl of [
   'ALTER TABLE llm_calls ADD COLUMN provider TEXT',
@@ -514,6 +534,10 @@ for (const ddl of [
   'ALTER TABLE llm_calls ADD COLUMN completion_tokens INTEGER',
   'ALTER TABLE llm_calls ADD COLUMN cost_micros INTEGER',
   'ALTER TABLE llm_calls ADD COLUMN usage_estimated INTEGER NOT NULL DEFAULT 0',
+  'ALTER TABLE llm_calls ADD COLUMN finish_reason TEXT',
+  'ALTER TABLE llm_calls ADD COLUMN error_code TEXT',
+  'ALTER TABLE llm_calls ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0',
+  'ALTER TABLE llm_calls ADD COLUMN reasoning_chars INTEGER',
 ]) {
   try {
     db.exec(ddl);

@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { many, one, parseJson } from '../db';
 import { requireAuth } from '../auth';
-import { jobEvents } from '../generation';
+import { cancelJob, jobEvents } from '../generation';
 
 export const jobsRouter = Router();
 jobsRouter.use(requireAuth);
@@ -10,6 +10,8 @@ interface JobFailure {
   chapterIndex: number | null;
   message: string;
   at: string;
+  /** 机器可读失败分类，前端据此给可操作提示 */
+  code?: string | null;
 }
 
 interface JobRow {
@@ -60,6 +62,24 @@ jobsRouter.get('/:id', (req, res) => {
   res.json(shape(job));
 });
 
+/**
+ * 取消任务（P3）。
+ * - 排队中：从队列移除，立即 cancelled，释放额度；
+ * - 运行中：中断在飞请求，立即 cancelled；runner 检测到取消后退出。
+ */
+jobsRouter.post('/:id/cancel', (req, res) => {
+  const outcome = cancelJob(req.params.id, req.user!.id);
+  if (outcome === 'not_found') {
+    res.status(404).json({ error: 'not_found', message: '任务不存在' });
+    return;
+  }
+  if (outcome === 'finished') {
+    res.status(409).json({ error: 'job_finished', message: '任务已结束，无法取消' });
+    return;
+  }
+  res.status(202).json({ ok: true, status: 'cancelled' });
+});
+
 /** SSE 进度：先推当前快照，之后订阅内存事件；15s 心跳防代理断连。 */
 jobsRouter.get('/:id/events', (req, res) => {
   const jobId = req.params.id;
@@ -80,7 +100,7 @@ jobsRouter.get('/:id/events', (req, res) => {
   const listener = (snapshot: JobRow) => {
     if (!snapshot) return;
     res.write(`data: ${JSON.stringify(shape(snapshot))}\n\n`);
-    if (snapshot.status === 'succeeded' || snapshot.status === 'failed') {
+    if (snapshot.status === 'succeeded' || snapshot.status === 'failed' || snapshot.status === 'cancelled') {
       setTimeout(() => res.end(), 200);
     }
   };

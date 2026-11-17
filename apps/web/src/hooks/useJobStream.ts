@@ -29,7 +29,7 @@ export function useJobStream(jobId: string | null): Job | null {
     };
 
     const stopIfDone = (snapshot: Job) => {
-      if (snapshot.status === 'succeeded' || snapshot.status === 'failed') finish();
+      if (snapshot.status === 'succeeded' || snapshot.status === 'failed' || snapshot.status === 'cancelled') finish();
     };
 
     const startPolling = () => {

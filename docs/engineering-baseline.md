@@ -1,6 +1,6 @@
 # 墨阑 novel-saas 工程基线
 
-> **最后核验**：2026-11-11（仅规模数字与失效链接）　**代码快照**：`5167b85`（main）；其余章节仍为 2026-10-29 口径
+> **最后核验**：2026-11-17（新增生成稳定性与取消）　**代码快照**：`ffd52be` 之后；其余章节仍为 2026-10-29 口径
 > **核验方式**：静态阅读 + 本机实测（三包 `tsc --noEmit`、Vitest 全量、只读 SQLite 盘点）
 > **标记约定**：**【核验】**有代码或命令依据；**【推断】**由结构合理推导；**【未知】**仓库内无依据
 > **行动清单**：未完成与优化项见 [`backlog.md`](backlog.md)（按优先级与批次组织）。
@@ -18,7 +18,7 @@
 | 怎么收费 | 订阅制：试用 14 天 / 创作者 ¥39/月 / 工作室 ¥199/月；**BYO Key**，平台不代付 token【核验】`apps/api/src/billing/plans.ts:38-70`、`README.md:7` |
 | 技术形态 | TypeScript 全栈；React 18 + Vite 8；Express 4 + zod；`node:sqlite` 单文件（WAL）；无 ORM / Redis / 消息队列；单进程单写【核验】三个 `package.json`、`apps/api/src/db.ts:9-19` |
 | 核心资产 | `packages/engine`：提示词构建、QC 硬门、审稿解析与判定、文风/群像/取向、指标（纯函数，被单测与黄金集锁定）【核验】`packages/engine/src/index.ts:1-11` |
-| 规模 | **89 个 API 端点 / 25 张表 / 72 个测试文件、521 例**【核验】§12（2026-11-11 复核） |
+| 规模 | **91 个 API 端点 / 25 张表 / 75 个测试文件、538 例**【核验】§12（2026-11-17 复核） |
 | 跑起来 | `npm install && npm run seed && npm run dev` → API :8787 + Web :5173；`demo@molan.app / demo1234`【核验】`README.md:14-20` |
 | 最大风险 | 单实例不可扩容且无优雅停机（§13） |
 
@@ -74,7 +74,7 @@
 
 **运行形态（三条硬约束）**：
 
-1. **单进程**：任务队列、SSE 事件、限流桶、DOCX 导出并发计数都在内存里（`apps/api/src/job-queue.ts:25-27`、`routes/jobs.ts:87`、`rate-limit.ts:8`、`routes/books.ts:931-933`）。
+1. **单进程**：任务队列、SSE 事件、限流桶、DOCX 导出并发计数、**取消信号注册表**都在内存里（`apps/api/src/job-queue.ts`、`job-cancel.ts`、`routes/jobs.ts`、`rate-limit.ts`、`routes/books.ts`）。多实例部署时取消只能作用于本实例持有的任务。
 2. **单写库**：SQLite 只允许 1 个 API 实例；`deploy/docker-compose.yml:1-4` 明确禁止 `replicas`/水平扩容。
 3. **无优雅停机**：全仓没有 `SIGTERM`/`SIGINT` 处理（grep 0 命中）；重启只靠下次启动的 `recoverStaleJobs()` / `resumeInterruptedCanonJobs()` 收敛（`apps/api/src/index.ts`）。
 
@@ -122,11 +122,11 @@ novel-saas/
 | 域 | 表 | 作用 |
 |---|---|---|
 | 身份 | `users` `api_keys` `auth_tokens` `admin_users` `admin_audit_logs` | C 端账号 / 加密 Key / 一次性令牌 / 后台账号 / 后台审计 |
-| 内容 | `books` `volumes` `chapters` `chapter_versions` `feedback` | 书（canon/策略/幂等键）/ 卷蓝图 / 章节 / 版本链 / 反馈 |
+| 内容 | `books` `volumes` `chapters` `chapter_versions` `feedback` | 书（canon/策略/幂等键）/ 卷蓝图（含 `blueprint_source/error`）/ 章节 / 版本链 / 反馈 |
 | 任务 | `jobs` `generation_logs` `notifications` | 任务与进度 / 额度台账兼续跑依据 / 站内通知 |
 | 记忆与提示词 | `volume_summaries` `character_states` `prompt_segments` `prompt_eval_runs` | 卷概要 / 人物状态时间线 / 提示词版本 / A/B 评测 |
 | 商业化 | `orders` `billing_events` `quota_grants` | 订单 / 支付审计 / 后台按日补额度 |
-| 运维 | `llm_calls` `events` `mail_outbox` `moderation_logs` `leads` | 调用遥测 / 行为事件 / 发件箱 / 审核留痕（只存哈希）/ 留资 |
+| 运维 | `llm_calls` `events` `mail_outbox` `moderation_logs` `leads` | 调用遥测（token/费用/finish_reason/error_code/attempts）/ 行为事件 / 发件箱 / 审核留痕（只存哈希）/ 留资 |
 
 ### 4.2 幂等靠约束，不靠"先查后写"
 
@@ -286,7 +286,15 @@ x-powered-by off → trust proxy(仅生产,1) → requestLogger(X-Request-Id)
 
 ### 6.6 进度与通知
 
-`updateJob()` → `jobEvents.emit('job:<id>')` → SSE 快照（15s 心跳）；前端 `useJobStream` 在 `succeeded|failed` 时关闭连接并停止轮询，任意 `onerror` 降级为 3s 轮询且**不再升级回 SSE**。任务完成写 `notifications` + `mail_outbox`（尊重用户开关）。
+`updateJob()` → `jobEvents.emit('job:<id>')` → SSE 快照（15s 心跳）；前端 `useJobStream` 在 `succeeded|failed|cancelled` 时关闭连接并停止轮询，任意 `onerror` 降级为 3s 轮询且**不再升级回 SSE**。任务完成写 `notifications` + `mail_outbox`（尊重用户开关）。
+
+### 6.7 输出预算、截断与取消（2026-11-17）
+
+- **预算**：集中在 `llm-budgets.ts`；实际 `max_tokens = min(调用点预算, 厂商 maxOutputTokens, LLM_MAX_OUTPUT_TOKENS)`。
+- **错误语义**：`callLlm` 解析 `finish_reason`——`length` + 空内容 → `llm_budget`，`length` + 有内容 → `llm_truncated`，`content_filter` → `llm_blocked`；401/403 → `llm_auth`。auth/blocked/取消不重试；budget/truncated 放大 1.5 倍重试一次；空输出重试一次；其余最多 3 次。
+- **可观测**：每次调用把 `finish_reason/error_code/attempts/reasoning_chars` 写入 `llm_calls`。
+- **蓝图**：真实模型必须覆盖全部章号，否则抛 `blueprint_failed/blueprint_incomplete`，**不写占位任务**；只有演示模式允许 `mockBlueprint`；`volumes.blueprint_source` 记录 `llm|demo|manual|unknown`，历史占位文案在读取时识别为 `fallback`。
+- **取消**：`POST /api/jobs/:id/cancel`；`job-cancel.ts` 维护进程内 AbortController，排队任务移出队列并释放额度，运行中任务 abort 在飞 LLM 请求；`jobs.status='cancelled'` 为终态，SSE 立即关闭，`updateJob/failJob` 拒绝覆盖终态。
 
 ---
 
@@ -437,13 +445,13 @@ CI（`.github/workflows/ci.yml`）：`npm ci` → 依赖审计（high/critical �
 
 ## 12. 质量基线与复核命令
 
-### 12.1 本次实测（2026-11-11 复核，Node 24.21.0）
+### 12.1 本次实测（2026-11-17 复核，Node 24.21.0）
 
 | 检查 | 结果 |
 |---|---|
 | `tsc --noEmit`（engine / api / web） | **0 error**（2026-11-11 复跑三个包） |
-| `vitest run` | **72 files / 521 tests passed**（2026-11-11 本机全量，提升权限后运行） |
-| API 端点 | **89** 个（auth 16 / credentials 5 / books 15 / chapters 13 / jobs 3 / billing 6 / leads 1 / admin 30）+ `/api/health` |
+| `vitest run` | **75 files / 538 tests passed**（2026-11-17 本机全量，提升权限后运行） |
+| API 端点 | **91** 个（auth 16 / credentials 5 / books 16 / chapters 13 / jobs 4 / billing 6 / leads 1 / admin 30）+ `/api/health` |
 | 数据表 | **25**（新增 `quota_grants`；代码与本地库一致） |
 | 唯一/部分唯一约束 | **19**（2026-10-29 口径，本次未复核） |
 

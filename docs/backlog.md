@@ -258,3 +258,33 @@ T1 → T2 / T4 / T5 / T6（小改连续收）→ T3
 1. **T8 的真实 Key 与预算**：厂商（DeepSeek/硅基流动/月之暗面/智谱/百炼）、章节数、金额上限；
 2. **T9 的浏览器范围**：只覆盖 C 端旅程，还是加后台登录 + 10 个菜单冒烟；
 3. **T10 的部署拓扑**：确认走 `admin.<domain>` 子域（文档既定），是否需要同域 `/admin` 兜底。
+
+---
+
+## 12. 生成链路稳定性修复（2026-11-17）
+
+> **触发**：T8 手测发现三个问题——① 必须逐章编辑蓝图；② 大量 `LLM 输出为空`；③ 生成无法停止。
+> **结论**：不是三个独立 bug，而是三个设计缺口：输出预算/截断没有语义、蓝图失败静默写占位任务、任务生命周期不可取消。
+
+### 12.1 修复项
+
+| ID | 问题 | 修复 | 验收 |
+|---|---|---|---|
+| F1 | 空输出/截断被当作可重试的“模型抽风” | 预算集中化 + `finish_reason` 语义 + 预算放大一次；401/拦截/取消不重试 | `length`+空 ≤2 次即 `llm_budget`；401 1 次即失败 |
+| F2 | 蓝图失败后静默写占位任务，误导作者逐章手填 | 严格覆盖校验 + `blueprint_source/error` + 重新生成接口 + 历史占位识别 | 失败不写 volumes 行；UI 显示占位徽标与重试 |
+| F3 | 生成无法停止，额度被占 | `POST /jobs/:id/cancel` + AbortController + 队列移除 + 终态保护 | 2 秒内 `cancelled`，未用额度释放 |
+| F4 | 失败原因不可操作 | `failures[].code` + 任务卡片提示 + 任务汇总短语 | 401/预算/蓝图失败均有可读提示 |
+
+### 12.2 新增接口与字段
+
+- `POST /api/jobs/:id/cancel`
+- `POST /api/books/:id/volumes/:volumeIndex/blueprint`
+- `llm_calls`：`finish_reason`、`error_code`、`attempts`、`reasoning_chars`
+- `volumes`：`blueprint_source`、`blueprint_error`
+- `jobs.status` 新增 `cancelled`；`jobs.failures[].code`
+
+### 12.3 完成记录
+
+| 日期 | commit | 验证 |
+|---|---|---|
+| 2026-11-17 | 本提交 | 新增 17 例（预算 8、蓝图 6、取消 3）；全量 75 文件 / 538 例；api/web tsc 0；web 构建通过 |

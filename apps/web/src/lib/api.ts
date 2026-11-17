@@ -69,6 +69,11 @@ export const api = {
   me: () => request<User>('/auth/me'),
   meUsage: () => request<MeUsage>('/me/usage'),
   bookUsage: (id: string) => request<BookUsage>(`/books/${id}/usage`),
+  regenerateBlueprint: (bookId: string, volumeIndex: number) =>
+    request<{ ok: boolean; volume: { blueprintSource: string; chapterPlan: Record<string, string> } }>(
+      `/books/${bookId}/volumes/${volumeIndex}/blueprint`,
+      { method: 'POST' },
+    ),
   login: (email: string, password: string) =>
     request<User>('/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) }),
   register: (email: string, password: string, name: string, phone: string, termsAccepted = true) =>
@@ -163,6 +168,7 @@ export const api = {
     request<{ ok: boolean }>(`/chapters/${id}/feedback`, { method: 'POST', body: JSON.stringify({ verdict, reason }) }),
 
   job: (id: string) => request<Job>(`/jobs/${id}`),
+  cancelJob: (id: string) => request<{ ok: boolean; status: string }>(`/jobs/${id}/cancel`, { method: 'POST' }),
   jobs: (bookId: string) => request<Job[]>(`/jobs?bookId=${encodeURIComponent(bookId)}`),
   notifications: () => request<Notification[]>('/me/notifications'),
   readNotifications: () => request<{ ok: boolean }>('/me/notifications/read', { method: 'POST' }),

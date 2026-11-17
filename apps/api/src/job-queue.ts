@@ -14,6 +14,7 @@
  */
 import { config } from './config';
 import { logger } from './logger';
+import { clearJob, registerJob } from './job-cancel';
 
 interface Entry {
   jobId: string;
@@ -52,9 +53,19 @@ export function enqueueJob(
   jobId: string, priority: number, run: () => Promise<void>, bookId?: string,
 ): void {
   if (running.has(jobId) || pending.some((entry) => entry.jobId === jobId)) return;
+  // 注册取消信号：在飞 LLM 请求会在取消时被中断
+  registerJob(jobId);
   seq += 1;
   pending.push({ jobId, priority, seq, bookId, run });
   dispatch();
+}
+
+/** 取消排队中的任务；返回 true 表示已从队列移除（未开始执行）。 */
+export function removePending(jobId: string): boolean {
+  const index = pending.findIndex((entry) => entry.jobId === jobId);
+  if (index === -1) return false;
+  pending.splice(index, 1);
+  return true;
 }
 
 function dispatch(): void {
@@ -78,6 +89,7 @@ function dispatch(): void {
       .finally(() => {
         running.delete(entry.jobId);
         if (entry.bookId) runningBooks.delete(entry.bookId);
+        clearJob(entry.jobId);
         dispatch();
       });
   }
@@ -99,6 +111,8 @@ export function queueSnapshot(): QueueSnapshot {
 
 /** 仅测试使用：清空内存队列，避免用例之间互相影响。 */
 export function __resetQueueForTests(): void {
+  for (const entry of running.values()) clearJob(entry.jobId);
+  for (const entry of pending) clearJob(entry.jobId);
   pending.length = 0;
   running.clear();
   runningBooks.clear();

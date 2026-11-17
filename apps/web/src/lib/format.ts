@@ -67,6 +67,7 @@ export const JOB_STATUS_LABEL: Record<string, string> = {
   running: '生成中',
   succeeded: '已完成',
   failed: '失败',
+  cancelled: '已取消',
 };
 
 export function percent(value: number, total: number): number {

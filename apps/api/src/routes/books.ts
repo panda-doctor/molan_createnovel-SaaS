@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { aggregateMetrics, analyzeProse, buildCanonPrompt, PLATFORM_BLOCKS, randomOrientation, stylePresetIds } from '@novel/engine';
 import { exec, logEvent, many, now, one, parseJson, uid } from '../db';
 import { requireAuth } from '../auth';
-import { apiKeyFor, enqueueChapter, enqueueVolume } from '../generation';
+import { apiKeyFor, BlueprintError, enqueueChapter, enqueueVolume, isPlaceholderBlueprintPlan, regenerateVolumeBlueprint } from '../generation';
 import { buildVolumes, enqueueCanon, latestCanonJob, salvageCanonDraft, validateCanon } from '../canon';
 import { assertContentAllowed, isModerationBlocked } from '../moderation';
 import { buildAiDisclosure, modelSummary } from '../ai-label';
@@ -23,6 +23,7 @@ import { promptOverrides } from '../prompt-store';
 import { MAX_RECENT_CHAPTERS, normalizeBookPolicies, reviewToneIds } from '../book-policies';
 import { limitsFor, planOf, trialBlock, trialState } from '../plans';
 import { quotaFor } from '../quotas';
+import { rateLimit } from '../rate-limit';
 
 export const booksRouter = Router();
 booksRouter.use(requireAuth);
@@ -223,7 +224,9 @@ booksRouter.get('/:id', (req, res) => {
      FROM chapters WHERE book_id = ? ORDER BY chapter_index ASC`, book.id,
   );
   const volumes = many<Record<string, unknown>>(
-    'SELECT volume_index, title, theme, cliffhanger, chapter_plan, status FROM volumes WHERE book_id = ? ORDER BY volume_index ASC',
+    `SELECT volume_index, title, theme, cliffhanger, chapter_plan, status,
+            blueprint_source, blueprint_error
+       FROM volumes WHERE book_id = ? ORDER BY volume_index ASC`,
     book.id,
   );
   const progress = progressOf(book.id);
@@ -253,6 +256,11 @@ booksRouter.get('/:id', (req, res) => {
     canonJob: latestCanonJob(book.id),
     volumes: volumes.map((volume) => {
       const chapterPlan = parseJson<Record<string, string>>(String(volume.chapter_plan ?? '{}'), {});
+      const storedSource = String(volume.blueprint_source ?? 'unknown');
+      // 历史数据没有来源标记：用占位文案特征识别，提示作者可重新生成
+      const blueprintSource = storedSource === 'unknown' && isPlaceholderBlueprintPlan(chapterPlan)
+        ? 'fallback'
+        : storedSource;
       return {
         volumeIndex: volume.volume_index,
         title: volume.title,
@@ -262,6 +270,8 @@ booksRouter.get('/:id', (req, res) => {
         // 明细返回给前端编辑蓝图用；之前只给数量，导致设定偏了无法修正
         chapterPlan,
         status: volume.status,
+        blueprintSource,
+        blueprintError: (volume.blueprint_error as string | null) ?? null,
       };
     }),
     chapters: chapters.map((chapter) => ({
@@ -499,8 +509,8 @@ booksRouter.patch('/:id/volumes/:volumeIndex', asyncHandler(async (req, res) => 
   );
   if (!volume) {
     exec(
-      `INSERT INTO volumes (id, book_id, volume_index, title, theme, cliffhanger, chapter_plan, status)
-       VALUES (?, ?, ?, ?, ?, ?, '{}', 'planned')`,
+      `INSERT INTO volumes (id, book_id, volume_index, title, theme, cliffhanger, chapter_plan, status, blueprint_source)
+       VALUES (?, ?, ?, ?, ?, ?, '{}', 'planned', 'manual')`,
       uid(), book.id, volumeIndex,
       parsed.data.title ?? `第 ${volumeIndex} 卷`,
       parsed.data.theme ?? '',
@@ -547,7 +557,8 @@ booksRouter.patch('/:id/volumes/:volumeIndex', asyncHandler(async (req, res) => 
   }
 
   exec(
-    'UPDATE volumes SET title = ?, theme = ?, cliffhanger = ?, chapter_plan = ? WHERE id = ?',
+    `UPDATE volumes SET title = ?, theme = ?, cliffhanger = ?, chapter_plan = ?,
+            blueprint_source = 'manual', blueprint_error = NULL WHERE id = ?`,
     nextTitle, nextTheme, nextCliffhanger, nextPlan, volume.id,
   );
   exec('UPDATE books SET updated_at = ? WHERE id = ?', now(), book.id);
@@ -562,6 +573,62 @@ booksRouter.patch('/:id/volumes/:volumeIndex', asyncHandler(async (req, res) => 
       chapterPlan: parseJson<Record<string, string>>(nextPlan, {}),
     },
   });
+}));
+
+/**
+ * 重新生成卷蓝图（P2）。
+ * 仅允许「本卷还没有章节」时执行：已有正文再改蓝图会让正文与细纲错位。
+ * 同步调用一次模型（180s 超时）；失败保留旧计划，返回可读错误码。
+ */
+booksRouter.post('/:id/volumes/:volumeIndex/blueprint', rateLimit({ windowMs: 60_000, max: 5 }), asyncHandler(async (req, res) => {
+  const book = ownBook(req.user!.id, req.params.id);
+  if (!book) {
+    res.status(404).json({ error: 'not_found', message: '书籍不存在' });
+    return;
+  }
+  if (!book.canon_json) {
+    res.status(409).json({ error: 'canon_missing', message: '请先生成设定卡' });
+    return;
+  }
+  const volumeIndex = Number(req.params.volumeIndex);
+  if (!Number.isInteger(volumeIndex) || volumeIndex < 1) {
+    res.status(400).json({ error: 'invalid_input', message: '卷号不合法' });
+    return;
+  }
+  const totalVolumes = Math.ceil(book.total_chapters / book.volume_size);
+  if (volumeIndex > totalVolumes) {
+    res.status(400).json({ error: 'invalid_input', message: `卷号超出范围（共 ${totalVolumes} 卷）` });
+    return;
+  }
+
+  const start = (volumeIndex - 1) * book.volume_size + 1;
+  const end = Math.min(volumeIndex * book.volume_size, book.total_chapters);
+  const used = one<{ id: string }>(
+    'SELECT id FROM chapters WHERE book_id = ? AND chapter_index BETWEEN ? AND ? LIMIT 1',
+    book.id, start, end,
+  );
+  if (used) {
+    res.status(409).json({
+      error: 'volume_has_chapters',
+      message: '本卷已有正文，不能重新生成蓝图（会与已生成章节错位）',
+    });
+    return;
+  }
+
+  try {
+    const volume = await regenerateVolumeBlueprint(req.user!.id, book.id, volumeIndex);
+    logEvent(req.user!.id, 'volume_blueprint_regenerated', {
+      bookId: book.id, volumeIndex, source: volume.blueprintSource,
+    });
+    res.json({ ok: true, volume });
+  } catch (error) {
+    const code = (error as { code?: string }).code ?? '';
+    if (error instanceof BlueprintError || code.startsWith('llm_')) {
+      res.status(422).json({ error: code, message: (error as Error).message });
+      return;
+    }
+    throw error;
+  }
 }));
 
 booksRouter.delete('/:id', (req, res) => {

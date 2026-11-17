@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, Check, GitCompare, ListTree, MessageSquareText, RefreshCw, Save, Sparkles, Undo2, X } from 'lucide-react';
+import { ArrowLeft, Check, GitCompare, ListTree, MessageSquareText, RefreshCw, Save, Sparkles, Square, Undo2, X } from 'lucide-react';
 import { ApiError, api, errorText } from '../lib/api';
 import { useAuth } from '../hooks/useAuth';
 import type { BookDetail, ChapterDetail } from '../lib/types';
@@ -86,6 +86,8 @@ export default function Workbench() {
   const [rejecting, setRejecting] = useState(false);
   const [rejectError, setRejectError] = useState('');
   const [chapterJobId, setChapterJobId] = useState<string | null>(null);
+  const [stopOpen, setStopOpen] = useState(false);
+  const [stopBusy, setStopBusy] = useState(false);
   const [mobilePanel, setMobilePanel] = useState<'chapters' | 'review' | null>(null);
   const chapterJob = useJobStream(chapterJobId);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -326,6 +328,21 @@ export default function Workbench() {
     }
   };
 
+  /** 停止当前章节重生成：本次额度会被释放，正文保持原样。 */
+  const stopChapterJob = async () => {
+    if (!chapterJobId) return;
+    setStopBusy(true);
+    try {
+      await api.cancelJob(chapterJobId);
+      setChapterJobId(null);
+      setStopOpen(false);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : '取消失败，请稍后重试');
+    } finally {
+      setStopBusy(false);
+    }
+  };
+
   useEffect(() => {
     if (!chapterJobId || !chapter || !chapterJob) return;
     if (chapterJob.status === 'succeeded') {
@@ -520,6 +537,14 @@ export default function Workbench() {
             <RefreshCw size={13} className={chapterJobId ? 'animate-spin' : ''} />
             {chapterJobId ? '重生成中' : '重生成'}
           </button>
+          {chapterJobId ? (
+            <button
+              onClick={() => setStopOpen(true)}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-brick/25 bg-brick/[0.06] px-2.5 text-[12px] text-brick transition hover:bg-brick/10"
+            >
+              <Square size={12} /> 停止
+            </button>
+          ) : null}
           <button
             onClick={() => setApproveConfirmOpen(true)}
             disabled={approving}
@@ -817,6 +842,17 @@ export default function Workbench() {
           </div>
         </div>
       </Modal>
+
+      <ConfirmDialog
+        open={stopOpen}
+        title="停止重生成"
+        description="本次重生成会停止，正文保持原样，今天的额度会释放。"
+        confirmLabel="停止"
+        tone="danger"
+        busy={stopBusy}
+        onConfirm={() => void stopChapterJob()}
+        onClose={() => setStopOpen(false)}
+      />
     </div>
   );
 }

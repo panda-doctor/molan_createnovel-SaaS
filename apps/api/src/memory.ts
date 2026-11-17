@@ -2,6 +2,7 @@ import { buildSummaryPrompt, parseSummary } from '@novel/engine';
 import { apiKeyFor } from './api-key';
 import { many, one, parseJson, run } from './db';
 import { callLlm } from './llm';
+import { LLM_BUDGETS } from './llm-budgets';
 import { logger } from './logger';
 import { mockSummary } from './mock';
 import { castFromCanon } from './mock-cast';
@@ -37,7 +38,7 @@ export async function refreshChapterSummary(chapterId: string, jobId?: string): 
     userId: row.user_id,
     apiKey: apiKeyFor(row.user_id),
     temperature: 0.3,
-    maxTokens: 800,
+    maxTokens: LLM_BUDGETS.memorySummary,
     jobId,
     chapterIndex: row.chapter_index,
     prompt: buildSummaryPrompt(row.content, promptOverrides()),
