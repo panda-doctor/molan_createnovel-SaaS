@@ -9,6 +9,7 @@ import {
   buildRewritePrompt,
   buildSummaryPrompt,
   decide,
+  endingGuidanceFor,
   formatIssues,
   genreProfileFor,
   parseReview,
@@ -778,6 +779,10 @@ async function produceChapter(
   const outlineText = `本卷主题：${volume.theme}\n本章任务：${chapterTask || '按主线推进，制造新的阻力'}`;
   const profile = genreProfileFor(book.genre, book.topic);
   const promptCanon = projectCanonForPrompt(canon, profile);
+  const endingGuidance = endingGuidanceFor(chapterIndex, {
+    volumeSize: book.volume_size,
+    totalChapters: book.total_chapters,
+  });
   const canonText = canonSlim(promptCanon, profile);
   const castText = castFor(promptCanon, chapterIndex, policies.cast);
   const redlineText = redlineFor(promptCanon);
@@ -796,6 +801,7 @@ async function produceChapter(
     volumeTheme: volume.theme,
     genre: book.genre,
     topic: book.topic,
+    endingGuidance,
     canonText,
     castText,
     prevSummaries,
@@ -839,6 +845,7 @@ async function produceChapter(
         prevSummaries, redlineText,
         roleText: reviewRoleText(policies.review.tone), structText: reviewStructText(policies.review.tone),
         characterStatesText: statesText,
+        endingGuidance,
       }),
       mock: () => JSON.stringify(mockReview()),
     });
@@ -854,6 +861,7 @@ async function produceChapter(
       prompt: buildRewritePrompt({
         chapterIndex, previousText: text, qcBlock: buildQcBlock(qc), p0Block: buildP0Block(report),
         reviewIssues: formatIssues(report, qc), outlineText, redlineText: redlineFor(promptCanon), targetWords,
+        endingGuidance,
       }),
       mock: () => composeChapter(chapterIndex, demoCast, book.genre),
     });

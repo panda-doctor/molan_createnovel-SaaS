@@ -54,6 +54,8 @@ export interface ChapterPromptInput {
   targetWords: { min: number; max: number };
   /** 系统流/金手指账本等硬性口径，可从 canon 派生 */
   ledgerText?: string;
+  /** 本章结尾口径：普通章自然收束、关键节点才允许轻伏笔 */
+  endingGuidance?: string;
   /** 平台风格块（番茄/七猫/起点） */
   platformBlock?: string;
   /** 文风预设块（见 style.ts）；不传则用 DEFAULT_STYLE_BLOCK */
@@ -79,6 +81,8 @@ export interface ReviewPromptInput {
   redlineText: string;
   roleText: string;
   structText: string;
+  /** 本章结尾口径：审稿不要反向要求强悬念 */
+  endingGuidance?: string;
   /** 人物当前状态；审稿据此判"信息链断裂"。不传或为空时不注入该段 */
   characterStatesText?: string;
 }

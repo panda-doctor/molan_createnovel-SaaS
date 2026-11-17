@@ -110,7 +110,7 @@ export function canonRequirementsFor(profile: GenreProfile): string {
   return DEFAULT_CANON_REQUIREMENTS;
 }
 
-export const DEFAULT_BLUEPRINT_REQUIREMENTS = '【要求】1) 每章一个递进任务（核心事件/新增信息/与上章因果/结尾钩子），严禁重演；2) 卷内冲突逐章升级，卷末为最高潮；3) 同一事件、同一危机、同一人物冲突在卷内只出现一次；4) 新角色首次出场必须包含结识过程；5) 主角视角占绝对主导。';
+export const DEFAULT_BLUEPRINT_REQUIREMENTS = '【要求】1) 每章任务必须能闭环：完成一个关系变化或小事件，章末用具体动作/物件/日常决定收住，禁止每章写“疑问/悬念/结尾钩子”；2) 强悬念只放关键节点（约每 3–5 章一次或卷末），日常章允许回落，不强行升级冲突；3) 不强行新增人物/冲突吊胃口；新角色首次出场仍要有结识过程；4) 卷内冲突有张有弛，卷末为关键高潮；同一事件/危机在卷内只出现一次；5) 主角视角占绝对主导。';
 
 export const DEFAULT_SUMMARY_SPEC = `请为以下小说章节输出两行内容，不要任何额外解释、不要编号：
 第一行：章节标题（8-14 字，不含"第N章"，具体、有画面感、带一点悬念）

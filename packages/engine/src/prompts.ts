@@ -37,6 +37,7 @@ export function buildChapterPrompt(input: ChapterPromptInput): string {
     `【前文记忆（最近3章摘要，严格承接其结尾状态，禁止重演前文事件）】${input.prevSummaries || '无'}`,
     `【本章细纲（按场景顺序推进，可丰富细节，禁止偏离、禁止跳场景）】${input.outlineText}`,
     `【本章任务】${input.chapterTask || '按细纲推进'}`,
+    input.endingGuidance ? `【本章结尾口径】${input.endingGuidance}` : '',
     `【红线】${input.redlineText}${ledger}`,
     `【字数】总字数（去空白）${input.targetWords.min}-${input.targetWords.max}字。`,
   ]
@@ -151,8 +152,7 @@ export function buildVolumeSummaryPrompt(args: {
 }
 
 /** 选区局部重写：只改选中段落，保持上下文衔接。 */
-export function buildLocalRewritePrompt(args: {
-  bookTitle: string;
+export function buildLocalRewritePrompt(args: {  bookTitle: string;
   chapterIndex: number;
   before: string;
   selection: string;

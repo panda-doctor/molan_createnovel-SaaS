@@ -97,6 +97,9 @@ export function buildReviewPrompt(input: ReviewPromptInput): string {
       : '',
     `【前文摘要（最近3章）】${input.prevSummaries}`,
     `【红线要求】${input.redlineText}`,
+    input.endingGuidance
+      ? `【本章结尾判定】不要因为章末没有强悬念或疑问句而判 P0；只有本章任务未完成、为吊胃口强行新增人物/冲突导致小情节未闭环，才按叙事问题记录。\n【本章结尾口径】${input.endingGuidance}`
+      : '',
     input.structText,
   ].filter(Boolean).join('\n\n');
 }
@@ -111,13 +114,15 @@ export function buildRewritePrompt(args: {
   outlineText: string;
   redlineText: string;
   targetWords: { min: number; max: number };
+  endingGuidance?: string;
 }): string {
-  const { chapterIndex, previousText, qcBlock, p0Block, reviewIssues, outlineText, redlineText, targetWords } = args;
+  const { chapterIndex, previousText, qcBlock, p0Block, reviewIssues, outlineText, redlineText, targetWords, endingGuidance } = args;
   return [
     `你是签约级网文作者。下面是第${chapterIndex}章的上一版正文与审稿意见，请按意见逐条修订（只改被指出的问题，不偏离细纲与红线，不改变剧情骨架），重新输出完整正文（${targetWords.min}-${targetWords.max}字）。`,
     qcBlock,
     p0Block,
     `【审稿意见】${reviewIssues}`,
+    endingGuidance ? `【本章结尾口径】${endingGuidance}` : '',
     `【上一版正文】\n${previousText}`,
     `【细纲】${outlineText}`,
     `【红线】${redlineText}`,

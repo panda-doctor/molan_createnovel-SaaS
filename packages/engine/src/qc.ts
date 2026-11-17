@@ -105,7 +105,7 @@ export function buildQcBlock(report: QcReport): string {
     }
   }
   if (report.wordCount > WORD_COUNT_MAX) {
-    lines.push(`【字数压缩】当前 ${report.wordCount} 字超出上限，压缩到目标区间：删减枝节与重复描写，保留剧情骨架、关键对话与结尾悬念。`);
+    lines.push(`【字数压缩】当前 ${report.wordCount} 字超出上限，压缩到目标区间：删减枝节与重复描写，保留剧情骨架、关键对话与结尾落点。`);
   }
   if (report.wordCount < WORD_COUNT_MIN) {
     lines.push(`【字数补足】当前 ${report.wordCount} 字低于下限：补充冲突细节、人物反应与感官描写，不得注水复述。`);

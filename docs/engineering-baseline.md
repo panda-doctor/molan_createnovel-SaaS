@@ -18,7 +18,7 @@
 | 怎么收费 | 订阅制：试用 14 天 / 创作者 ¥39/月 / 工作室 ¥199/月；**BYO Key**，平台不代付 token【核验】`apps/api/src/billing/plans.ts:38-70`、`README.md:7` |
 | 技术形态 | TypeScript 全栈；React 18 + Vite 8；Express 4 + zod；`node:sqlite` 单文件（WAL）；无 ORM / Redis / 消息队列；单进程单写【核验】三个 `package.json`、`apps/api/src/db.ts:9-19` |
 | 核心资产 | `packages/engine`：提示词构建、QC 硬门、审稿解析与判定、文风/群像/取向、指标（纯函数，被单测与黄金集锁定）【核验】`packages/engine/src/index.ts:1-11` |
-| 规模 | **91 个 API 端点 / 25 张表（+ `customer_users` 视图）/ 82 个测试文件、579 例**【核验】§12（2026-11-17 复核） |
+| 规模 | **91 个 API 端点 / 25 张表（+ `customer_users` 视图）/ 83 个测试文件、585 例**【核验】§12（2026-11-17 复核） |
 | 跑起来 | `npm install && npm run seed && npm run dev` → API :8787 + Web :5173；`demo@molan.app / demo1234`【核验】`README.md:14-20` |
 | 最大风险 | 单实例不可扩容且无优雅停机（§13） |
 
@@ -325,6 +325,16 @@ x-powered-by off → trust proxy(仅生产,1) → requestLogger(X-Request-Id)
 - **蓝图**：真实模型必须覆盖全部章号，否则抛 `blueprint_failed/blueprint_incomplete`，**不写占位任务**；只有演示模式允许 `mockBlueprint`；`volumes.blueprint_source` 记录 `llm|demo|manual|unknown`，历史占位文案在读取时识别为 `fallback`。
 - **取消**：`POST /api/jobs/:id/cancel`；`job-cancel.ts` 维护进程内 AbortController，排队任务移出队列并释放额度，运行中任务 abort 在飞 LLM 请求；`jobs.status='cancelled'` 为终态，SSE 立即关闭，`updateJob/failJob` 拒绝覆盖终态。
 
+### 6.8 章末收束节奏（2026-11-17）
+
+- **问题**：平台块/文风块/卷蓝图要求都写着“章末留硬钩子”“结尾落悬念”，导致每章都用疑问或未完成动作吊胃口。
+- **规则**：`packages/engine/src/ending.ts` 统一判定；`STRONG_HOOK_EVERY=4`，卷末额外例外。
+  - 普通章：自然收束，用具体动作/物件/环境细节/当下情绪停住；完成关系变化与小情节闭环；禁止疑问句、省略号吊胃口、结尾新增人物/冲突/线索。
+  - 关键节点：允许轻度伏笔/强悬念，但必须先闭环本章小情节，不得用疑问句硬收。
+- **注入**：`buildChapterPrompt`、`buildReviewPrompt`、`buildRewritePrompt` 共用 `endingGuidanceFor()`；审稿明确“不要因为章末没有强悬念判 P0”。
+- **配套**：卷蓝图要求删除“每章结尾钩子”，改为章内闭环 + 关键节点强悬念；平台/文风块去掉硬钩子；QC 压缩保留“结尾落点”。
+- **范围**：只影响新生成与重写；旧章不回改。`metrics.endingHook` 仅作看板启发式，不是质量门。
+
 ---
 
 ## 7. 质量门与审稿判定
@@ -479,7 +489,7 @@ CI（`.github/workflows/ci.yml`）：`npm ci` → 依赖审计（high/critical �
 | 检查 | 结果 |
 |---|---|
 | `tsc --noEmit`（engine / api / web） | **0 error**（2026-11-11 复跑三个包） |
-| `vitest run` | **82 files / 579 tests passed**（2026-11-17 本机全量，提升权限后运行） |
+| `vitest run` | **83 files / 585 tests passed**（2026-11-17 本机全量，提升权限后运行） |
 | API 端点 | **91** 个（auth 16 / credentials 5 / books 16 / chapters 13 / jobs 4 / billing 6 / leads 1 / admin 30）+ `/api/health` |
 | 数据表 | **25**（新增 `quota_grants`；代码与本地库一致） |
 | 唯一/部分唯一约束 | **19**（2026-10-29 口径，本次未复核） |

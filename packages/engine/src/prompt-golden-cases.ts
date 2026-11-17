@@ -33,7 +33,7 @@ export const CHAPTER_CASE = {
   redlineText: '- 能力的代价必须写清\n- 同一实体全书只有一个名字',
   ledgerText: '真实助人后按困境难度结算；一次性效果，单类终生三次；透支会扣除记忆或健康',
   targetWords: { min: 1800, max: 2800 },
-  platformBlock: '【平台·番茄男频】前 100 字必须有冲突或异常；对话占比 ≥20%；章末留硬钩子；禁环境铺陈开场。',
+  platformBlock: '【平台·番茄男频】前 100 字必须有冲突或异常；对话占比 ≥20%；章末自然收束，关键节点可留轻钩子；禁环境铺陈开场。',
   styleBlock: '【风格基准】\n- 短句为主、动作与对话驱动、白描',
 } as const;
 
