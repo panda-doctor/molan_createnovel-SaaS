@@ -659,20 +659,21 @@ export default function BookDetailPage() {
                       {generated === book.volumeSize ? ' · 本卷已完成' : ''}
                     </p>
                   </div>
-                  {volumeMeta && generated === 0
-                    && ['fallback', 'demo', 'unknown'].includes(volumeMeta.blueprintSource ?? 'unknown') ? (
-                      <button
-                        className="inline-flex h-7 items-center gap-1 rounded-lg border border-clay/30 bg-clay/[0.06] px-2.5 text-[12px] text-clay transition hover:bg-clay/10 disabled:opacity-40"
-                        disabled={Boolean(blueprintBusy) || generateDisabled}
-                        onClick={() => void regenerateBlueprint(volumeIndex)}
-                        title="用当前设定卡重新生成这一卷的章节分工"
-                      >
-                        {blueprintBusy === volumeIndex
-                          ? <Loader2 size={12} className="animate-spin" />
-                          : <RefreshCw size={12} />}
-                        重新生成蓝图
-                      </button>
-                    ) : null}
+                  {generated === 0 ? (
+                    <button
+                      className="inline-flex h-7 items-center gap-1 rounded-lg border border-clay/30 bg-clay/[0.06] px-2.5 text-[12px] text-clay transition hover:bg-clay/10 disabled:opacity-40"
+                      disabled={Boolean(blueprintBusy) || generateDisabled}
+                      onClick={() => void regenerateBlueprint(volumeIndex)}
+                      title={volumeMeta
+                        ? '用当前设定卡重新生成这一卷的章节分工'
+                        : '用当前设定卡生成本卷的章节分工，不必逐章手填'}
+                    >
+                      {blueprintBusy === volumeIndex
+                        ? <Loader2 size={12} className="animate-spin" />
+                        : <RefreshCw size={12} />}
+                      {volumeMeta ? '重新生成蓝图' : '生成蓝图'}
+                    </button>
+                  ) : null}
                   <button
                     className="inline-flex h-7 items-center gap-1 rounded-lg border border-ink/12 bg-white/70 px-2.5 text-[12px] text-ink-soft transition hover:border-teal-500/40"
                     onClick={() => openVolumeEditor(volumeIndex)}
@@ -703,7 +704,7 @@ export default function BookDetailPage() {
                       </p>
                     ) : null}
                     <p className="text-[12.5px] text-ink-faint">
-                      尚未生成。直接「生成本卷」会先生成蓝图再写正文；蓝图失败可点「重新生成蓝图」，不必逐章手填。
+                      尚未生成。直接「生成本卷」会先生成蓝图再写正文；也可以点「生成蓝图」单独补蓝图，不必逐章手填。
                     </p>
                   </div>
                 ) : (
