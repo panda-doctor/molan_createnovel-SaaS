@@ -13,6 +13,7 @@ import { CanonPreview } from '../components/book/CanonPreview';
 import { CastEditor } from '../components/book/CastEditor';
 import { PoliciesPanel } from '../components/book/PoliciesPanel';
 import { UpgradeDialog } from '../components/billing/UpgradeDialog';
+import { QuotaExhaustedDialog } from '../components/billing/QuotaExhaustedDialog';
 import { ProgressRing } from '../components/ui/ProgressRing';
 import { StatusChip } from '../components/ui/StatusChip';
 import { useJobStream } from '../hooks/useJobStream';
@@ -67,6 +68,7 @@ export default function BookDetailPage() {
   const [volumeError, setVolumeError] = useState('');
   const [savingVolume, setSavingVolume] = useState(false);
   const [upgradeOpen, setUpgradeOpen] = useState(false);
+  const [quotaOpen, setQuotaOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteConfirm, setDeleteConfirm] = useState('');
   const [deleting, setDeleting] = useState(false);
@@ -184,8 +186,9 @@ export default function BookDetailPage() {
       setActionError('试用已结束，旧章节仍可阅读、改稿与导出，但不能继续生成');
       return;
     }
-    if (book?.quota.plan === 'trial' && book.quota.remainingToday === 0) {
-      setActionError('今日生成额度已用完（每天 1 章，重生成也计入），明天再来或升级方案');
+    // 额度用完统一走弹窗：行内提示容易被忽略，且旧文案把方案写死成“每天 1 章”
+    if (!book?.quota.canGenerate) {
+      setQuotaOpen(true);
       return;
     }
     setActionError('');
@@ -195,6 +198,10 @@ export default function BookDetailPage() {
       setChapterJobId(result.jobId);
     } catch (caught) {
       setRegeneratingChapterId(null);
+      if (caught instanceof ApiError && (caught.code === 'daily_limit' || caught.code === 'plan_required')) {
+        setQuotaOpen(true);
+        return;
+      }
       setActionError(caught instanceof ApiError ? caught.message : '重生成失败，请稍后重试');
     }
   };
@@ -281,9 +288,11 @@ export default function BookDetailPage() {
   const start = async (target?: number) => {
     if (!book) return;
     if (!book.quota.canGenerate) {
-      setActionError(book.quota.trialExpired
-        ? '试用已结束，仍可阅读、改稿与导出，但不能继续生成'
-        : '今日生成额度已用完（每天 1 章，重生成也计入），明天再来或升级方案');
+      if (book.quota.trialExpired) {
+        setActionError('试用已结束，仍可阅读、改稿与导出，但不能继续生成');
+        return;
+      }
+      setQuotaOpen(true);
       return;
     }
     setActionError('');
@@ -306,7 +315,11 @@ export default function BookDetailPage() {
       }
       await load();
     } catch (caught) {
-      setError(String((caught as Error).message));
+      if (caught instanceof ApiError && (caught.code === 'daily_limit' || caught.code === 'plan_required')) {
+        setQuotaOpen(true);
+      } else {
+        setError(String((caught as Error).message));
+      }
     } finally {
       setBusy(false);
     }
@@ -1155,6 +1168,18 @@ export default function BookDetailPage() {
         busy={stopBusy}
         onConfirm={() => void stopGeneration()}
         onClose={() => setStopOpen(false)}
+      />
+
+      <QuotaExhaustedDialog
+        open={quotaOpen}
+        onClose={() => setQuotaOpen(false)}
+        onUpgrade={() => {
+          setQuotaOpen(false);
+          setUpgradeOpen(true);
+        }}
+        plan={book.quota.plan}
+        used={book.quota.generatedToday}
+        limit={book.quota.dailyLimit}
       />
 
       <UpgradeDialog

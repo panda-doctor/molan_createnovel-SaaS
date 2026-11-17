@@ -11,6 +11,8 @@ import { useJobStream } from '../hooks/useJobStream';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
 import { Modal } from '../components/ui/Modal';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
+import { QuotaExhaustedDialog } from '../components/billing/QuotaExhaustedDialog';
+import { UpgradeDialog } from '../components/billing/UpgradeDialog';
 import { PageError, PageLoading } from '../components/ui/PageState';
 import { StatusChip } from '../components/ui/StatusChip';
 import { ChapterTree } from '../components/workbench/ChapterTree';
@@ -88,6 +90,8 @@ export default function Workbench() {
   const [chapterJobId, setChapterJobId] = useState<string | null>(null);
   const [stopOpen, setStopOpen] = useState(false);
   const [stopBusy, setStopBusy] = useState(false);
+  const [quotaOpen, setQuotaOpen] = useState(false);
+  const [upgradeOpen, setUpgradeOpen] = useState(false);
   const [mobilePanel, setMobilePanel] = useState<'chapters' | 'review' | null>(null);
   const chapterJob = useJobStream(chapterJobId);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -324,6 +328,10 @@ export default function Workbench() {
       const result = await api.regenerateChapter(chapter.id);
       setChapterJobId(result.jobId);
     } catch (caught) {
+      if (caught instanceof ApiError && (caught.code === 'daily_limit' || caught.code === 'plan_required')) {
+        setQuotaOpen(true);
+        return;
+      }
       setError(caught instanceof ApiError ? caught.message : '重生成失败，请稍后重试');
     }
   };
@@ -852,6 +860,25 @@ export default function Workbench() {
         busy={stopBusy}
         onConfirm={() => void stopChapterJob()}
         onClose={() => setStopOpen(false)}
+      />
+
+      <QuotaExhaustedDialog
+        open={quotaOpen}
+        onClose={() => setQuotaOpen(false)}
+        onUpgrade={() => {
+          setQuotaOpen(false);
+          setUpgradeOpen(true);
+        }}
+        plan={book?.quota.plan}
+        used={book?.quota.generatedToday}
+        limit={book?.quota.dailyLimit}
+      />
+      <UpgradeDialog
+        open={upgradeOpen}
+        onClose={() => setUpgradeOpen(false)}
+        onUpgraded={async () => {
+          setUpgradeOpen(false);
+        }}
       />
     </div>
   );
