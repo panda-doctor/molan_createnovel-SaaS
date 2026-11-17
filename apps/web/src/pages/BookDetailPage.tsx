@@ -236,9 +236,16 @@ export default function BookDetailPage() {
     let cancelled = false;
     api.jobs(id).then((jobs) => {
       if (cancelled) return;
-      const active = jobs.find((item) => (
-        (item.status === 'running' || item.status === 'queued') && item.type !== 'canon'
-      ));
+      const active = jobs
+        .filter((item) => (
+          (item.status === 'running' || item.status === 'queued') && item.type !== 'canon'
+        ))
+        // 优先整卷任务：单章任务可能只是排队，不能拿它代表整卷进度
+        .sort((a, b) => {
+          const rank = (item: typeof a) => (item.status === 'running' ? 0 : 2)
+            + (item.type === 'volume' ? 0 : 1);
+          return rank(a) - rank(b);
+        })[0];
       if (active) setJobId(active.id);
     }).catch(() => undefined);
     return () => { cancelled = true; };
@@ -590,13 +597,29 @@ export default function BookDetailPage() {
           {job ? (
             <div className="surface p-4">
               <div className="flex items-center justify-between text-[12.5px]">
-                <span className="font-medium">第 {job.volumeIndex} 卷 · {job.stage}</span>
-                <span className="text-ink-faint">{job.completed} / {job.total || '—'}</span>
+                <span className="font-medium">
+                  第 {job.volumeIndex} 卷
+                  {job.type === 'chapter' && job.chapterIndex ? ` · 第 ${job.chapterIndex} 章` : ''}
+                  {' · '}{job.stage}
+                </span>
+                <span className="text-ink-faint">
+                  {job.completed} / {job.total || '—'} 章
+                  {job.type === 'chapter' ? '（单章）' : ''}
+                </span>
               </div>
               <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-ink/6">
                 <div
-                  className={cn('h-full rounded-full transition-all duration-500', job.status === 'failed' ? 'bg-brick' : 'bg-teal-500')}
-                  style={{ width: `${job.total ? (job.completed / job.total) * 100 : 6}%` }}
+                  className={cn(
+                    'h-full rounded-full transition-all duration-500',
+                    job.status === 'failed' ? 'bg-brick'
+                      : job.status === 'queued' ? 'animate-pulse bg-teal-400/70'
+                        : 'bg-teal-500',
+                  )}
+                  style={{
+                    width: job.status === 'queued' && job.completed === 0
+                      ? '18%'
+                      : `${job.total ? (job.completed / job.total) * 100 : 4}%`,
+                  }}
                 />
               </div>
               {job.error ? <p className="mt-2 text-[11.5px] text-brick">{job.error}</p> : null}
