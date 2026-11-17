@@ -18,7 +18,7 @@
 | 怎么收费 | 订阅制：试用 14 天 / 创作者 ¥39/月 / 工作室 ¥199/月；**BYO Key**，平台不代付 token【核验】`apps/api/src/billing/plans.ts:38-70`、`README.md:7` |
 | 技术形态 | TypeScript 全栈；React 18 + Vite 8；Express 4 + zod；`node:sqlite` 单文件（WAL）；无 ORM / Redis / 消息队列；单进程单写【核验】三个 `package.json`、`apps/api/src/db.ts:9-19` |
 | 核心资产 | `packages/engine`：提示词构建、QC 硬门、审稿解析与判定、文风/群像/取向、指标（纯函数，被单测与黄金集锁定）【核验】`packages/engine/src/index.ts:1-11` |
-| 规模 | **91 个 API 端点 / 25 张表 / 77 个测试文件、553 例**【核验】§12（2026-11-17 复核） |
+| 规模 | **91 个 API 端点 / 25 张表（+ `customer_users` 视图）/ 77 个测试文件、555 例**【核验】§12（2026-11-17 复核） |
 | 跑起来 | `npm install && npm run seed && npm run dev` → API :8787 + Web :5173；`demo@molan.app / demo1234`【核验】`README.md:14-20` |
 | 最大风险 | 单实例不可扩容且无优雅停机（§13） |
 
@@ -50,16 +50,19 @@
 
 **明确不做**：阅读器、书城、章节发布、团队协作、平台代付 token。
 
-### 1.4 内部无限制账号（2026-11-17）
+### 1.4 超级账号与后台用户管理隔离（2026-11-17）
 
-- `users.unlimited=1` 绕过方案与额度限制：书数（9999）、每日章数、重生成次数、试用到期、按方案限制的功能（批量导出）；`plan` 一般同时设为 `studio` 以便功能门槛通过。
-- 只允许运维脚本设置，HTTP 无提权入口：
-  - `npm run internal:grant -- <email>`
+- `users.account_kind`：`customer`（普通客户）/ `super`（内部超级账号）；`account_kind='super'` 或 `unlimited=1` 均视为无限制。
+- 超级账号仍保留 `users` 行，用于承载书籍/任务外键；但后台用户管理只读 `customer_users` 视图（`account_kind='customer'`），超级账号不会出现在列表、搜索、详情、改方案、停用、删除、补额度中（按 404 处理）。
+- `users` 与 `admin_users` 是两套独立账号域：同一邮箱可以分别存在于 C 端与后台管理员表，密码/状态/角色互不同步；后台用户管理不展示管理员身份。
+- 只允许运维脚本设置：
+  - `npm run internal:grant -- <email>`（设置 `account_kind=super`、`unlimited=1`、`plan=studio`、`status=active`、清空到期）
   - `npm run internal:revoke -- <email>`
+  - `npm run internal:show -- <email>`（排查两表是否存在同名账号、是否进入客户视图）
   - `INTERNAL_NEW_PASSWORD=... npm run internal:reset-password -- <email>`
-- 当前内部账号由管理员登记（不在仓库中记录邮箱/密码）。
-- 保留：登录/会话安全、限流、内容审核与 AI 标识、结构校验（总章数 5–1000、每卷 3–30、每章 1800–2600）、BYO API Key；内部账号调用 `/billing/orders` 返回 403 `unlimited_account`。
-- 管理后台只读展示“内部无限制”标签，不能开关。
+- 当前超级账号由管理员登记（不在仓库中记录邮箱/密码）。
+- 保留：登录/会话安全、限流、内容审核与 AI 标识、结构校验（总章数 5–1000、每卷 3–30、每章 1800–2600）、BYO API Key；超级账号调用 `/billing/orders` 返回 403 `unlimited_account`。
+- 后台看板的用户数/新增用户/用户趋势按 `customer_users` 统计；书籍、章节等内容指标暂不按账号域过滤。
 
 ---
 
@@ -461,7 +464,7 @@ CI（`.github/workflows/ci.yml`）：`npm ci` → 依赖审计（high/critical �
 | 检查 | 结果 |
 |---|---|
 | `tsc --noEmit`（engine / api / web） | **0 error**（2026-11-11 复跑三个包） |
-| `vitest run` | **77 files / 553 tests passed**（2026-11-17 本机全量，提升权限后运行） |
+| `vitest run` | **77 files / 555 tests passed**（2026-11-17 本机全量，提升权限后运行） |
 | API 端点 | **91** 个（auth 16 / credentials 5 / books 16 / chapters 13 / jobs 4 / billing 6 / leads 1 / admin 30）+ `/api/health` |
 | 数据表 | **25**（新增 `quota_grants`；代码与本地库一致） |
 | 唯一/部分唯一约束 | **19**（2026-10-29 口径，本次未复核） |

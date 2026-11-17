@@ -24,6 +24,15 @@ describe('内部无限制账号', () => {
     expect(limits.volumeSize).toBe(30);
   });
 
+  it('internal / super 两种身份都视为无限制', () => {
+    expect(isUnlimited({ account_kind: 'super' })).toBe(true);
+    expect(isUnlimited({ account_kind: 'customer' })).toBe(false);
+    const limits = limitsForUser({ plan: 'trial', account_kind: 'super' });
+    expect(limits).toBe(UNLIMITED_LIMITS);
+    expect(limits.chaptersPerDay).toBeNull();
+    expect(trialBlock({ plan: 'trial', trial_ends_at: '2000-01-01T00:00:00.000Z', account_kind: 'super' })).toBeNull();
+  });
+
   it('普通账号仍按方案限额', () => {
     expect(limitsForUser({ plan: 'trial' })).toMatchObject({ books: 1, chaptersPerDay: 1, volumeSize: 3 });
     expect(limitsForUser({ plan: 'studio' })).toMatchObject({ books: 6, chaptersPerDay: 6 });

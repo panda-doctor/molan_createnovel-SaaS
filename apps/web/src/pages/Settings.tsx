@@ -434,7 +434,9 @@ export default function Settings() {
               <dt className="text-ink-faint">当前方案</dt>
               <dd className="flex items-center gap-2">
                 <span className={`chip ${user?.unlimited ? 'border-clay/25 bg-clay/10 text-clay' : 'border-teal-600/25 bg-teal-600/[0.06] text-teal-700'}`}>
-                  {user?.unlimited ? '内部 · 无限制' : PLAN_LABEL[user?.plan ?? 'trial']}
+                  {user?.accountKind === 'super'
+                    ? '超级账号 · 无限制'
+                    : user?.unlimited ? '内部 · 无限制' : PLAN_LABEL[user?.plan ?? 'trial']}
                 </span>
                 {user?.unlimited ? null : (
                   <button

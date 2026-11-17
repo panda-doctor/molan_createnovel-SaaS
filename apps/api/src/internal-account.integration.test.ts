@@ -67,7 +67,7 @@ async function register(email: string): Promise<{ id: string; cookie: string }> 
 function makeInternal(userId: string): void {
   exec(
     `UPDATE users
-        SET unlimited = 1, plan = 'trial', status = 'active',
+        SET account_kind = 'super', unlimited = 1, plan = 'trial', status = 'active',
             trial_ends_at = '2000-01-01T00:00:00.000Z'
       WHERE id = ?`,
     userId,
@@ -120,6 +120,7 @@ describe('内部无限制账号', () => {
     const me = await request('/auth/me', {}, internalCookie);
     expect(me.status).toBe(200);
     expect(me.body.unlimited).toBe(true);
+    expect(me.body.accountKind).toBe('super');
     expect(me.body.plan).toBe('trial');
     expect(me.body.trialExpired).toBe(false);
     expect(me.body.limits).toEqual({ books: 9999, volumeSize: 30, chaptersPerDay: null });

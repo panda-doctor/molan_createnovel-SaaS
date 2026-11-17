@@ -197,6 +197,37 @@ describe('列表与详情', () => {
 
     expect((await call('GET', '/api/admin/users/u-nobody', { cookie })).status).toBe(404);
   });
+
+  it('超级账号不进入用户管理，也不能被查看/编辑/删除/补额度', async () => {
+    const cookie = await loginAdmin('ops');
+    exec(
+      `INSERT INTO users
+        (id, email, name, password_hash, plan, status, phone, trial_ends_at, account_kind, unlimited, created_at)
+       VALUES ('u-super', 'super@molan.app', '超级账号', ?, 'studio', 'active', NULL, NULL, 'super', 1, ?)`,
+      USER_HASH, now(),
+    );
+
+    const list = await call<ListBody>('GET', '/api/admin/users', { cookie });
+    expect(list.body.total).toBe(SEED_USERS.length);
+    expect(list.body.items.some((item) => item.id === 'u-super')).toBe(false);
+
+    const search = await call<ListBody>('GET', `/api/admin/users?q=${encodeURIComponent('super@molan.app')}`, { cookie });
+    expect(search.body.total).toBe(0);
+
+    expect((await call('GET', '/api/admin/users/u-super', { cookie })).status).toBe(404);
+    expect((await call('PATCH', '/api/admin/users/u-super', {
+      cookie, body: { plan: 'studio', reason: '隔离测试' },
+    })).status).toBe(404);
+    expect((await call('DELETE', '/api/admin/users/u-super', {
+      cookie, body: { confirmEmail: 'super@molan.app', reason: '隔离测试' },
+    })).status).toBe(404);
+    expect((await call('POST', '/api/admin/users/u-super/quota-grants', {
+      cookie, body: { bookId: 'b-alice-1', chapters: 1, reason: '隔离测试' },
+    })).status).toBe(404);
+
+    const dashboard = await call<{ totals: { users: number } }>('GET', '/api/admin/dashboard', { cookie });
+    expect(dashboard.body.totals.users).toBe(SEED_USERS.length);
+  });
 });
 
 describe('手机号 PII', () => {
@@ -255,6 +286,164 @@ describe('手机号 PII', () => {
       'ops 拥有 user:read:pii，手机号本应参与 q 搜索；这里为 0 说明搜索分支或种子数据写错了。',
     ).toBeGreaterThanOrEqual(1);
     expect(ops.body.items.map((item) => item.id)).toContain('u-pii-hit');
+  });
+});
+
+describe('创建 / 编辑 / 删除', () => {
+  it('运营创建用户：201、列表可见、审计不含密码与完整手机号', async () => {
+    const cookie = await loginAdmin('ops');
+    const created = await call<UserItem & { phone?: string | null }>('POST', '/api/admin/users', {
+      cookie,
+      body: {
+        email: 'new-user@example.com',
+        name: '新作者',
+        phone: '13800138001',
+        password: 'new-password-123',
+        plan: 'creator',
+        status: 'active',
+        reason: '运营代建测试账号',
+      },
+    });
+    expect(created.status).toBe(201);
+    expect(created.body).toMatchObject({
+      email: 'new-user@example.com',
+      name: '新作者',
+      phone: '13800138001',
+      plan: 'creator',
+      status: 'active',
+      books: 0,
+      chapters: 0,
+      words: 0,
+    });
+
+    const list = await call<ListBody>('GET', '/api/admin/users?q=new-user%40example.com', { cookie });
+    expect(list.body.items.map((item) => item.email)).toContain('new-user@example.com');
+
+    const audit = one<{ action: string; before_json: string | null; after_json: string; reason: string }>(
+      "SELECT action, before_json, after_json, reason FROM admin_audit_logs WHERE action = 'user.create'",
+    );
+    expect(audit).toMatchObject({ action: 'user.create', before_json: 'null', reason: '运营代建测试账号' });
+    expect(audit?.after_json).not.toContain('new-password-123');
+    expect(audit?.after_json).not.toContain('13800138001');
+    expect(audit?.after_json).toContain('***8001');
+  });
+
+  it('重复邮箱/手机号 409，非法参数 400，客服无写权限 403', async () => {
+    const cookie = await loginAdmin('ops');
+    const base = {
+      name: '重复用户',
+      password: 'new-password-123',
+      plan: 'trial',
+      status: 'active',
+      reason: '重复账号测试',
+    };
+    const duplicateEmail = await call<Body>('POST', '/api/admin/users', {
+      cookie,
+      body: { ...base, email: 'alice@example.com', phone: '13800138002' },
+    });
+    expect(duplicateEmail.status).toBe(409);
+    expect(duplicateEmail.body.error).toBe('email_taken');
+
+    const duplicatePhone = await call<Body>('POST', '/api/admin/users', {
+      cookie,
+      body: { ...base, email: 'another@example.com', phone: ALICE_PHONE },
+    });
+    expect(duplicatePhone.status).toBe(409);
+    expect(duplicatePhone.body.error).toBe('phone_taken');
+
+    for (const body of [
+      { ...base, email: 'bad-email', phone: '13800138002' },
+      { ...base, email: 'short@example.com', phone: '13800138002', password: '1234567' },
+      { ...base, email: 'no-reason@example.com', phone: '13800138002', reason: 'x' },
+      { ...base, email: 'extra@example.com', phone: '13800138002', extra: true },
+    ]) {
+      expect((await call('POST', '/api/admin/users', { cookie, body })).status).toBe(400);
+    }
+
+    const support = await call<Body>('POST', '/api/admin/users', {
+      cookie: await loginAdmin('support'),
+      body: { ...base, email: 'support-created@example.com', phone: '13800138003' },
+    });
+    expect(support.status).toBe(403);
+    expect(one<{ n: number }>("SELECT COUNT(*) AS n FROM users WHERE email = 'support-created@example.com'")?.n).toBe(0);
+  });
+
+  it('运营编辑资料：姓名/手机号落库，审计只保留掩码，方案与状态不受影响', async () => {
+    const cookie = await loginAdmin('ops');
+    const updated = await call<Body>('PATCH', '/api/admin/users/u-dave', {
+      cookie,
+      body: { name: '赵Dave（已更正）', phone: '13800009999', reason: '用户申请更正资料' },
+    });
+    expect(updated.status).toBe(200);
+    expect(updated.body).toMatchObject({
+      ok: true,
+      name: '赵Dave（已更正）',
+      plan: 'trial',
+      status: 'active',
+    });
+
+    const row = one<{ name: string; phone: string; plan: string }>(
+      'SELECT name, phone, plan FROM users WHERE id = ?', 'u-dave',
+    );
+    expect(row).toMatchObject({ name: '赵Dave（已更正）', phone: '13800009999', plan: 'trial' });
+
+    const audit = one<{ before_json: string; after_json: string }>(
+      "SELECT before_json, after_json FROM admin_audit_logs WHERE action = 'user.profile.change'",
+    );
+    expect(audit?.before_json).not.toContain('13800000004');
+    expect(audit?.after_json).not.toContain('13800009999');
+    expect(audit?.after_json).toContain('***9999');
+    expect(one<{ n: number }>("SELECT COUNT(*) AS n FROM admin_audit_logs WHERE action = 'user.plan.change'")?.n).toBe(0);
+  });
+
+  it('删除用户：邮箱确认不一致 400，有订单 409，成功后级联清理并写审计', async () => {
+    const cookie = await loginAdmin('ops');
+    const mismatch = await call<Body>('DELETE', '/api/admin/users/u-bob', {
+      cookie,
+      body: { confirmEmail: 'wrong@example.com', reason: '清理测试账号' },
+    });
+    expect(mismatch.status).toBe(400);
+    expect(mismatch.body.error).toBe('email_mismatch');
+
+    const withOrders = await call<Body>('DELETE', '/api/admin/users/u-alice', {
+      cookie,
+      body: { confirmEmail: 'alice@example.com', reason: '清理测试账号' },
+    });
+    expect(withOrders.status).toBe(409);
+    expect(withOrders.body.error).toBe('user_has_orders');
+    expect(one<{ id: string }>('SELECT id FROM users WHERE id = ?', 'u-alice')?.id).toBe('u-alice');
+
+    exec(
+      `INSERT INTO notifications (id, user_id, kind, title, body, read, created_at)
+       VALUES ('n-bob', 'u-bob', 'job', '测试通知', '', 0, ?)`,
+      now(),
+    );
+    exec(
+      `INSERT INTO llm_calls (id, user_id, model, created_at) VALUES ('llm-bob', 'u-bob', 'mock', ?)`,
+      now(),
+    );
+    exec(
+      `INSERT INTO feedback (id, user_id, chapter_id, verdict, created_at)
+       VALUES ('fb-bob', 'u-bob', 'c-1', 'useful', ?)`,
+      now(),
+    );
+
+    const deleted = await call<Body>('DELETE', '/api/admin/users/u-bob', {
+      cookie,
+      body: { confirmEmail: 'bob@example.com', reason: '清理测试账号' },
+    });
+    expect(deleted.status).toBe(200);
+    expect(deleted.body).toMatchObject({ ok: true, id: 'u-bob' });
+    expect(one<{ id: string }>('SELECT id FROM users WHERE id = ?', 'u-bob')).toBeUndefined();
+    expect(one<{ n: number }>("SELECT COUNT(*) AS n FROM notifications WHERE user_id = 'u-bob'")?.n).toBe(0);
+    expect(one<{ n: number }>("SELECT COUNT(*) AS n FROM llm_calls WHERE user_id = 'u-bob'")?.n).toBe(0);
+    expect(one<{ n: number }>("SELECT COUNT(*) AS n FROM feedback WHERE user_id = 'u-bob'")?.n).toBe(0);
+
+    const audit = one<{ action: string; target_id: string; before_json: string; reason: string }>(
+      "SELECT action, target_id, before_json, reason FROM admin_audit_logs WHERE action = 'user.delete'",
+    );
+    expect(audit).toMatchObject({ action: 'user.delete', target_id: 'u-bob', reason: '清理测试账号' });
+    expect(JSON.parse(audit?.before_json ?? 'null')).toMatchObject({ email: 'bob@example.com', status: 'disabled' });
   });
 });
 

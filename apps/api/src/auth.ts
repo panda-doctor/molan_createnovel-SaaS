@@ -14,6 +14,8 @@ export interface AuthUser {
   plan_expires_at: string | null;
   /** 内部账号：1 = 绕过方案/额度限制 */
   unlimited: number;
+  /** 账号域：customer=普通客户；super=内部超级账号 */
+  account_kind: string;
 }
 
 declare global {
@@ -30,7 +32,7 @@ export function currentUser(req: Request): AuthUser | null {
   if (!payload) return null;
   const row = one<AuthUser & { status: string; session_epoch: number }>(
     `SELECT id, email, name, plan, phone, trial_ends_at, plan_expires_at,
-            status, session_epoch, unlimited
+            status, session_epoch, unlimited, account_kind
        FROM users WHERE id = ?`,
     payload.userId,
   );

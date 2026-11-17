@@ -265,8 +265,10 @@ authRouter.get('/me', asyncHandler(async (req, res) => {
     email: user.email,
     name: user.name,
     plan: user.plan,
-    /** 内部账号：UI 据此显示“内部 · 无限制”并隐藏升级入口 */
+    /** 内部账号：UI 据此显示“超级账号 · 无限制”并隐藏升级入口 */
     unlimited: isUnlimited(user),
+    /** customer=普通客户；super=内部超级账号（后台用户管理不可见） */
+    accountKind: user.account_kind === 'super' ? 'super' : 'customer',
     phone: user.phone,
     trialEndsAt: trial.endsAt,
     trialDaysLeft: trial.daysLeft,

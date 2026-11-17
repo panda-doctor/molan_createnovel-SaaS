@@ -57,8 +57,8 @@ adminDashboardRouter.get('/', requirePermission('dashboard:view'), (req, res) =>
   }
   const withRevenue = can(req.admin!.role, 'billing:read');
 
-  const usersTotal = count('SELECT COUNT(*) AS n FROM users');
-  const newUsers = count('SELECT COUNT(*) AS n FROM users WHERE created_at >= ? AND created_at <= ?', from, to);
+  const usersTotal = count('SELECT COUNT(*) AS n FROM customer_users');
+  const newUsers = count('SELECT COUNT(*) AS n FROM customer_users WHERE created_at >= ? AND created_at <= ?', from, to);
   const booksTotal = count('SELECT COUNT(*) AS n FROM books');
   const chaptersTotal = count('SELECT COUNT(*) AS n FROM chapters');
   const wordsTotal = one<{ n: number | null }>('SELECT SUM(word_count) AS n FROM chapters')?.n ?? 0;
@@ -80,7 +80,7 @@ adminDashboardRouter.get('/', requirePermission('dashboard:view'), (req, res) =>
 
   const userSeries = many<{ day: string; n: number }>(
     `SELECT substr(created_at, 1, 10) AS day, COUNT(*) AS n
-       FROM users WHERE created_at >= ? AND created_at <= ?
+       FROM customer_users WHERE created_at >= ? AND created_at <= ?
       GROUP BY day`,
     from, to,
   );

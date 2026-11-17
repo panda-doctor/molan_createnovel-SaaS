@@ -30,6 +30,8 @@ CREATE TABLE IF NOT EXISTS users (
   session_epoch INTEGER NOT NULL DEFAULT 0,
   -- 内部账号：1 = 绕过方案/额度限制（只能由运维脚本设置，不开放 HTTP 修改）
   unlimited INTEGER NOT NULL DEFAULT 0,
+  -- 账号域：customer=普通客户；super=内部超级账号（后台用户管理不可见）
+  account_kind TEXT NOT NULL DEFAULT 'customer' CHECK (account_kind IN ('customer', 'super')),
   -- 手机号：新注册必填，仅做格式 + 唯一校验（不发短信）；历史账号可为 NULL
   phone TEXT,
   -- trial 账号的到期时间（注册时间 + 14 天）；creator/studio 为 NULL
@@ -799,6 +801,14 @@ try {
   /* 列已存在 */
 }
 
+// 轻量迁移：账号域（customer / super）。超级账号仍保留 users 行以持有书籍与任务，
+// 但后台用户管理只通过 customer_users 视图读取，永远看不到它。
+try {
+  db.exec("ALTER TABLE users ADD COLUMN account_kind TEXT NOT NULL DEFAULT 'customer'");
+} catch {
+  /* 列已存在 */
+}
+
 // 手机号唯一：历史账号 phone 为 NULL，不参与唯一约束
 db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_phone ON users(phone) WHERE phone IS NOT NULL');
 
@@ -856,6 +866,16 @@ CREATE INDEX IF NOT EXISTS idx_feedback_status
   ON feedback(status, created_at);
 CREATE INDEX IF NOT EXISTS idx_leads_status
   ON leads(status, created_at);
+`);
+
+// 后台用户管理的只读边界：超级账号（account_kind='super'）不进入客户视图。
+// 显式列而不是 SELECT *，避免未来加列时视图静默漂移。
+db.exec(`
+CREATE VIEW IF NOT EXISTS customer_users AS
+SELECT id, email, name, plan, status, phone, trial_ends_at,
+       plan_expires_at, unlimited, created_at
+  FROM users
+ WHERE account_kind = 'customer';
 `);
 
 /**

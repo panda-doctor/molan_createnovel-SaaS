@@ -30,6 +30,8 @@ export const PLAN_LIMITS: Record<PlanId, PlanLimits> = {
 export interface PlanUser {
   plan?: string | null;
   trial_ends_at?: string | null;
+  /** 账号域：customer=普通客户；super=内部超级账号（后台不可见） */
+  account_kind?: string | null;
   /** 内部账号：1/true = 绕过所有方案与额度限制（见 scripts/internal-account.mjs） */
   unlimited?: number | boolean | null;
 }
@@ -47,7 +49,10 @@ export const UNLIMITED_LIMITS: PlanLimits = {
 };
 
 export function isUnlimited(user: PlanUser | null | undefined): boolean {
-  return Boolean(user && (user.unlimited === 1 || user.unlimited === true));
+  // account_kind='super' 是身份级无限制；unlimited=1 保留给历史/运维开关。
+  return Boolean(user && (
+    user.account_kind === 'super' || user.unlimited === 1 || user.unlimited === true
+  ));
 }
 
 export function planOf(plan: string | null | undefined): PlanId {

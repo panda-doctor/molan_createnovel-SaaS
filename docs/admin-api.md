@@ -27,8 +27,27 @@
 |---|---|---|---|
 | GET | `/users` | `user:read` | 过滤 `q`、`plan`、`status`、`sort`（`createdAt/words/chapters`）、分页 |
 | GET | `/users/:id` | `user:read` | 详情含 `trialEndsAt`、`planExpiresAt`、最近 5 笔订单与 `bookList`（每本书今日额度）；手机号需 `user:read:pii`，否则脱敏 |
-| PATCH | `/users/:id` | `user:write` | body `{plan?,status?,reason}`；只改 `users.plan/status` |
+| POST | `/users` | `user:write` | body `{email,name,phone?,password,plan,status,reason}`；写入加密密码、试用期与审计 `user.create`；不代用户同意协议 |
+| PATCH | `/users/:id` | `user:write` | body `{name?,phone?,plan?,status?,reason}`；改资料写 `user.profile.change`，改方案/状态分别写审计；手机号需 `user:read:pii` |
+| DELETE | `/users/:id` | `user:write` | body `{confirmEmail,reason}`；要求邮箱逐字确认，存在订单或排队/运行中任务时 409；成功写 `user.delete` 并清理无级联外键的数据 |
 | POST | `/users/:id/quota-grants` | `user:write` | body `{bookId,chapters,reason}`；只给**今日**增量补额度，审计 `user.quota.grant` |
+
+### 2.1 数据边界（2026-11-17）
+
+- 用户管理只读写 `users.account_kind='customer'` 的客户，读路径统一走 `customer_users` 视图。
+- `account_kind='super'` 的内部超级账号不进入列表/搜索/详情，也不能被改方案、停用、删除、补额度；相关请求按 `404 not_found` 处理。
+- `admin_users` 是后台管理员表，与 C 端 `users` 独立；同一邮箱可分别存在于两域，密码、状态、角色互不同步，用户管理不展示管理员身份。
+- `users` 字段管理边界：
+
+| 字段 | 用户管理 |
+|---|---|
+| `id` / `email` / `created_at` | 只读 |
+| `name` / `phone` / `plan` / `status` | 可编辑（phone 需 `user:read:pii`） |
+| `trial_ends_at` / `plan_expires_at` | 新建时派生 / 只读 |
+| `password_hash` / `session_epoch` / `unlimited` / `account_kind` | 永不返回、不可编辑 |
+| `email_verified_at` / `terms_accepted_at` | 不暴露编辑 |
+
+超级账号由 `scripts/internal-account.mjs` 管理（`grant/revoke/show/reset-password`），不提供后台 UI。
 
 ## 3. 管理员管理
 

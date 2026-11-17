@@ -9,6 +9,8 @@ export interface User {
   phone?: string | null;
   /** 内部账号：绕过方案/额度限制；UI 隐藏升级入口并显示“无限制” */
   unlimited?: boolean;
+  /** 账号域：customer=普通客户；super=内部超级账号（不进入后台用户管理） */
+  accountKind?: 'customer' | 'super';
   /** trial 到期时间；creator/studio 为 null */
   trialEndsAt?: string | null;
   trialDaysLeft?: number | null;
