@@ -216,7 +216,7 @@ async function sampleSide(
       maxTokens: 8192,
       // 无 Key 时走演示数据：此时两侧生成是 topic 确定性的，指标必然相同——
       // 评测只验证流水线，不反映真实模型差异（脚本会明确提示）
-      mock: () => JSON.stringify(mockCanon(book.topic)),
+      mock: () => JSON.stringify(mockCanon(book.topic, book.genre)),
     });
     latencies.push(Date.now() - started);
     bodies.push(result.content);

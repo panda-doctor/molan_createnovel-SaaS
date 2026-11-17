@@ -18,7 +18,7 @@
 | 怎么收费 | 订阅制：试用 14 天 / 创作者 ¥39/月 / 工作室 ¥199/月；**BYO Key**，平台不代付 token【核验】`apps/api/src/billing/plans.ts:38-70`、`README.md:7` |
 | 技术形态 | TypeScript 全栈；React 18 + Vite 8；Express 4 + zod；`node:sqlite` 单文件（WAL）；无 ORM / Redis / 消息队列；单进程单写【核验】三个 `package.json`、`apps/api/src/db.ts:9-19` |
 | 核心资产 | `packages/engine`：提示词构建、QC 硬门、审稿解析与判定、文风/群像/取向、指标（纯函数，被单测与黄金集锁定）【核验】`packages/engine/src/index.ts:1-11` |
-| 规模 | **91 个 API 端点 / 25 张表（+ `customer_users` 视图）/ 78 个测试文件、559 例**【核验】§12（2026-11-17 复核） |
+| 规模 | **91 个 API 端点 / 25 张表（+ `customer_users` 视图）/ 82 个测试文件、579 例**【核验】§12（2026-11-17 复核） |
 | 跑起来 | `npm install && npm run seed && npm run dev` → API :8787 + Web :5173；`demo@molan.app / demo1234`【核验】`README.md:14-20` |
 | 最大风险 | 单实例不可扩容且无优雅停机（§13） |
 
@@ -63,6 +63,20 @@
 - 当前超级账号由管理员登记（不在仓库中记录邮箱/密码）。
 - 保留：登录/会话安全、限流、内容审核与 AI 标识、结构校验（总章数 5–1000、每卷 3–30、每章 1800–2600）、BYO API Key；超级账号调用 `/billing/orders` 返回 403 `unlimited_account`。
 - 后台看板的用户数/新增用户/用户趋势按 `customer_users` 统计；书籍、章节等内容指标暂不按账号域过滤。
+
+### 1.5 题材画像与防系统流污染（2026-11-17）
+
+- **旧问题**：canon 骨架全局固定 `worldview.power_system`，硬性要求“能力的代价”；章节 `canonSlim` 每章注入 `power_system`、`ledgerFor` 生成【金手指账本】。即使现实/情感题材，模型也会被逼出系统/金手指。
+- **新建页默认题材是 `都市校园·系统流`**，且建书成功后未清草稿，`clientToken` 复用会静默返回旧书；这是“新书写出旧系统流设定”的直接数据链路。
+- **修复**：
+  - 新增 `packages/engine/src/genre-profile.ts`：按题材/主题判定 `realistic | speculative | system`，决定是否有力量体系、是否允许系统面板。
+  - canon 按画像选择骨架/要求：现实向无 `power_system` 且禁止系统/面板/金手指；幻想向可有力量但禁止游戏系统；仅系统流允许面板/任务/积分。
+  - 单章注入前用 `projectCanonForPrompt` 投影：现实向删除 `power_system`、过滤系统 UI 规则；`ledgerFor` 对无力量体系返回空串。
+  - `validateCanon(canon, profile)`：现实向带力量体系或系统 UI 规则 → `canon_invalid`。
+  - `mockCanon/composeChapter` 按题材生成；现实/幻想演示正文不再出现“系统面板”句。
+  - 新建页题材默认空、必须选择；`DRAFT_VERSION=2` 丢弃旧草稿；canon 完成后清草稿；`?new=1` 强制空白。
+  - `POST /books` 同 `clientToken` 但 title/genre/topic/coreSetting 不同 → `409 client_token_conflict`，不再静默返回旧书。
+  - 全局提示词段拒绝具体故事专名与写死的 `power_system`/系统面板结构。
 
 ---
 
@@ -465,7 +479,7 @@ CI（`.github/workflows/ci.yml`）：`npm ci` → 依赖审计（high/critical �
 | 检查 | 结果 |
 |---|---|
 | `tsc --noEmit`（engine / api / web） | **0 error**（2026-11-11 复跑三个包） |
-| `vitest run` | **78 files / 559 tests passed**（2026-11-17 本机全量，提升权限后运行） |
+| `vitest run` | **82 files / 579 tests passed**（2026-11-17 本机全量，提升权限后运行） |
 | API 端点 | **91** 个（auth 16 / credentials 5 / books 16 / chapters 13 / jobs 4 / billing 6 / leads 1 / admin 30）+ `/api/health` |
 | 数据表 | **25**（新增 `quota_grants`；代码与本地库一致） |
 | 唯一/部分唯一约束 | **19**（2026-10-29 口径，本次未复核） |

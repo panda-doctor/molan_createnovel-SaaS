@@ -3,6 +3,7 @@
  * 生产环境必须走真实 DeepSeek 调用；UI 会显示"演示模式"标记。
  */
 import { applyCast, defaultCast, mockCast, villainProfile, type MockCast } from './mock-cast';
+import { genreProfileFor } from '@novel/engine';
 
 const NARRATION = [
   '走廊尽头的窗户开着，风把公告栏上的纸吹得翻卷。',
@@ -94,9 +95,17 @@ function chunkSentences(sentences: string[], perParagraph: number): string[] {
 /** 生成 2000 字以上的演示章节正文（第三人称、无违禁词，不含标题行）。
  * cast 用于把语料里写死的人名换成这本书的人物；省略时保持语料原样。
  */
-export function composeChapter(chapterIndex: number, cast: MockCast = defaultCast()): string {
-  const offset = (chapterIndex * 7) % NARRATION.length;
-  const rotated = [...NARRATION.slice(offset), ...NARRATION.slice(0, offset)];
+export function composeChapter(
+  chapterIndex: number, cast: MockCast = defaultCast(), genre = '',
+): string {
+  const profile = genreProfileFor(genre, '');
+  // 现实/幻想向不出现系统面板句；未传 genre 时保持旧输出，兼容 seed/测试
+  const allowSystemPanel = !genre || profile.allowsSystemUI;
+  const narration = allowSystemPanel
+    ? NARRATION
+    : NARRATION.filter((line) => !/系统面板|积分余额|技能剩余次数/.test(line));
+  const offset = (chapterIndex * 7) % narration.length;
+  const rotated = [...narration.slice(offset), ...narration.slice(0, offset)];
   const dialogueOffset = (chapterIndex * 3) % DIALOGUE.length;
   const dialogue = [...DIALOGUE.slice(dialogueOffset), ...DIALOGUE.slice(0, dialogueOffset)];
 
@@ -120,9 +129,10 @@ export function composeChapter(chapterIndex: number, cast: MockCast = defaultCas
   return applyCast(text, cast);
 }
 
-export function mockCanon(topic: string) {
+export function mockCanon(topic: string, genre = '') {
   const cast = mockCast(topic);
-  return {
+  const profile = genreProfileFor(genre, topic);
+  const canon: Record<string, any> = {
     worldview: {
       era_and_region: { era: '当代', region: '江海市大学城', society: '普通工薪与校园阶层并存', atmosphere: '日常之下暗流涌动' },
       core_rules: [
@@ -177,6 +187,37 @@ export function mockCanon(topic: string) {
       '能自己承担的成本不转嫁给别人',
     ],
   };
+
+  const worldview = canon.worldview as Record<string, unknown>;
+  if (profile.engine === 'realistic') {
+    // 演示模式也不能给现实向故事硬塞系统/金手指
+    delete worldview.power_system;
+    worldview.core_rules = [
+      { rule: '所有事件遵循现实因果，没有超自然力量', applicable_to: '全体', irreversible: true },
+      { rule: '冲突来自人物关系、职业、时代与家庭压力', applicable_to: '全体', irreversible: true },
+    ];
+    canon.invariant_rules = [
+      '本作没有系统、面板、金手指、异能、修仙或超能力',
+      '所有伤害与解决都必须符合现实逻辑',
+      '角色行为必须受身份、年龄与现实资源约束',
+      '绝不出现系统提示音、任务、积分、兑换或签到',
+    ];
+    canon.main_line.overall_goal = `围绕「${topic}」展开一段现实向故事`;
+  } else if (profile.engine === 'speculative') {
+    worldview.power_system = {
+      acquire: '通过长期训练/修炼积累力量，不靠游戏化任务',
+      redeem: '按境界与条件使用，越级要付出代价',
+      cost: '透支会造成反噬或不可逆损伤',
+      bottom_line: '不得滥杀、操控他人或掠夺无辜',
+    };
+    canon.invariant_rules = [
+      '力量来自长期积累，不出现游戏面板、任务、积分或签到',
+      '越级使用力量必须付出代价',
+      '任何伤害都必须符合世界规则与人物处境',
+      '主角不得无代价获得力量',
+    ];
+  }
+  return canon;
 }
 
 export function mockBlueprint(volumeIndex: number, start: number, count: number) {

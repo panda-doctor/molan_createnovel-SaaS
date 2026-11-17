@@ -10,9 +10,11 @@ import {
   buildSummaryPrompt,
   decide,
   formatIssues,
+  genreProfileFor,
   parseReview,
   parseSummary,
   pickCast,
+  projectCanonForPrompt,
   runQc,
   type QcReport,
   type ReviewReport,
@@ -70,16 +72,18 @@ interface VolumeRow {
   cliffhanger: string; chapter_plan: string; blueprint_source: string; blueprint_error: string | null;
 }
 
-function canonSlim(canon: Record<string, unknown>): string {
+export function canonSlim(canon: Record<string, unknown>, profile: { hasPowerSystem: boolean }): string {
   const worldview = (canon.worldview ?? {}) as Record<string, unknown>;
-  return JSON.stringify({
+  const slim: Record<string, unknown> = {
     overall_goal: (canon.main_line as Record<string, unknown> | undefined)?.overall_goal ?? '',
     invariant_rules: canon.invariant_rules ?? [],
     behavior_principles: canon.behavior_principles ?? [],
-    power_system: worldview.power_system ?? {},
     core_rules: worldview.core_rules ?? [],
     tone: worldview.tone ?? {},
-  });
+  };
+  // 现实向连空字段都不能出现：模型看到 power_system 这个键就会尝试补一个系统
+  if (profile.hasPowerSystem) slim.power_system = worldview.power_system ?? {};
+  return JSON.stringify(slim);
 }
 
 function castFor(canon: Record<string, unknown>, chapterIndex: number, castPolicy?: unknown): string {
@@ -96,7 +100,9 @@ function redlineFor(canon: Record<string, unknown>): string {
   return [...rules, ...principles].map((line) => `- ${line}`).join('\n');
 }
 
-function ledgerFor(canon: Record<string, unknown>): string {
+function ledgerFor(canon: Record<string, unknown>, profile: { hasPowerSystem: boolean }): string {
+  // 现实向没有力量体系：不注入金手指账本，避免单章被“系统/积分”带跑
+  if (!profile.hasPowerSystem) return '';
   const worldview = (canon.worldview ?? {}) as Record<string, unknown>;
   const power = (worldview.power_system ?? {}) as Record<string, string>;
   return [power.acquire, power.redeem, power.cost, power.bottom_line].filter(Boolean).join('；');
@@ -223,8 +229,10 @@ async function buildVolume(
 
   const start = (volumeIndex - 1) * book.volume_size + 1;
   const count = Math.min(book.volume_size, book.total_chapters - start + 1);
+  const profile = genreProfileFor(book.genre, book.topic);
   const canon = parseJson<Record<string, unknown>>(book.canon_json, {});
-  const mainLine = (canon.main_line ?? {}) as Record<string, unknown>;
+  const promptCanon = projectCanonForPrompt(canon, profile);
+  const mainLine = (promptCanon.main_line ?? {}) as Record<string, unknown>;
 
   const prompt = buildBlueprintPrompt({
     bookTitle: book.title,
@@ -234,7 +242,7 @@ async function buildVolume(
     chapterCount: count,
     mainLineGoal: String(mainLine.overall_goal ?? book.topic),
     stageText: JSON.stringify(mainLine.stages ?? []),
-    ledgerText: ledgerFor(canon),
+    ledgerText: ledgerFor(promptCanon, profile),
     overrides: promptOverrides(),
   });
 
@@ -768,9 +776,11 @@ async function produceChapter(
     : '无';
 
   const outlineText = `本卷主题：${volume.theme}\n本章任务：${chapterTask || '按主线推进，制造新的阻力'}`;
-  const canonText = canonSlim(canon);
-  const castText = castFor(canon, chapterIndex, policies.cast);
-  const redlineText = redlineFor(canon);
+  const profile = genreProfileFor(book.genre, book.topic);
+  const promptCanon = projectCanonForPrompt(canon, profile);
+  const canonText = canonSlim(promptCanon, profile);
+  const castText = castFor(promptCanon, chapterIndex, policies.cast);
+  const redlineText = redlineFor(promptCanon);
   // 跨卷长程记忆只注入「当前卷之前」的卷：重生成本卷章节时不能提前看到本卷结局（R7）
   const volumeText = volumeSummariesText(book.id, volume.volume_index);
   // 人物当前状态（只含与上一卷不同的字段）：缺失时为空串，两处提示词都不产生该段
@@ -784,12 +794,14 @@ async function produceChapter(
     chapterIndex,
     chapterTask,
     volumeTheme: volume.theme,
+    genre: book.genre,
+    topic: book.topic,
     canonText,
     castText,
     prevSummaries,
     outlineText,
     redlineText,
-    ledgerText: ledgerFor(canon),
+    ledgerText: ledgerFor(promptCanon, profile),
     platformBlock: platformBlockFor(book.platform),
     // 文风预设：未知/为空时回落到默认块；有覆盖时优先用覆盖文本（历史书行为不变）
     styleBlock: styleBlockFor(book.style_preset),
@@ -806,7 +818,7 @@ async function produceChapter(
   const demoCast = castFromCanon(canon, book.topic);
   const mainResult = await callLlm({
     userId, apiKey: key, prompt, temperature: 0.7, maxTokens: LLM_BUDGETS.chapter, jobId, chapterIndex,
-    mock: () => { usedMock[0] = true; return composeChapter(chapterIndex, demoCast); },
+    mock: () => { usedMock[0] = true; return composeChapter(chapterIndex, demoCast, book.genre); },
   });
 
   let text = mainResult.content;
@@ -841,9 +853,9 @@ async function produceChapter(
       userId, apiKey: key, temperature: 0.7, maxTokens: LLM_BUDGETS.rewrite, jobId, chapterIndex,
       prompt: buildRewritePrompt({
         chapterIndex, previousText: text, qcBlock: buildQcBlock(qc), p0Block: buildP0Block(report),
-        reviewIssues: formatIssues(report, qc), outlineText, redlineText: redlineFor(canon), targetWords,
+        reviewIssues: formatIssues(report, qc), outlineText, redlineText: redlineFor(promptCanon), targetWords,
       }),
-      mock: () => composeChapter(chapterIndex, demoCast),
+      mock: () => composeChapter(chapterIndex, demoCast, book.genre),
     });
     text = rewrite.content;
     qc = runQc(text);

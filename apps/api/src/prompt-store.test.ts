@@ -216,6 +216,15 @@ describe('追溯快照（S7）', () => {
   });
 });
 
+describe('全局提示词段防护', () => {
+  it('拒绝具体故事专名与写死的系统流结构', () => {
+    expect(() => store.saveSegment('canon.skeleton', '能力的代价：许星使用系统技能必须消耗情商点'))
+      .toThrow(/具体故事专名/);
+    expect(() => store.saveSegment('canon.skeleton', '{"worldview":{"power_system":{"acquire":"积分"}}}'))
+      .toThrow(/力量体系/);
+  });
+});
+
 describe('审计', () => {
   it('写入与回滚都会落 events 审计行', () => {
     const saved = store.saveSegment('canon.skeleton', '审计测试', { actor: 'ops' });

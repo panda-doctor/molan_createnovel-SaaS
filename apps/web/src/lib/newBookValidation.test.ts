@@ -48,6 +48,7 @@ describe('validateBookForm', () => {
   const valid = {
     ...DEFAULT_BOOK_FORM,
     title: '济世积分',
+    genre: '都市校园·系统流',
     topic: '江海大学学生觉醒济世积分系统，每次使用都要付出代价',
   };
 

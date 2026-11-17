@@ -6,7 +6,7 @@ import {
 import { api, ApiError } from '../lib/api';
 import type { BookDetail, Canon, Platform } from '../lib/types';
 import { cn, formatWords } from '../lib/format';
-import { CUSTOM_GENRE, genreHint, genreOptions } from '../lib/genres';
+import { CUSTOM_GENRE, genreEngineLabel, genreHint, genreOptions } from '../lib/genres';
 import { DEFAULT_STYLE_PRESET, STYLE_PRESET_OPTIONS } from '../lib/stylePresets';
 import { CanonPreview } from '../components/book/CanonPreview';
 import { CastEditor } from '../components/book/CastEditor';
@@ -139,6 +139,8 @@ export default function NewBook() {
         setJobId('');
         setPhase('canonPreview');
         setStep(2);
+        // 这本书已完成：清理草稿，下一次新建必须是空白表单
+        if (user?.id) clearDraft(user.id);
         return detail;
       }
       if (detail.canonJob?.status === 'queued' || detail.canonJob?.status === 'running') {
@@ -173,6 +175,13 @@ export default function NewBook() {
     if (!user?.id || restored.current) return;
     restored.current = true;
 
+    // 从书架点“新建”时强制空白：不能把上一本已完成的书当草稿恢复
+    if (searchParams.get('new') === '1') {
+      clearDraft(user.id);
+      setClientToken(newClientToken());
+      return;
+    }
+
     const requestedBookId = searchParams.get('book') ?? '';
     const draft = loadDraft(user.id);
     // 既没有本地草稿、也不是从书架带进来时，保持空白表单
@@ -194,14 +203,14 @@ export default function NewBook() {
     }
   }, [user?.id, syncBook, searchParams]);
 
-  // 表单变化 500ms 防抖写入草稿
+  // 表单变化 500ms 防抖写入草稿；canon 预览阶段不再写回，避免清掉后又恢复旧书
   useEffect(() => {
-    if (!user?.id || !restored.current) return;
+    if (!user?.id || !restored.current || phase === 'canonPreview') return;
     const timer = setTimeout(() => {
-      saveDraft(user.id, { form, step, bookId, jobId, clientToken });
+      saveDraft(user.id, { form, step, bookId, jobId, clientToken, completed: false });
     }, 500);
     return () => clearTimeout(timer);
-  }, [user?.id, form, step, bookId, jobId, clientToken]);
+  }, [user?.id, form, step, bookId, jobId, clientToken, phase]);
 
   // 任务终态：成功后以服务端书籍为准，失败则进入可重试/可回退/可删除的失败态
   useEffect(() => {
@@ -226,6 +235,7 @@ export default function NewBook() {
   };
 
   const resetAll = () => {
+    if (user?.id) clearDraft(user.id);
     setForm(DEFAULT_BOOK_FORM);
     setErrors({});
     setPhase('form');
@@ -277,7 +287,20 @@ export default function NewBook() {
     try {
       let reused = false;
       if (!id) {
-        const created = await api.createBook({ ...form, volumeSize, clientToken });
+        const createBook = (token: string) => api.createBook({ ...form, volumeSize, clientToken: token });
+        let created: Awaited<ReturnType<typeof api.createBook>>;
+        try {
+          created = await createBook(clientToken);
+        } catch (caught) {
+          // 旧草稿 token 已用于另一本书：换新 token 重试，不能静默加载旧书
+          if (caught instanceof ApiError && caught.code === 'client_token_conflict') {
+            const nextToken = newClientToken();
+            setClientToken(nextToken);
+            created = await createBook(nextToken);
+          } else {
+            throw caught;
+          }
+        }
         id = created.id;
         reused = created.reused;
         setBookId(id);
@@ -423,6 +446,7 @@ export default function NewBook() {
 
   const startFirstVolume = async () => {
     if (!bookId) return;
+    if (user?.id) clearDraft(user.id);
     setError('');
     try {
       if (user?.plan === 'trial') await api.generateNext(bookId);
@@ -572,6 +596,7 @@ export default function NewBook() {
                           update({ genre: event.target.value });
                         }}
                       >
+                        {!form.genre ? <option value="" disabled>请选择题材</option> : null}
                         {genreOptions(form.genre).map((item) => (
                           <option key={item.value} value={item.value}>{item.value}</option>
                         ))}
@@ -580,8 +605,11 @@ export default function NewBook() {
                       <ChevronDown size={15} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-ink-faint" />
                     </div>
                   )}
-                  <p className="mt-1.5 text-[11.5px] leading-relaxed text-ink-faint">
-                    {customGenre ? '自定义题材会作为【类型】写进生成提示词。' : genreHint(form.genre)}
+                  <p className="mt-1.5 flex flex-wrap items-center gap-2 text-[11.5px] leading-relaxed text-ink-faint">
+                    <span>{customGenre ? '自定义题材会作为【类型】写进生成提示词。' : genreHint(form.genre)}</span>
+                    {genreEngineLabel(form.genre) ? (
+                      <span className="chip border-ink/10 bg-white/70 text-[10px] text-ink-soft">{genreEngineLabel(form.genre)}</span>
+                    ) : null}
                   </p>
                   {errors.genre ? <p id="genre-error" className="mt-1 text-[11.5px] text-brick">{errors.genre}</p> : null}
                 </div>
@@ -983,7 +1011,10 @@ export default function NewBook() {
                   {user?.plan === 'trial' ? '生成第一章' : '生成第一卷'}
                 </button>
                 <button
-                  onClick={() => navigate(`/app/books/${bookId}`)}
+                  onClick={() => {
+                    if (user?.id) clearDraft(user.id);
+                    navigate(`/app/books/${bookId}`);
+                  }}
                   className="inline-flex h-10 items-center rounded-xl border border-ink/12 bg-white px-4 text-[13.5px] text-ink hover:border-teal-500/40"
                 >
                   稍后再说

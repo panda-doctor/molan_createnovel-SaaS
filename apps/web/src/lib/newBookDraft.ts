@@ -6,7 +6,8 @@ import { DEFAULT_BOOK_FORM, type BookForm } from './newBookValidation';
  */
 
 export const DRAFT_TTL_MS = 24 * 60 * 60 * 1000;
-export const DRAFT_VERSION = 1;
+// v2：完成过的书不再恢复；旧版（v1）草稿会在首次读取时丢弃，避免旧系统流设定继续冒充新书。
+export const DRAFT_VERSION = 2;
 
 export interface NewBookDraft {
   version: number;
@@ -16,6 +17,8 @@ export interface NewBookDraft {
   bookId: string;
   jobId: string;
   clientToken: string;
+  /** 已生成 canon 的书不再作为“新书草稿”恢复 */
+  completed?: boolean;
   savedAt: number;
 }
 
@@ -51,7 +54,7 @@ export function loadDraft(userId: string, nowMs: number = Date.now()): NewBookDr
       store.removeItem(keyOf(userId));
       return null;
     }
-    if (nowMs - parsed.savedAt > DRAFT_TTL_MS) {
+    if (nowMs - parsed.savedAt > DRAFT_TTL_MS || parsed.completed === true) {
       store.removeItem(keyOf(userId));
       return null;
     }
@@ -62,6 +65,7 @@ export function loadDraft(userId: string, nowMs: number = Date.now()): NewBookDr
       bookId: typeof parsed.bookId === 'string' ? parsed.bookId : '',
       jobId: typeof parsed.jobId === 'string' ? parsed.jobId : '',
       clientToken: typeof parsed.clientToken === 'string' ? parsed.clientToken : '',
+      completed: false,
       savedAt: parsed.savedAt,
     };
   } catch {

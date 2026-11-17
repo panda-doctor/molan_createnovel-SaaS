@@ -121,7 +121,7 @@ export default function Bookshelf() {
         </div>
         {canCreate ? (
           <Link
-            to="/app/books/new"
+            to="/app/books/new?new=1"
             className="inline-flex h-10 items-center gap-2 rounded-xl bg-teal-600 px-4 text-[13.5px] font-medium text-white transition hover:bg-teal-500"
           >
             <Plus size={15} />
@@ -222,7 +222,7 @@ export default function Bookshelf() {
             用一句设定建第一本书：选择题材与平台，生成设定卡，再决定要不要开第一卷。
           </p>
           <Link
-            to="/app/books/new"
+            to="/app/books/new?new=1"
             className="mt-6 inline-flex h-10 items-center gap-2 rounded-xl bg-teal-600 px-4 text-[13.5px] font-medium text-white hover:bg-teal-500"
           >
             建第一本书
@@ -336,7 +336,7 @@ export default function Bookshelf() {
 
           {canCreate ? (
             <Link
-              to="/app/books/new"
+              to="/app/books/new?new=1"
               className="flex h-full min-h-[260px] flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-ink/15 bg-white/30 text-ink-faint transition hover:border-teal-500/40 hover:bg-white/60 hover:text-teal-700"
             >
               <Plus size={24} />

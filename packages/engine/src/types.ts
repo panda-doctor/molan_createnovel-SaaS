@@ -40,6 +40,9 @@ export interface ChapterPromptInput {
   bookTitle: string;
   chapterIndex: number;
   chapterTitle?: string;
+  /** 题材/主题：用于注入题材边界（现实向不出现系统/金手指） */
+  genre?: string;
+  topic?: string;
   /** 卷蓝图里本章的任务分工 */
   chapterTask?: string;
   volumeTheme?: string;

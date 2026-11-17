@@ -1,4 +1,7 @@
-import { buildCanonPrompt, PLATFORM_BLOCKS, randomOrientation } from '@novel/engine';
+import {
+  buildCanonPrompt, findSystemLeak, genreProfileFor, PLATFORM_BLOCKS, powerSystemFilled,
+  randomOrientation, type GenreProfile,
+} from '@novel/engine';
 import { exec, logEvent, many, now, one, uid } from './db';
 import { apiKeyFor } from './api-key';
 import { callLlm, classifyLlmError, extractJson, type LlmFailureCode } from './llm';
@@ -47,7 +50,7 @@ export interface CanonJobView {
 }
 
 /** 结构与 PATCH /books/:id/canon 的校验口径保持一致，避免两处判定漂移。 */
-export function validateCanon(canon: unknown): CanonValidation {
+export function validateCanon(canon: unknown, profile?: GenreProfile): CanonValidation {
   const value = (canon ?? {}) as Record<string, unknown>;
   const heroes = Array.isArray(value.protagonist_team) ? value.protagonist_team : [];
   const rules = Array.isArray(value.invariant_rules) ? value.invariant_rules : [];
@@ -56,6 +59,17 @@ export function validateCanon(canon: unknown): CanonValidation {
   if (!value.main_line) issues.push('缺少主线');
   if (heroes.length < 2) issues.push('主角团至少 2 人');
   if (rules.length < 3) issues.push('铁律至少 3 条');
+  if (profile && profile.engine !== 'system') {
+    // 现实向不允许力量体系；幻想向可以有力量，但不允许游戏化系统面板/任务/积分。
+    if (!profile.hasPowerSystem && powerSystemFilled(value)) {
+      issues.push('现实向题材不应包含力量/能力体系');
+    }
+    if (findSystemLeak(value)) {
+      issues.push(profile.hasPowerSystem
+        ? '幻想向题材不应出现系统面板/任务/积分/签到'
+        : '现实向题材不应出现系统/金手指/积分/签到');
+    }
+  }
   return { ok: issues.length === 0, issues };
 }
 
@@ -213,6 +227,7 @@ export async function runCanonJob(jobId: string): Promise<void> {
     updateJob(jobId, { status: 'running', ...phasePatch('prepared', '准备提示词') });
     // 每次生成随机挑一条人设取向：降低跨书同质化（取向会随 canon 一起落库，便于追溯）
     const orientation = randomOrientation();
+    const profile = genreProfileFor(book.genre, book.topic);
     const prompt = buildCanonPrompt({
       topic: book.topic,
       genre: book.genre,
@@ -235,7 +250,7 @@ export async function runCanonJob(jobId: string): Promise<void> {
       maxTokens: LLM_BUDGETS.canon,
       timeoutMs: 180_000,
       jobId,
-      mock: () => JSON.stringify(mockCanon(book.topic)),
+      mock: () => JSON.stringify(mockCanon(book.topic, book.genre)),
     });
 
     if (isCancelled(jobId)) return;
@@ -243,7 +258,7 @@ export async function runCanonJob(jobId: string): Promise<void> {
     const canon = extractJson<Record<string, unknown>>(result.content);
     // 记录本次取向：作者能在「JSON 高级」里看到，也解释了不同书的人设为何不同
     if (canon && typeof canon === 'object') canon.orientation = orientation;
-    const validation = validateCanon(canon);
+    const validation = validateCanon(canon, profile);
     if (!validation.ok) {
       // 保留半成品：作者可以在新建页直接补齐人物后保存，不必重掷模型
       salvageCanonDraft(book.id, canon);

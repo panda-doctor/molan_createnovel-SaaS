@@ -1,8 +1,9 @@
 import { CHARACTER_ROLES } from './cast';
 import { DEFAULT_STYLE_BLOCK, PLATFORM_BLOCKS } from './constants';
+import { genreProfileFor } from './genre-profile';
 import {
-  DEFAULT_BLUEPRINT_REQUIREMENTS, DEFAULT_CANON_REQUIREMENTS, DEFAULT_CANON_SKELETON,
-  DEFAULT_SUMMARY_SPEC, renderSegment, type PromptOverrides,
+  DEFAULT_BLUEPRINT_REQUIREMENTS, DEFAULT_SUMMARY_SPEC,
+  canonRequirementsFor, canonSkeletonFor, renderSegment, type PromptOverrides,
 } from './segments';
 import type { ChapterPromptInput } from './types';
 
@@ -13,6 +14,8 @@ export function buildChapterPrompt(input: ChapterPromptInput): string {
   const ledger = input.ledgerText
     ? `\n【金手指账本（严格一致，不得虚构结算）】${input.ledgerText}`
     : '';
+  // genre 只有调用方显式传入时才加边界；不传时输出与旧版逐字一致（snapshot 兼容）
+  const profile = input.genre ? genreProfileFor(input.genre, input.topic) : null;
   return [
     `你是签约级网文作者，正在写《${input.bookTitle}》第${input.chapterIndex}章正文（第三人称有限视角，只输出正文，不要标题/编号/解释）。`,
     input.chapterIndex <= 3
@@ -20,6 +23,7 @@ export function buildChapterPrompt(input: ChapterPromptInput): string {
       : '',
     style,
     platform,
+    profile ? `【题材边界】${profile.chapterGuidance}` : '',
     `【全书设定（精简，必须遵守）】${input.canonText}`,
     `【本章出场人物·完整档案（性格/说话方式/关系/背景必须严格贴合，不得写成类型模板）】${input.castText}`,
     // 人物当前状态只列"与初始设定的差异"，避免与 canon 段重复占预算；缺失时不留痕
@@ -85,9 +89,10 @@ export function buildCanonPrompt(args: {
   overrides?: PromptOverrides;
 }): string {
   const { topic, genre, platform, coreSetting, totalChapters, volumeSize, wordsPerChapter, cast, orientation } = args;
+  const profile = genreProfileFor(genre, topic);
   // 段文本可被覆盖；占位符由代码渲染，保证动态值不会因覆盖而丢失
-  const skeleton = renderSegment(args.overrides?.canonSkeleton ?? DEFAULT_CANON_SKELETON);
-  const requirements = renderSegment(args.overrides?.canonRequirements ?? DEFAULT_CANON_REQUIREMENTS, {
+  const skeleton = renderSegment(args.overrides?.canonSkeleton ?? canonSkeletonFor(profile));
+  const requirements = renderSegment(args.overrides?.canonRequirements ?? canonRequirementsFor(profile), {
     totalVolumes: String(Math.ceil(totalChapters / volumeSize)),
     characterRoles: CHARACTER_ROLES.map((role) => `「${role}」`).join(''),
   });
@@ -100,6 +105,8 @@ export function buildCanonPrompt(args: {
 【总章数】${totalChapters}
 【每卷章数】${volumeSize}
 【单章目标字数】${wordsPerChapter}
+
+【题材边界】${profile.canonGuidance}
 
 ${orientation ? `【本次人设取向】在满足全部硬性要求的前提下，本次生成请侧重：${orientation}` : ''}
 

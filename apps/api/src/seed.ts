@@ -40,7 +40,7 @@ function main(): void {
   const totalChapters = 60;
   const volumeSize = 5;
   const wordsPerChapter = 2200;
-  const canon = mockCanon(TOPIC);
+  const canon = mockCanon(TOPIC, '都市校园·系统流');
   // 样书正文的人名必须与它自己的 canon 一致
   const cast = castFromCanon(canon, TOPIC);
   const totalVolumes = Math.ceil(totalChapters / volumeSize);
@@ -71,7 +71,7 @@ function main(): void {
   );
 
   for (let index = 1; index <= 5; index += 1) {
-    let text = composeChapter(index, cast);
+    let text = composeChapter(index, cast, '都市校园·系统流');
     if (index === 4) {
       // 故意保留一版"不合格"稿件，用于演示审稿与重写闭环
       text = `我站在走廊里，看着窗外的雨，仿佛一切都与我无关。${text}`.split(cast.hero.name).join('我')
@@ -118,7 +118,7 @@ function main(): void {
     uid(), userId, 'job', '第一卷已完成', '5 章已生成，其中 1 章待复审（第 4 章·视角漂移）', now(),
   );
 
-  const chapters = ['1', '2', '3', '4', '5'].map((index) => analyzeProse(composeChapter(Number(index))));
+  const chapters = ['1', '2', '3', '4', '5'].map((index) => analyzeProse(composeChapter(Number(index), cast, '都市校园·系统流')));
   console.log('演示数据已写入：');
   console.log(`  登录：${EMAIL} / ${PASSWORD}`);
   console.log(`  书籍：${BOOK_TITLE}（60 章计划 / 12 卷 / 5 章每卷）`);

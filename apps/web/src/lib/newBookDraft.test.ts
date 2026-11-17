@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_BOOK_FORM } from './newBookValidation';
-import { DRAFT_TTL_MS, clearDraft, loadDraft, newClientToken, saveDraft } from './newBookDraft';
+import { DRAFT_TTL_MS, DRAFT_VERSION, clearDraft, loadDraft, newClientToken, saveDraft } from './newBookDraft';
 
 class MemoryStorage {
   private map = new Map<string, string>();
@@ -74,6 +74,24 @@ describe('newBookDraft', () => {
 
     store.setItem('molan:new-book:user-1', JSON.stringify({ ...draft, version: 99, savedAt: Date.now() }));
     expect(loadDraft('user-1')).toBeNull();
+  });
+
+  it('旧版 v1 草稿与已完成草稿都不再恢复', () => {
+    const store = withStorage();
+    store.setItem('molan:new-book:user-1', JSON.stringify({
+      ...draft,
+      version: 1,
+      savedAt: Date.now(),
+    }));
+    expect(loadDraft('user-1')).toBeNull();
+
+    saveDraft('user-1', { ...draft, completed: true });
+    expect(loadDraft('user-1')).toBeNull();
+    expect(DRAFT_VERSION).toBe(2);
+  });
+
+  it('默认建书表单不再预选系统流', () => {
+    expect(DEFAULT_BOOK_FORM.genre).toBe('');
   });
 
   it('clearDraft 后不再恢复', () => {

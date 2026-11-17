@@ -29,6 +29,22 @@ export class PromptSegmentError extends Error {
   }
 }
 
+/** 全局提示词段里出现具体故事内容，会污染所有题材（当前系统流事故的教训）。 */
+const STORY_SPECIFIC_TERMS = /许星|林小雨|苏雅|楚幼微|三位女主|共情过载|情商点/;
+/** 力量体系由题材画像决定；全局段不允许写死系统流结构。 */
+const SYSTEM_STRUCTURE_TERMS = /"power_system"|金手指|系统面板|签到|积分兑换/;
+
+function storySpecificIssues(key: string, body: string): string[] {
+  const issues: string[] = [];
+  if (STORY_SPECIFIC_TERMS.test(body)) {
+    issues.push('含具体故事专名/剧情词，不能作为全局提示词段');
+  }
+  if (key.startsWith('canon.') && SYSTEM_STRUCTURE_TERMS.test(body)) {
+    issues.push('全局 canon 段不能写死力量体系/系统流字段；它应由题材画像按需生成');
+  }
+  return issues;
+}
+
 /**
  * 可覆盖段注册表：key → 代码默认值。
  * 新增可覆盖段 = 在这里加一行；这里没有的 key 无法被覆盖。
@@ -240,7 +256,7 @@ export function saveSegment(key: string, body: string, options: { note?: string;
   if (!isOverridable(key)) {
     throw new PromptSegmentError(`提示词段 ${key} 不在可覆盖白名单内，拒绝写入`);
   }
-  const issues = validateSegmentText(body);
+  const issues = [...validateSegmentText(body), ...storySpecificIssues(key, body)];
   if (issues.length) throw new PromptSegmentError(`提示词段 ${key} 校验未通过：${issues.join('；')}`);
 
   const sha256 = createHash('sha256').update(body, 'utf8').digest('hex');
@@ -266,6 +282,10 @@ export function saveSegment(key: string, body: string, options: { note?: string;
 export function activateSegment(key: string, version: number, actor = ''): void {
   const row = one<{ version: number }>('SELECT version FROM prompt_segments WHERE key = ? AND version = ?', key, version);
   if (!row) throw new PromptSegmentError(`提示词段 ${key} v${version} 不存在，无法回滚`);
+  const issues = storySpecificIssues(key, segmentBody(key, version));
+  if (issues.length) {
+    throw new PromptSegmentError(`提示词段 ${key} v${version} 不能激活：${issues.join('；')}`);
+  }
   transaction(() => {
     run('UPDATE prompt_segments SET is_active = 0 WHERE key = ?', key);
     run('UPDATE prompt_segments SET is_active = 1 WHERE key = ? AND version = ?', key, version);

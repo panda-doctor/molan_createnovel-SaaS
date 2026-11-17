@@ -3,8 +3,8 @@ import { CUSTOM_GENRE, GENRES, genreHint, genreOptions } from './genres';
 import { BOOK_LIMITS, DEFAULT_BOOK_FORM } from './newBookValidation';
 
 describe('题材预设', () => {
-  it('默认题材必须在预设里，否则新建页会多出一个冗余选项', () => {
-    expect(GENRES.some((item) => item.value === DEFAULT_BOOK_FORM.genre)).toBe(true);
+  it('默认不预选题材，避免所有新书默认变成系统流', () => {
+    expect(DEFAULT_BOOK_FORM.genre).toBe('');
   });
 
   it('每一条都满足服务端的题材长度约束', () => {
@@ -34,7 +34,7 @@ describe('题材预设', () => {
   });
 
   it('hint 覆盖预设与自定义两种情况', () => {
-    expect(genreHint(DEFAULT_BOOK_FORM.genre)).toBe(GENRES[0].hint);
+    expect(genreHint(GENRES[0].value)).toBe(GENRES[0].hint);
     expect(genreHint('不存在的题材')).toContain('自定义题材');
   });
 });

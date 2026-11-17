@@ -28,7 +28,8 @@ export type BookFormErrors = Partial<Record<keyof BookForm, string>>;
 
 export const DEFAULT_BOOK_FORM: BookForm = {
   title: '',
-  genre: '都市校园·系统流',
+  // 不再默认系统流：题材必须由作者明确选择，避免“写什么类型都变系统文”
+  genre: '',
   platform: 'fanqie',
   topic: '',
   coreSetting: '',

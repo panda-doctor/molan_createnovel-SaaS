@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { aggregateMetrics, analyzeProse, buildCanonPrompt, PLATFORM_BLOCKS, randomOrientation, stylePresetIds } from '@novel/engine';
+import { aggregateMetrics, analyzeProse, buildCanonPrompt, genreProfileFor, PLATFORM_BLOCKS, randomOrientation, stylePresetIds } from '@novel/engine';
 import { exec, logEvent, many, now, one, parseJson, uid } from '../db';
 import { requireAuth } from '../auth';
 import { apiKeyFor, BlueprintError, enqueueChapter, enqueueVolume, isPlaceholderBlueprintPlan, regenerateVolumeBlueprint } from '../generation';
@@ -155,8 +155,20 @@ booksRouter.post('/', asyncHandler(async (req, res) => {
   }
   const clientToken = input.clientToken?.trim() || null;
 
-  // 幂等：同一 token 命中既有书时直接返回，不消耗方案额度，也不再落新行
+  // 幂等：同一 token 必须是同一份建书输入。若 token 被旧草稿复用、字段却变了，
+  // 不能静默返回旧书（否则新书会“继承”上一本的 canon / 题材）。
   const respondReused = (book: BookRow): void => {
+    const samePayload = book.title === input.title
+      && book.genre === input.genre
+      && book.topic === input.topic
+      && (book.core_setting ?? '') === (input.coreSetting ?? '');
+    if (!samePayload) {
+      res.status(409).json({
+        error: 'client_token_conflict',
+        message: '该草稿已用于另一本书，请重新新建（不要沿用旧草稿）',
+      });
+      return;
+    }
     res.json({ id: book.id, status: book.status, reused: true });
   };
   if (clientToken) {
@@ -427,7 +439,7 @@ booksRouter.patch('/:id/canon', asyncHandler(async (req, res) => {
 
   const canon = parsed.data.canon;
   // 复用 canon.ts#validateCanon：与生成路径同一口径，并且能列出具体差哪几项
-  const validation = validateCanon(canon);
+  const validation = validateCanon(canon, genreProfileFor(book.genre, book.topic));
   if (!validation.ok) {
     res.status(422).json({
       error: 'canon_invalid',
@@ -686,6 +698,7 @@ booksRouter.post('/:id/plan', asyncHandler(async (req, res) => {
 
   // 同步生成路径同样注入人设取向，与异步任务保持一致
   const orientation = randomOrientation();
+  const profile = genreProfileFor(book.genre, book.topic);
   const prompt = buildCanonPrompt({
     topic: book.topic,
     genre: book.genre,
@@ -706,12 +719,12 @@ booksRouter.post('/:id/plan', asyncHandler(async (req, res) => {
     temperature: 0.5,
     maxTokens: 8192,
     timeoutMs: 180_000,
-    mock: () => JSON.stringify(mockCanon(book.topic)),
+    mock: () => JSON.stringify(mockCanon(book.topic, book.genre)),
   });
 
   const canon = extractJson<Record<string, unknown>>(result.content);
   if (canon && typeof canon === 'object') canon.orientation = orientation;
-  const validation = validateCanon(canon);
+  const validation = validateCanon(canon, profile);
   if (!validation.ok) {
     // 与异步路径一致：保留半成品供人工补齐，而不是让作者只能重掷模型
     salvageCanonDraft(book.id, canon);
