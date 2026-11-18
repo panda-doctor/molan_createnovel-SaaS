@@ -18,7 +18,7 @@
 | 怎么收费 | 订阅制：试用 14 天 / 创作者 ¥39/月 / 工作室 ¥199/月；**BYO Key**，平台不代付 token【核验】`apps/api/src/billing/plans.ts:38-70`、`README.md:7` |
 | 技术形态 | TypeScript 全栈；React 18 + Vite 8；Express 4 + zod；`node:sqlite` 单文件（WAL）；无 ORM / Redis / 消息队列；单进程单写【核验】三个 `package.json`、`apps/api/src/db.ts:9-19` |
 | 核心资产 | `packages/engine`：提示词构建、QC 硬门、审稿解析与判定、文风/群像/取向、指标（纯函数，被单测与黄金集锁定）【核验】`packages/engine/src/index.ts:1-11` |
-| 规模 | **94 个 API 端点 / 25 张表（+ `customer_users` 视图）/ 88 个测试文件、610 例**【核验】§12（2026-11-18 复核） |
+| 规模 | **94 个 API 端点 / 25 张表（+ `customer_users` 视图）/ 89 个测试文件、611 例**【核验】§12（2026-11-18 复核） |
 | 跑起来 | `npm install && npm run seed && npm run dev` → API :8787 + Web :5173；`demo@molan.app / demo1234`【核验】`README.md:14-20` |
 | 最大风险 | 单实例不可扩容且无优雅停机（§13） |
 
@@ -339,8 +339,8 @@ x-powered-by off → trust proxy(仅生产,1) → requestLogger(X-Request-Id)
 ### 6.9 故事进度画布（2026-11-18）
 
 - **页面**：`/app/books/:id/story`，入口在书籍详情「故事进度」；画布用 `@xyflow/react`，图片导出用 `html-to-image`。
-- **四区画布**：章节 / 场景 / 人物 / 线索四列；章节卡直接显示目标、落点、钩子类型与强度、人物、线索；场景卡来自 `ChapterBeat.scenes`，人物/线索卡由节点聚合；章节→场景/人物/线索为自动关联线，章节间保留因果/时间/伏笔/支线手动连线。
-- **数据**：`GET /api/books/:id/story-graph` 返回 1..total 的全部规划节点（章节任务、状态、关系变化、人物、线索、场景、钩子、冲突等级）与 `books.story_graph_json` 的坐标/手动边；`PUT` 保存坐标与四类边（causal/time/foreshadow/subplot），校验章号、自连、重复边、坐标范围；`POST /story-graph/check` 做规则 + 可选 AI 结构检查，不写回图谱。
+- **思维导图画布**：已改为**根节点（书）→ 卷节点 → 章节节点**；卷可展开/折叠，默认只展开当前卷，避免 600 章一次性铺开。章节节点只保留章号/标题/目标单行/钩子徽标/“同前”重复提示；落点、场景、人物、线索、关系变化全部移入右侧详情。场景/人物/线索不再作为画布节点；手动因果/时间/伏笔/支线通过“剧情线”开关显示，默认关闭。
+- **数据**：`GET /api/books/:id/story-graph` 返回 1..total 的全部规划节点（章节任务、状态、关系变化、人物、线索、场景、钩子、冲突等级）与 `books.story_graph_json` 的手动边；`PUT` 保存手动边（位置字段保留但导图不使用），校验章号、自连、重复边；`POST /story-graph/check` 做规则 + 可选 AI 结构检查，不写回图谱。
 - **兼容**：旧卷无 `chapter_beats` 时 task 取 `chapter_plan`，人物回退关系人物，线索/场景为空；节点仍可画布/导出。旧书无 `story_graph_json` 时前端自动布局。
 - **写作策略**：`memory/cast/review` 只影响后续正文与审稿，不推进/回退故事进度；UI 已明确该语义，审稿尺度折叠到高级。
 
@@ -498,7 +498,7 @@ CI（`.github/workflows/ci.yml`）：`npm ci` → 依赖审计（high/critical �
 | 检查 | 结果 |
 |---|---|
 | `tsc --noEmit`（engine / api / web） | **0 error**（2026-11-11 复跑三个包） |
-| `vitest run` | **88 files / 610 tests passed**（2026-11-18 本机全量，提升权限后运行） |
+| `vitest run` | **89 files / 611 tests passed**（2026-11-18 本机全量，提升权限后运行） |
 | API 端点 | **91** 个（auth 16 / credentials 5 / books 16 / chapters 13 / jobs 4 / billing 6 / leads 1 / admin 30）+ `/api/health` |
 | 数据表 | **25**（新增 `quota_grants`；代码与本地库一致） |
 | 唯一/部分唯一约束 | **19**（2026-10-29 口径，本次未复核） |

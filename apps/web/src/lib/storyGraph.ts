@@ -1,5 +1,5 @@
 import type {
-  ChapterStatus, StoryEdge, StoryEdgeType, StoryNode, StoryHookKind,
+  ChapterStatus, StoryEdgeType, StoryNode, StoryHookKind,
 } from './types';
 
 export interface StoryFilters {
@@ -74,15 +74,6 @@ export function hookLabel(node: StoryNode): string {
 }
 
 /** 四区画布的章节列：x 固定，y 按章顺序；场景/人物/线索列由画布派生。 */
-export function autoLayout(nodes: StoryNode[]): Record<string, { x: number; y: number }> {
-  const positions: Record<string, { x: number; y: number }> = {};
-  const sorted = [...nodes].sort((a, b) => a.chapterIndex - b.chapterIndex);
-  sorted.forEach((node, index) => {
-    positions[String(node.chapterIndex)] = { x: 30, y: 100 + index * 300 };
-  });
-  return positions;
-}
-
 export function filterNodes(nodes: StoryNode[], filters: StoryFilters): StoryNode[] {
   const q = filters.q.trim().toLowerCase();
   return nodes.filter((node) => {
@@ -111,21 +102,6 @@ export function computeStats(nodes: StoryNode[]) {
     planned: nodes.filter((node) => node.status === 'planned').length,
     words: nodes.reduce((sum, node) => sum + node.wordCount, 0),
   };
-}
-
-/** 默认时间线只连接相邻章；手动边同源同目标同类型时优先保留手动边。 */
-export function defaultTimeEdges(nodes: StoryNode[], manual: StoryEdge[]): StoryEdge[] {
-  const manualKeys = new Set(manual.map((edge) => `${edge.source}:${edge.target}:${edge.type}`));
-  const sorted = [...nodes].sort((a, b) => a.chapterIndex - b.chapterIndex);
-  const edges: StoryEdge[] = [];
-  for (let i = 1; i < sorted.length; i += 1) {
-    const source = sorted[i - 1].chapterIndex;
-    const target = sorted[i].chapterIndex;
-    const key = `${source}:${target}:time`;
-    if (manualKeys.has(key)) continue;
-    edges.push({ id: `time-${source}-${target}`, source, target, type: 'time' });
-  }
-  return edges;
 }
 
 function csvCell(value: unknown): string {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { StoryNode } from './types';
 import {
-  autoLayout, computeStats, defaultTimeEdges, filterNodes, storyCsv, DEFAULT_FILTERS,
+  computeStats, filterNodes, storyCsv, DEFAULT_FILTERS,
 } from './storyGraph';
 
 function node(index: number, overrides: Partial<StoryNode> = {}): StoryNode {
@@ -30,13 +30,6 @@ function node(index: number, overrides: Partial<StoryNode> = {}): StoryNode {
 }
 
 describe('故事进度工具', () => {
-  it('自动布局按四区章节列顺序排列', () => {
-    const positions = autoLayout([node(1), node(2), node(3)]);
-    expect(positions['1']).toEqual({ x: 30, y: 100 });
-    expect(positions['2']).toEqual({ x: 30, y: 400 });
-    expect(positions['3']).toEqual({ x: 30, y: 700 });
-  });
-
   it('筛选状态/人物/线索/钩子', () => {
     const nodes = [
       node(1, { status: 'generated', characters: ['陈默'], clues: ['账本'], hook: { intensity: 2, kind: 'threat', note: '门外有人', tied_to: '陈默' } }),
@@ -59,12 +52,5 @@ describe('故事进度工具', () => {
     expect(csv).toContain('章号');
     expect(csv).toContain('他把账本收好');
     expect(csv).toContain('陈默');
-  });
-
-  it('默认时间线不重复手动边', () => {
-    const nodes = [node(1), node(2)];
-    const manual = [{ id: 'm', source: 1, target: 2, type: 'time' as const }];
-    expect(defaultTimeEdges(nodes, manual)).toEqual([]);
-    expect(defaultTimeEdges(nodes, [])).toHaveLength(1);
   });
 });
