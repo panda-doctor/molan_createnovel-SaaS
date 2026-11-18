@@ -49,10 +49,11 @@ describe('结构化章节节拍', () => {
 
   it('人物与线索字段校验，旧节拍不传仍合法', () => {
     expect(parseBeatSheet(sheet([beat()]), 1, 1).issues).toEqual([]);
-    const bad = beat({ characters: ['只有一个人'], clues: ['超过三十个字'.repeat(10)] });
+    const bad = beat({ characters: ['只有一个人'], clues: ['超过三十个字'.repeat(10)], scenes: ['场景'.repeat(30)] });
     const issues = parseBeatSheet(sheet([bad]), 1, 1).issues.join('；');
     expect(issues).toContain('characters');
     expect(issues).toContain('clues');
+    expect(issues).toContain('scenes');
   });
 
   it('缺章、字符串任务、缺关系变化都会被拒绝', () => {

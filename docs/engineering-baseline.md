@@ -328,7 +328,7 @@ x-powered-by off → trust proxy(仅生产,1) → requestLogger(X-Request-Id)
 ### 6.8 结构化章节节拍与结尾验收（2026-11-18）
 
 - **问题**：只靠“不要每章悬念”的提示词，模型仍会复用高频套路（短信/新人物/凝视停顿）；`chapter_plan` 只有任务串，缺关系变化、冲突强度、结尾落点，也没有跨章结尾记忆。
-- **数据**：`volumes.chapter_beats` 存 `ChapterBeat`：`relationship_change`（characters/from/to）、`conflict_level` 0–4、`ending.mode`（action/object/decision/emotion/reveal/quiet）+ `ending.note`、`hook`（null 或 intensity/kind/note/tied_to）。`chapter_plan` 仍由节拍派生字符串，UI 不变。
+- **数据**：`volumes.chapter_beats` 存 `ChapterBeat`：`relationship_change`（characters/from/to）、`characters`/`clues`/`scenes`（可选）、`conflict_level` 0–4、`ending.mode`（action/object/decision/emotion/reveal/quiet）+ `ending.note`、`hook`（null 或 intensity/kind/note/tied_to）。`chapter_plan` 仍由节拍派生字符串，UI 不变。
 - **生成**：卷蓝图一次输出整卷节拍；`parseBeatSheet` 校验缺章/字段/结尾方式/关系变化/钩子分布，失败带问题重试一次，仍失败 `blueprint_incomplete`，不写占位。`buildChapterPrompt` 注入节拍与最近 3 章结尾；有节拍时不再用固定 `STRONG_HOOK_EVERY`。
 - **分布**：强钩子 ≤ `ceil(章数/4)+1`、不能相邻、要求 `conflict_level≥3` 且 `tied_to` 含本章人物；低冲突日常章至少 1/3；`conflict_level=4` 只放卷末 25%；相邻结尾方式不得相同。
 - **验收**：`inspectEnding` 对问句、无钩子省略号、短信/电话/新人物、与最近结尾同型做确定性检查；命中时只重写最后 1–2 段一次（`endingRepair` 预算 1200），失败保留原文。
@@ -339,8 +339,9 @@ x-powered-by off → trust proxy(仅生产,1) → requestLogger(X-Request-Id)
 ### 6.9 故事进度画布（2026-11-18）
 
 - **页面**：`/app/books/:id/story`，入口在书籍详情「故事进度」；画布用 `@xyflow/react`，图片导出用 `html-to-image`。
-- **数据**：`GET /api/books/:id/story-graph` 返回 1..total 的全部规划节点（章节任务、状态、关系变化、人物、线索、钩子、冲突等级）与 `books.story_graph_json` 的坐标/手动边；`PUT` 保存坐标与四类边（causal/time/foreshadow/subplot），校验章号、自连、重复边、坐标范围；`POST /story-graph/check` 做规则 + 可选 AI 结构检查，不写回图谱。
-- **兼容**：旧卷无 `chapter_beats` 时 task 取 `chapter_plan`，人物回退关系人物，线索为空；节点仍可画布/导出。旧书无 `story_graph_json` 时前端自动布局。
+- **四区画布**：章节 / 场景 / 人物 / 线索四列；章节卡直接显示目标、落点、钩子类型与强度、人物、线索；场景卡来自 `ChapterBeat.scenes`，人物/线索卡由节点聚合；章节→场景/人物/线索为自动关联线，章节间保留因果/时间/伏笔/支线手动连线。
+- **数据**：`GET /api/books/:id/story-graph` 返回 1..total 的全部规划节点（章节任务、状态、关系变化、人物、线索、场景、钩子、冲突等级）与 `books.story_graph_json` 的坐标/手动边；`PUT` 保存坐标与四类边（causal/time/foreshadow/subplot），校验章号、自连、重复边、坐标范围；`POST /story-graph/check` 做规则 + 可选 AI 结构检查，不写回图谱。
+- **兼容**：旧卷无 `chapter_beats` 时 task 取 `chapter_plan`，人物回退关系人物，线索/场景为空；节点仍可画布/导出。旧书无 `story_graph_json` 时前端自动布局。
 - **写作策略**：`memory/cast/review` 只影响后续正文与审稿，不推进/回退故事进度；UI 已明确该语义，审稿尺度折叠到高级。
 
 ---

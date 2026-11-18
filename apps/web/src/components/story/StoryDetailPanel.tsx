@@ -81,6 +81,15 @@ export function StoryDetailPanel({
         </section>
 
         <section>
+          <p className="label">场景</p>
+          <div className="mt-1.5 space-y-1">
+            {node.scenes?.length ? node.scenes.map((scene) => (
+              <p key={scene} className="rounded-lg bg-sky-700/[0.05] px-2 py-1 text-[11.5px] leading-relaxed text-sky-950">{scene}</p>
+            )) : <span className="text-[11.5px] text-ink-faint">未记录</span>}
+          </div>
+        </section>
+
+        <section>
           <p className="label">钩子类型</p>
           <p className="mt-1.5 text-ink-soft">
             {hookLabel(node)}

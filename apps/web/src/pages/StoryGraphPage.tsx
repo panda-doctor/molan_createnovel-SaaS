@@ -48,6 +48,7 @@ export default function StoryGraphPage() {
   const [selectedChapter, setSelectedChapter] = useState<number | null>(null);
   const [edgeType, setEdgeType] = useState<StoryEdgeType>('causal');
   const [showTime, setShowTime] = useState(true);
+  const [showAssociations, setShowAssociations] = useState(true);
   const [highlightCharacters, setHighlightCharacters] = useState<string[]>([]);
   const [highlightClues, setHighlightClues] = useState<string[]>([]);
   const [checkOpen, setCheckOpen] = useState(false);
@@ -129,8 +130,7 @@ export default function StoryGraphPage() {
   );
   const stats = useMemo(() => computeStats(filteredNodes), [filteredNodes]);
   const selectedNode = data?.nodes.find((node) => node.chapterIndex === selectedChapter) ?? null;
-  const characterOptions = useMemo(
-    () => [...new Set((data?.nodes ?? []).flatMap((node) => node.characters?.length ? node.characters : node.relationship?.characters ?? []))].sort(),
+  const characterOptions = useMemo(    () => [...new Set((data?.nodes ?? []).flatMap((node) => node.characters?.length ? node.characters : node.relationship?.characters ?? []))].sort(),
     [data],
   );
   const clueOptions = useMemo(
@@ -293,6 +293,9 @@ export default function StoryGraphPage() {
             <label className="inline-flex items-center gap-1 text-[11.5px] text-ink-faint">
               <input type="checkbox" checked={showTime} onChange={(event) => setShowTime(event.target.checked)} /> 顺序线
             </label>
+            <label className="inline-flex items-center gap-1 text-[11.5px] text-ink-faint">
+              <input type="checkbox" checked={showAssociations} onChange={(event) => setShowAssociations(event.target.checked)} /> 关联线
+            </label>
             <select value={edgeType} onChange={(event) => setEdgeType(event.target.value as StoryEdgeType)} className="h-8 rounded-lg border border-ink/12 bg-white px-2 text-[11.5px]" title="先在节点右侧拖出连线，再选择类型">
               {(Object.keys(EDGE_LABEL) as StoryEdgeType[]).map((type) => <option key={type} value={type}>{EDGE_LABEL[type]}线</option>)}
             </select>
@@ -313,6 +316,7 @@ export default function StoryGraphPage() {
                 positions={positions}
                 manualEdges={manualEdges}
                 showTime={showTime}
+                showAssociations={showAssociations}
                 selectedChapter={selectedChapter}
                 highlightCharacters={highlightCharacters}
                 highlightClues={highlightClues}
@@ -322,6 +326,13 @@ export default function StoryGraphPage() {
                 onDragStop={onDragStop}
                 onConnect={onConnect}
                 onDeleteEdge={deleteEdge}
+                onEntityClick={(kind, value) => {
+                  if (kind === 'character') {
+                    setHighlightCharacters((prev) => prev.includes(value) ? prev.filter((item) => item !== value) : [...prev, value]);
+                  } else {
+                    setHighlightClues((prev) => prev.includes(value) ? prev.filter((item) => item !== value) : [...prev, value]);
+                  }
+                }}
               />
             </div>
           ) : view === 'list' ? (

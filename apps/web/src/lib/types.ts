@@ -274,6 +274,7 @@ export interface StoryNode {
   relationship: StoryRelationship | null;
   characters: string[];
   clues: string[];
+  scenes: string[];
   hook: StoryHook | null;
   conflictLevel: number | null;
   structured: boolean;

@@ -112,7 +112,7 @@ export function canonRequirementsFor(profile: GenreProfile): string {
 
 export const DEFAULT_BLUEPRINT_REQUIREMENTS = `【要求】
 1) chapters 必须覆盖本卷每一章，值是对象；不允许用字符串任务或省略任何章。
-2) 每章 task 是一句话的核心事件；relationship_change 必须给 2 个当事人，并写清 from→to；本章必须真的发生这个关系变化；characters 给 2–6 个本章出场人物，clues 给 0–5 条本章线索/道具（每条 2–30 字）。
+2) 每章 task 是一句话的核心事件；relationship_change 必须给 2 个当事人，并写清 from→to；本章必须真的发生这个关系变化；characters 给 2–6 个本章出场人物，clues 给 0–5 条本章线索/道具（每条 2–30 字），scenes 给 1–3 个本章场景/地点（每个 2–40 字）。
 3) conflict_level 取 0–4：日常章 ≤2，至少 1/3 章节是低冲突；4 只能放在本卷后 25% 或卷末。
 4) ending.mode 取 action/object/decision/emotion/reveal/quiet；ending.note 是具体收尾动作、物件或画面（6–80 字），禁止疑问句；相邻章节不得用同一种 ending.mode。
 5) hook 只能是 null 或对象：intensity 1/2、kind（information/threat/decision/reversal）、note、tied_to。强钩子 intensity=2 只能用于 conflict_level≥3，不能相邻出现，整卷最多 ceil(章数/4)+1 个；tied_to 必须包含 relationship_change.characters 中至少一个名字。

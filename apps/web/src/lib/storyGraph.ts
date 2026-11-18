@@ -64,23 +64,22 @@ export function nodeClues(node: StoryNode): string[] {
   return node.clues ?? [];
 }
 
+export function nodeScenes(node: StoryNode): string[] {
+  return node.scenes ?? [];
+}
+
 export function hookLabel(node: StoryNode): string {
   if (!node.hook) return '无钩子';
   return `${node.hook.intensity === 2 ? '强悬念' : '轻伏笔'} · ${HOOK_KIND_LABEL[node.hook.kind] ?? node.hook.kind}`;
 }
 
-/** 卷为行、章为列；返回的位置只用于没有手动坐标的节点。 */
+/** 四区画布的章节列：x 固定，y 按章顺序；场景/人物/线索列由画布派生。 */
 export function autoLayout(nodes: StoryNode[]): Record<string, { x: number; y: number }> {
   const positions: Record<string, { x: number; y: number }> = {};
-  const volumeFirst = new Map<number, number>();
-  for (const node of [...nodes].sort((a, b) => a.chapterIndex - b.chapterIndex)) {
-    if (!volumeFirst.has(node.volumeIndex)) volumeFirst.set(node.volumeIndex, node.chapterIndex);
-    const offset = node.chapterIndex - (volumeFirst.get(node.volumeIndex) ?? node.chapterIndex);
-    positions[String(node.chapterIndex)] = {
-      x: 80 + offset * 240,
-      y: 80 + (node.volumeIndex - 1) * 210,
-    };
-  }
+  const sorted = [...nodes].sort((a, b) => a.chapterIndex - b.chapterIndex);
+  sorted.forEach((node, index) => {
+    positions[String(node.chapterIndex)] = { x: 30, y: 100 + index * 300 };
+  });
   return positions;
 }
 

@@ -66,7 +66,7 @@ export function buildBlueprintPrompt(args: {
   overrides?: PromptOverrides;
 }): string {
   const { bookTitle, volumeIndex, startChapter, endChapter, chapterCount, mainLineGoal, stageText } = args;
-  const sample = '{"task":"一句话核心事件","relationship_change":{"characters":["A","B"],"from":"本章开始时","to":"本章结束时"},"characters":["A","B"],"clues":["关键道具/信息"],"conflict_level":1,"ending":{"mode":"action","note":"具体收尾动作/物件/画面"},"hook":null}';
+  const sample = '{"task":"一句话核心事件","relationship_change":{"characters":["A","B"],"from":"本章开始时","to":"本章结束时"},"characters":["A","B"],"clues":["关键道具/信息"],"scenes":["场景/地点"],"conflict_level":1,"ending":{"mode":"action","note":"具体收尾动作/物件/画面"},"hook":null}';
   return [
     `你是签约级网文主编。为《${bookTitle}》第${volumeIndex}卷（ch${startChapter}-${endChapter}，共${chapterCount}章）编写卷级执行蓝图。`,
     `【全书主线】${mainLineGoal}`,

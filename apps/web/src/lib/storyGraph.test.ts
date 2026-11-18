@@ -19,6 +19,7 @@ function node(index: number, overrides: Partial<StoryNode> = {}): StoryNode {
     relationship: null,
     characters: [],
     clues: [],
+    scenes: [],
     hook: null,
     conflictLevel: null,
     structured: false,
@@ -29,11 +30,11 @@ function node(index: number, overrides: Partial<StoryNode> = {}): StoryNode {
 }
 
 describe('故事进度工具', () => {
-  it('自动布局按卷分行、按章分列', () => {
+  it('自动布局按四区章节列顺序排列', () => {
     const positions = autoLayout([node(1), node(2), node(3)]);
-    expect(positions['1']).toEqual({ x: 80, y: 80 });
-    expect(positions['2']).toEqual({ x: 320, y: 80 });
-    expect(positions['3']).toEqual({ x: 80, y: 290 });
+    expect(positions['1']).toEqual({ x: 30, y: 100 });
+    expect(positions['2']).toEqual({ x: 30, y: 400 });
+    expect(positions['3']).toEqual({ x: 30, y: 700 });
   });
 
   it('筛选状态/人物/线索/钩子', () => {

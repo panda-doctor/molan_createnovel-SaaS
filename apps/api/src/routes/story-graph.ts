@@ -56,6 +56,7 @@ interface StoryNode {
   relationship: ChapterBeat['relationship_change'] | null;
   characters: string[];
   clues: string[];
+  scenes: string[];
   hook: ChapterBeat['hook'];
   conflictLevel: number | null;
   structured: boolean;
@@ -160,6 +161,7 @@ function loadGraphData(userId: string, bookId: string) {
       relationship,
       characters,
       clues,
+      scenes: beat?.scenes ?? [],
       hook: beat?.hook ?? null,
       conflictLevel: beat?.conflict_level ?? null,
       structured: Boolean(beat),

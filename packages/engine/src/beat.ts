@@ -32,6 +32,8 @@ export interface ChapterBeat {
   characters?: string[];
   /** 本章埋下/回收的线索、道具、信息；缺省表示未记录 */
   clues?: string[];
+  /** 本章主要场景/地点/事件片段；缺省表示未记录 */
+  scenes?: string[];
   conflict_level: 0 | 1 | 2 | 3 | 4;
   ending: {
     mode: EndingMode;
@@ -95,6 +97,14 @@ function parseBeat(index: number, raw: Record<string, unknown>): { beat: Chapter
     }
   }
 
+  const scenes = Array.isArray(raw.scenes) ? raw.scenes.map(text).filter(Boolean) : [];
+  if (raw.scenes !== undefined) {
+    if (scenes.length > 3) issues.push(`${prefix}scenes 最多 3 条`);
+    if (scenes.some((scene) => scene.length < 2 || scene.length > 40)) {
+      issues.push(`${prefix}scenes 每条需为 2–40 字`);
+    }
+  }
+
   const conflict = integer(raw.conflict_level);
   if (conflict === null || conflict < 0 || conflict > 4) {
     issues.push(`${prefix}conflict_level 必须是 0–4 的整数`);
@@ -135,6 +145,7 @@ function parseBeat(index: number, raw: Record<string, unknown>): { beat: Chapter
       relationship_change: { characters, from, to },
       ...(cast.length ? { characters: cast } : {}),
       ...(clues.length ? { clues } : {}),
+      ...(scenes.length ? { scenes } : {}),
       conflict_level: conflict as ChapterBeat['conflict_level'],
       ending: { mode, note },
       hook,
@@ -248,6 +259,7 @@ export function beatPromptBlock(beat: ChapterBeat): string {
     `- 关系变化：${relation}（本章必须写出这个变化）`,
     beat.characters?.length ? `- 本章人物：${beat.characters.join('、')}` : '',
     beat.clues?.length ? `- 本章线索：${beat.clues.join('、')}` : '',
+    beat.scenes?.length ? `- 本章场景：${beat.scenes.join('、')}` : '',
     `- 冲突强度：${beat.conflict_level}/4（不得写成更高等级）`,
     `- 结尾方式：${ENDING_MODE_LABEL[beat.ending.mode]}`,
     `- 结尾落点：${beat.ending.note}`,
