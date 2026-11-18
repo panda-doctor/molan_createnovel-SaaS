@@ -11,6 +11,7 @@ import { authRouter, meRouter } from './routes/auth';
 import { billingRouter } from './routes/billing';
 import { credentialsRouter } from './routes/credentials';
 import { booksRouter } from './routes/books';
+import { storyGraphRouter } from './routes/story-graph';
 import { chaptersRouter } from './routes/chapters';
 import { jobsRouter } from './routes/jobs';
 import { leadsRouter } from './routes/leads';
@@ -114,6 +115,7 @@ export function createApp(): express.Express {
   app.use('/api/billing', billingRouter);
   app.use('/api/me', meRouter);
   app.use('/api/credentials', credentialsRouter);
+  app.use('/api/books', storyGraphRouter);
   app.use('/api/books', booksRouter);
   app.use('/api/chapters', chaptersRouter);
   app.use('/api/jobs', jobsRouter);

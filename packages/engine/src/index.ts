@@ -4,6 +4,7 @@ export * from './cast';
 export * from './beat';
 export * from './ending';
 export * from './ending-check';
+export * from './story-check';
 export * from './genre-profile';
 export * from './segments';
 export * from './orientation';

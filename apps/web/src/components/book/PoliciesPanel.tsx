@@ -64,8 +64,12 @@ export function PoliciesPanel({
         <SlidersHorizontal size={14} /> 写作策略
       </button>
 
-      <Modal open={open} onClose={() => setOpen(false)} title="写作策略" subtitle="只影响后续章节，已生成的章节不会改变">
+      <Modal open={open} onClose={() => setOpen(false)} title="写作策略" subtitle="生成参数：只影响后续正文与审稿，不改变故事进度、章节蓝图或已生成正文">
         <div className="space-y-4">
+          <p className="rounded-xl border border-ink/10 bg-ink/[0.03] px-3 py-2 text-[11.5px] leading-relaxed text-ink-soft">
+            这些设置不会推进或回退故事进度。记忆窗口和人物配比会改变后续章节的上下文；审稿尺度只决定是否触发重写。
+          </p>
+
           <Field label="记忆窗口" hint="生成每一章时注入最近几章的摘要；0 表示不注入（省 token，但长程一致性会变弱）">
             <select
               className={selectClass}
@@ -126,21 +130,26 @@ export function PoliciesPanel({
             </select>
           </Field>
 
-          <Field label="审稿尺度" hint="影响审稿模型对叙事问题的判定口径；AI 套话、禁意象、字数这些硬门不受影响">
-            <select
-              className={selectClass}
-              value={policies.review.tone}
-              disabled={saving}
-              onChange={(event) => void save({
-                ...policies,
-                review: { tone: event.target.value },
-              })}
-            >
-              {REVIEW_TONE_OPTIONS.map((tone) => (
-                <option key={tone.id} value={tone.id}>{tone.label}——{tone.hint}</option>
-              ))}
-            </select>
-          </Field>
+          <details className="rounded-xl border border-ink/8 px-3 py-2">
+            <summary className="cursor-pointer text-[12px] text-ink-soft">高级：审稿尺度</summary>
+            <div className="mt-3">
+              <Field label="审稿尺度" hint="影响审稿模型对叙事问题的判定口径；AI 套话、禁意象、字数这些硬门不受影响">
+                <select
+                  className={selectClass}
+                  value={policies.review.tone}
+                  disabled={saving}
+                  onChange={(event) => void save({
+                    ...policies,
+                    review: { tone: event.target.value },
+                  })}
+                >
+                  {REVIEW_TONE_OPTIONS.map((tone) => (
+                    <option key={tone.id} value={tone.id}>{tone.label}——{tone.hint}</option>
+                  ))}
+                </select>
+              </Field>
+            </div>
+          </details>
 
           {error ? (
             <p className="rounded-xl border border-brick/20 bg-brick/5 px-3 py-2 text-[12.5px] text-brick">{error}</p>

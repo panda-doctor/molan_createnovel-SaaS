@@ -18,6 +18,8 @@ export const LLM_BUDGETS = {
   rewrite: 8192,
   /** 结尾定向修复（只重写最后 1–2 段） */
   endingRepair: 1200,
+  /** 故事结构检查（单卷节点摘要，JSON） */
+  storyCheck: 4000,
   /** 章节摘要 */
   summary: 1200,
   /** 卷级概要 / 人物状态 */

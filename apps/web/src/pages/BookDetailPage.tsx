@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, BarChart3, ChevronRight, Download, Loader2, Pencil, RefreshCw, Sparkles, Square, Trash2, Users } from 'lucide-react';
+import { ArrowLeft, BarChart3, ChevronRight, Download, Loader2, Network, Pencil, RefreshCw, Sparkles, Square, Trash2, Users } from 'lucide-react';
 import { ApiError, api, downloadBookExport } from '../lib/api';
 import type { BookDetail, BookUsage, Canon, ChapterItem } from '../lib/types';
 import { PLATFORM_LABEL, cn, formatNumber, formatWords, percent, statusMeta, timeAgo } from '../lib/format';
@@ -497,6 +497,9 @@ export default function BookDetailPage() {
           />
           <Link to={`/app/books/${id}/metrics`} className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-ink/12 bg-white/70 px-3 text-[13px] text-ink hover:border-teal-500/40">
             <BarChart3 size={14} /> 质量看板
+          </Link>
+          <Link to={`/app/books/${id}/story`} className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-ink/12 bg-white/70 px-3 text-[13px] text-ink hover:border-teal-500/40">
+            <Network size={14} /> 故事进度
           </Link>
           <button
             onClick={() => beginExport('txt')}

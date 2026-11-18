@@ -20,6 +20,7 @@ const BookDetailPage = lazy(() => import('./pages/BookDetailPage'));
 const Workbench = lazy(() => import('./pages/Workbench'));
 const MetricsPage = lazy(() => import('./pages/MetricsPage'));
 const MemoryPage = lazy(() => import('./pages/MemoryPage'));
+const StoryGraphPage = lazy(() => import('./pages/StoryGraphPage'));
 
 function Protected({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth();
@@ -73,6 +74,7 @@ export default function App() {
           <Route path="books/:id" element={<BookDetailPage />} />
           <Route path="books/:id/metrics" element={<MetricsPage />} />
           <Route path="books/:id/memory" element={<MemoryPage />} />
+          <Route path="books/:id/story" element={<StoryGraphPage />} />
           <Route path="chapters/:id" element={<Workbench />} />
           <Route path="settings" element={<Settings />} />
           <Route path="compliance" element={<CompliancePage />} />

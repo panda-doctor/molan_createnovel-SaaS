@@ -75,6 +75,8 @@ CREATE TABLE IF NOT EXISTS books (
   exported_at TEXT,
   -- 建书幂等键：同一用户重复提交只产生一本书
   client_token TEXT,
+  -- 故事进度画布：节点坐标 + 手动连线（JSON；NULL 时前端自动布局）
+  story_graph_json TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -771,6 +773,13 @@ try {
 // 轻量迁移：书级策略（记忆窗口 / 群像配比）；NULL 表示全部取默认值，行为与改造前一致
 try {
   db.exec('ALTER TABLE books ADD COLUMN policies_json TEXT');
+} catch {
+  /* 列已存在 */
+}
+
+// 轻量迁移：故事进度画布的位置与手动连线
+try {
+  db.exec('ALTER TABLE books ADD COLUMN story_graph_json TEXT');
 } catch {
   /* 列已存在 */
 }

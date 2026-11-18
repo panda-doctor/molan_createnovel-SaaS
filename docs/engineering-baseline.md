@@ -18,7 +18,7 @@
 | 怎么收费 | 订阅制：试用 14 天 / 创作者 ¥39/月 / 工作室 ¥199/月；**BYO Key**，平台不代付 token【核验】`apps/api/src/billing/plans.ts:38-70`、`README.md:7` |
 | 技术形态 | TypeScript 全栈；React 18 + Vite 8；Express 4 + zod；`node:sqlite` 单文件（WAL）；无 ORM / Redis / 消息队列；单进程单写【核验】三个 `package.json`、`apps/api/src/db.ts:9-19` |
 | 核心资产 | `packages/engine`：提示词构建、QC 硬门、审稿解析与判定、文风/群像/取向、指标（纯函数，被单测与黄金集锁定）【核验】`packages/engine/src/index.ts:1-11` |
-| 规模 | **91 个 API 端点 / 25 张表（+ `customer_users` 视图）/ 85 个测试文件、599 例**【核验】§12（2026-11-18 复核） |
+| 规模 | **94 个 API 端点 / 25 张表（+ `customer_users` 视图）/ 88 个测试文件、610 例**【核验】§12（2026-11-18 复核） |
 | 跑起来 | `npm install && npm run seed && npm run dev` → API :8787 + Web :5173；`demo@molan.app / demo1234`【核验】`README.md:14-20` |
 | 最大风险 | 单实例不可扩容且无优雅停机（§13） |
 
@@ -184,7 +184,7 @@ novel-saas/
 | `books` | `planning → ready` | 设定卡落库时切换；失败保留 `canon_draft_json` |
 | `chapters` | `planned → generated \| needs_review` | 人工编辑置 `human_edited=1`；可被打回写 `review_note` |
 
-半结构化内容用 JSON 列：`books.canon_json`、`volumes.chapter_plan`（`{"12":"本章任务"}`）、`volumes.chapter_beats`（结构化章节节拍：关系变化/冲突等级/结尾方式/钩子）、`chapters.qc_json/review_json/metrics_json/memory_json/prompt_versions_json`、`books.policies_json`。查询从不依赖 JSON 内部字段，只整块读写。
+半结构化内容用 JSON 列：`books.canon_json`、`books.story_graph_json`（画布位置 + 手动连线）、`volumes.chapter_plan`（`{"12":"本章任务"}`）、`volumes.chapter_beats`（结构化章节节拍：关系变化/冲突等级/结尾方式/钩子/人物/线索）、`chapters.qc_json/review_json/metrics_json/memory_json/prompt_versions_json`、`books.policies_json`。查询从不依赖 JSON 内部字段，只整块读写。
 
 ### 4.4 迁移方式
 
@@ -335,6 +335,13 @@ x-powered-by off → trust proxy(仅生产,1) → requestLogger(X-Request-Id)
 - **审稿/重写**：`buildReviewPrompt` 带节拍、最近结尾和“不要因为章末没有强悬念判 P0”；`buildRewritePrompt` 继续带同一约束。
 - **旧数据**：`chapter_beats` 为空的卷回落旧 `chapter_plan` + `endingGuidanceFor` + 最近结尾/结尾修复；旧章节不回改；手动编辑 `chapterPlan` 会清空该卷自动节拍，避免双源冲突。
 - **范围**：`metrics.endingHook` 仅作看板启发式，不是质量门。
+
+### 6.9 故事进度画布（2026-11-18）
+
+- **页面**：`/app/books/:id/story`，入口在书籍详情「故事进度」；画布用 `@xyflow/react`，图片导出用 `html-to-image`。
+- **数据**：`GET /api/books/:id/story-graph` 返回 1..total 的全部规划节点（章节任务、状态、关系变化、人物、线索、钩子、冲突等级）与 `books.story_graph_json` 的坐标/手动边；`PUT` 保存坐标与四类边（causal/time/foreshadow/subplot），校验章号、自连、重复边、坐标范围；`POST /story-graph/check` 做规则 + 可选 AI 结构检查，不写回图谱。
+- **兼容**：旧卷无 `chapter_beats` 时 task 取 `chapter_plan`，人物回退关系人物，线索为空；节点仍可画布/导出。旧书无 `story_graph_json` 时前端自动布局。
+- **写作策略**：`memory/cast/review` 只影响后续正文与审稿，不推进/回退故事进度；UI 已明确该语义，审稿尺度折叠到高级。
 
 ---
 
@@ -490,7 +497,7 @@ CI（`.github/workflows/ci.yml`）：`npm ci` → 依赖审计（high/critical �
 | 检查 | 结果 |
 |---|---|
 | `tsc --noEmit`（engine / api / web） | **0 error**（2026-11-11 复跑三个包） |
-| `vitest run` | **85 files / 599 tests passed**（2026-11-18 本机全量，提升权限后运行） |
+| `vitest run` | **88 files / 610 tests passed**（2026-11-18 本机全量，提升权限后运行） |
 | API 端点 | **91** 个（auth 16 / credentials 5 / books 16 / chapters 13 / jobs 4 / billing 6 / leads 1 / admin 30）+ `/api/health` |
 | 数据表 | **25**（新增 `quota_grants`；代码与本地库一致） |
 | 唯一/部分唯一约束 | **19**（2026-10-29 口径，本次未复核） |

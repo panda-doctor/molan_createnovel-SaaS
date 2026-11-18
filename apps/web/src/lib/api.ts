@@ -1,7 +1,7 @@
 import type {
   BillingOrder, BillingPlansResponse, BookDetail, BookMemory, BookSummary, BookUsage, ChapterDetail,
   CreateBookResult, Job, LlmProvider, MeUsage, MetricsResponse, Notification, PaidPlanId, PlanBookResult,
-  ProviderModelsResponse, User, VersionItem,
+  ProviderModelsResponse, StoryCheckResponse, StoryGraphLayout, StoryGraphResponse, User, VersionItem,
 } from './types';
 
 export class ApiError extends Error {
@@ -69,6 +69,17 @@ export const api = {
   me: () => request<User>('/auth/me'),
   meUsage: () => request<MeUsage>('/me/usage'),
   bookUsage: (id: string) => request<BookUsage>(`/books/${id}/usage`),
+  storyGraph: (id: string) => request<StoryGraphResponse>(`/books/${id}/story-graph`),
+  saveStoryGraph: (id: string, graph: StoryGraphLayout) =>
+    request<{ ok: boolean; graph: StoryGraphLayout }>(`/books/${id}/story-graph`, {
+      method: 'PUT',
+      body: JSON.stringify(graph),
+    }),
+  checkStoryGraph: (id: string, volumeIndex?: number) =>
+    request<StoryCheckResponse>(`/books/${id}/story-graph/check`, {
+      method: 'POST',
+      body: JSON.stringify(volumeIndex ? { volumeIndex } : {}),
+    }),
   regenerateBlueprint: (bookId: string, volumeIndex: number) =>
     request<{ ok: boolean; volume: { blueprintSource: string; chapterPlan: Record<string, string> } }>(
       `/books/${bookId}/volumes/${volumeIndex}/blueprint`,

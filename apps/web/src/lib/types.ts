@@ -243,6 +243,82 @@ export interface ChapterItem {
   updatedAt: string;
 }
 
+export type StoryEdgeType = 'causal' | 'time' | 'foreshadow' | 'subplot';
+export type StoryHookKind = 'information' | 'threat' | 'decision' | 'reversal';
+
+export interface StoryHook {
+  intensity: 1 | 2;
+  kind: StoryHookKind;
+  note: string;
+  tied_to: string;
+}
+
+export interface StoryRelationship {
+  characters: string[];
+  from: string;
+  to: string;
+}
+
+/** 故事进度画布节点；没有 chapter_beats 的旧卷只有 task/status。 */
+export interface StoryNode {
+  chapterIndex: number;
+  chapterId: string | null;
+  volumeIndex: number;
+  title: string;
+  status: ChapterStatus;
+  wordCount: number;
+  task: string;
+  goal: string;
+  endingMode: string | null;
+  endingNote: string | null;
+  relationship: StoryRelationship | null;
+  characters: string[];
+  clues: string[];
+  hook: StoryHook | null;
+  conflictLevel: number | null;
+  structured: boolean;
+  hasChapter: boolean;
+  updatedAt: string | null;
+}
+
+export interface StoryEdge {
+  id: string;
+  source: number;
+  target: number;
+  type: StoryEdgeType;
+  label?: string;
+}
+
+export interface StoryGraphLayout {
+  version: 1;
+  positions: Record<string, { x: number; y: number }>;
+  edges: StoryEdge[];
+}
+
+export interface StoryGraphResponse {
+  book: { id: string; title: string; totalChapters: number; volumeSize: number; updatedAt: string };
+  volumes: Array<{ volumeIndex: number; title: string; theme: string; plannedChapters: number }>;
+  nodes: StoryNode[];
+  graph: StoryGraphLayout;
+  stats: { total: number; generated: number; needsReview: number; approved: number; planned: number; words: number };
+}
+
+export interface StoryCheckIssue {
+  severity: 'P0' | 'P1' | 'P2';
+  chapter: number | null;
+  type: 'causal' | 'character' | 'clue' | 'hook' | 'pacing';
+  problem: string;
+  suggestion: string;
+}
+
+export interface StoryCheckResponse {
+  ok: true;
+  aiAvailable: boolean;
+  score: number;
+  summary: string;
+  issues: StoryCheckIssue[];
+}
+
 /** AI 标识：导出、页面与 API 共用同一版本化文案 */
 export interface AiDisclosure {
   version: string;

@@ -28,6 +28,10 @@ export interface ChapterBeat {
     from: string;
     to: string;
   };
+  /** 本章出场人物；缺省时用 relationship_change.characters（旧节拍兼容） */
+  characters?: string[];
+  /** 本章埋下/回收的线索、道具、信息；缺省表示未记录 */
+  clues?: string[];
   conflict_level: 0 | 1 | 2 | 3 | 4;
   ending: {
     mode: EndingMode;
@@ -77,6 +81,20 @@ function parseBeat(index: number, raw: Record<string, unknown>): { beat: Chapter
     issues.push(`${prefix}关系变化必须写清 from→to（各 2–80 字）`);
   }
 
+  const cast = Array.isArray(raw.characters) ? raw.characters.map(text).filter(Boolean) : [];
+  if (raw.characters !== undefined) {
+    if (cast.length < 2 || cast.length > 6) issues.push(`${prefix}characters 需为 2–6 个本章人物`);
+    if (cast.some((name) => name.length > 20)) issues.push(`${prefix}characters 人物名过长`);
+  }
+
+  const clues = Array.isArray(raw.clues) ? raw.clues.map(text).filter(Boolean) : [];
+  if (raw.clues !== undefined) {
+    if (clues.length > 5) issues.push(`${prefix}clues 最多 5 条`);
+    if (clues.some((clue) => clue.length < 2 || clue.length > 30)) {
+      issues.push(`${prefix}clues 每条需为 2–30 字`);
+    }
+  }
+
   const conflict = integer(raw.conflict_level);
   if (conflict === null || conflict < 0 || conflict > 4) {
     issues.push(`${prefix}conflict_level 必须是 0–4 的整数`);
@@ -115,6 +133,8 @@ function parseBeat(index: number, raw: Record<string, unknown>): { beat: Chapter
     beat: {
       task,
       relationship_change: { characters, from, to },
+      ...(cast.length ? { characters: cast } : {}),
+      ...(clues.length ? { clues } : {}),
       conflict_level: conflict as ChapterBeat['conflict_level'],
       ending: { mode, note },
       hook,
@@ -226,9 +246,11 @@ export function beatPromptBlock(beat: ChapterBeat): string {
     '【本章节拍（硬约束）】',
     `- 任务：${beat.task}`,
     `- 关系变化：${relation}（本章必须写出这个变化）`,
+    beat.characters?.length ? `- 本章人物：${beat.characters.join('、')}` : '',
+    beat.clues?.length ? `- 本章线索：${beat.clues.join('、')}` : '',
     `- 冲突强度：${beat.conflict_level}/4（不得写成更高等级）`,
     `- 结尾方式：${ENDING_MODE_LABEL[beat.ending.mode]}`,
     `- 结尾落点：${beat.ending.note}`,
     `- 悬念：${hook}`,
-  ].join('\n');
+  ].filter(Boolean).join('\n');
 }

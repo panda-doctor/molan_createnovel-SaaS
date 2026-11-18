@@ -24,7 +24,10 @@ function sheet(items: ChapterBeat[], start = 1) {
 describe('结构化章节节拍', () => {
   it('合法整卷通过，并派生可读任务串', () => {
     const beats = sheet([
-      beat(),
+      beat({
+        characters: ['陈默', '林小夏', '温柚'],
+        clues: ['没盖章的合同', '旧实验楼钥匙'],
+      }),
       beat({
         conflict_level: 2,
         ending: { mode: 'object', note: '温柚把没盖章的合同压在水杯下面' },
@@ -42,6 +45,14 @@ describe('结构化章节节拍', () => {
     expect(Object.keys(result.beats)).toEqual(['1', '2', '3']);
     expect(chapterPlanFromBeats(result.beats)['1']).toContain('他把伞递给林小夏');
     expect(beatPromptBlock(result.beats['1'])).toContain('悬念：无');
+  });
+
+  it('人物与线索字段校验，旧节拍不传仍合法', () => {
+    expect(parseBeatSheet(sheet([beat()]), 1, 1).issues).toEqual([]);
+    const bad = beat({ characters: ['只有一个人'], clues: ['超过三十个字'.repeat(10)] });
+    const issues = parseBeatSheet(sheet([bad]), 1, 1).issues.join('；');
+    expect(issues).toContain('characters');
+    expect(issues).toContain('clues');
   });
 
   it('缺章、字符串任务、缺关系变化都会被拒绝', () => {
