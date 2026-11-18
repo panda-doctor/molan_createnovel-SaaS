@@ -16,9 +16,11 @@ import { EDGE_COLOR, EDGE_LABEL, nodeCharacters, nodeClues } from '../../lib/sto
 import { layoutMindmap } from '../../lib/mindmap';
 import {
   MindChapterCard,
+  MindMoreCard,
   MindRootCard,
   MindVolumeCard,
   type MindChapterData,
+  type MindMoreData,
   type RootNodeData,
   type VolumeNodeData,
 } from './MindmapNodes';
@@ -36,25 +38,27 @@ interface StoryCanvasProps {
   totalChapters: number;
   generated: number;
   volumeTitles: Map<number, string>;
+  chapterLimit: number | 'all';
   fitKey: string;
   onSelect: (chapter: number | null) => void;
   onToggleVolume: (volumeIndex: number) => void;
+  onExpandChapters: (volumeIndex: number) => void;
   onConnect: (source: number, target: number, type: StoryEdgeType) => void;
   onDeleteEdge: (id: string) => void;
 }
 
 function MindmapFlow({
   nodes, manualEdges, expandedVolumes, selectedChapter, highlightCharacters, highlightClues,
-  showStoryEdges, edgeType, bookTitle, totalChapters, generated, volumeTitles, fitKey,
-  onSelect, onToggleVolume, onConnect, onDeleteEdge,
+  showStoryEdges, edgeType, bookTitle, totalChapters, generated, volumeTitles, chapterLimit, fitKey,
+  onSelect, onToggleVolume, onExpandChapters, onConnect, onDeleteEdge,
 }: StoryCanvasProps) {
   const { fitView } = useReactFlow();
   const expandedKey = expandedVolumes.slice().sort((a, b) => a - b).join(',');
   const layout = useMemo(
-    () => layoutMindmap(nodes, { expandedVolumes: new Set(expandedVolumes), volumeTitles }),
+    () => layoutMindmap(nodes, { expandedVolumes: new Set(expandedVolumes), volumeTitles, chapterLimit }),
     // expandedKey 是稳定依赖，避免数组引用变化导致重排
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [nodes, expandedKey, volumeTitles],
+    [nodes, expandedKey, volumeTitles, chapterLimit],
   );
 
   const flowNodes = useMemo<Node[]>(() => {
@@ -100,12 +104,20 @@ function MindmapFlow({
         draggable: false,
       };
     }));
-    return [root, ...volumeNodes, ...chapterNodes];
+    const moreNodes: Node[] = layout.more.map((item) => ({
+      id: `more-${item.volumeIndex}`,
+      type: 'more',
+      position: { x: item.x, y: item.y },
+      data: { volumeIndex: item.volumeIndex, hidden: item.hidden } satisfies MindMoreData,
+      draggable: false,
+      selectable: false,
+    }));
+    return [root, ...volumeNodes, ...moreNodes, ...chapterNodes];
   }, [layout, bookTitle, generated, totalChapters, selectedChapter, highlightCharacters, highlightClues]);
 
   const flowEdges = useMemo<Edge[]>(() => {
     const tree: Edge[] = layout.edges.map((edge) => {
-      const chain = edge.id.startsWith('mind-chain-');
+      const chain = edge.id.startsWith('mind-chain-') || edge.id.startsWith('mind-more-');
       return {
         id: edge.id,
         source: edge.source,
@@ -167,6 +179,7 @@ function MindmapFlow({
     root: MindRootCard,
     volume: MindVolumeCard,
     chapter: MindChapterCard,
+    more: MindMoreCard,
   }), []);
 
   return (
@@ -176,6 +189,7 @@ function MindmapFlow({
       nodeTypes={nodeTypes}
       onNodeClick={(_, node) => {
         if (node.type === 'volume') onToggleVolume((node.data as VolumeNodeData).volumeIndex);
+        else if (node.type === 'more') onExpandChapters((node.data as MindMoreData).volumeIndex);
         else if (node.type === 'chapter') onSelect(Number(node.id));
       }}
       onPaneClick={() => onSelect(null)}

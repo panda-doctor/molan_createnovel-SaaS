@@ -44,6 +44,21 @@ describe('思维导图布局', () => {
     expect(layout.volumes[0].chapters[1].x).toBeGreaterThan(layout.volumes[0].chapters[0].x);
   });
 
+  it('每卷先显示限制数量，其余进入展开节点', () => {
+    const many = Array.from({ length: 8 }, (_, index) => node(index + 1, {
+      volumeIndex: 1,
+      hook: index < 3 ? { intensity: 2 as const, kind: 'threat' as const, note: '门外有人', tied_to: '陈默' } : null,
+    }));
+    const layout = layoutMindmap(many, { expandedVolumes: new Set([1]), chapterLimit: 6 });
+    expect(layout.volumes[0].chapters).toHaveLength(6);
+    expect(layout.volumes[0].total).toBe(8);
+    expect(layout.more).toHaveLength(1);
+    expect(layout.more[0].hidden).toBe(2);
+    expect(layout.volumes[0].counts.strong).toBe(3);
+    expect(layout.volumes[0].counts.none).toBe(5);
+    expect(layout.edges.some((edge) => edge.id === 'mind-more-1')).toBe(true);
+  });
+
   it('识别同款结尾与同类型钩子', () => {
     const hook = { intensity: 2 as const, kind: 'threat' as const, note: '门外有人', tied_to: '陈默' };
     const layout = layoutMindmap(

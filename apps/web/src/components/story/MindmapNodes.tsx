@@ -30,7 +30,7 @@ export interface VolumeNodeData extends Record<string, unknown> {
   volumeIndex: number;
   title: string;
   total: number;
-  counts: { generated: number; needsReview: number; approved: number; planned: number };
+  counts: { generated: number; needsReview: number; approved: number; planned: number; strong: number; light: number; none: number; repeat: number };
   expanded: boolean;
 }
 
@@ -64,7 +64,28 @@ export function MindVolumeCard({ data, selected }: NodeProps) {
           />
         ) : null)}
       </div>
+      <p className="mt-1.5 text-[9.5px] text-ink-faint">
+        强 <span className="text-clay">{counts.strong}</span> · 轻 <span className="text-sky-700">{counts.light}</span>
+        {' · '}无 {counts.none}
+        {counts.repeat ? <> · <span className="text-amber-700">同前 {counts.repeat}</span></> : null}
+      </p>
       <Handle type="source" position={Position.Right} className="!bg-ink/25" />
+    </div>
+  );
+}
+
+export interface MindMoreData extends Record<string, unknown> {
+  volumeIndex: number;
+  hidden: number;
+}
+
+export function MindMoreCard({ data }: NodeProps) {
+  const { hidden } = data as MindMoreData;
+  return (
+    <div className="w-[150px] rounded-lg border border-dashed border-ink/25 bg-white/70 px-2.5 py-2 text-center shadow-sm">
+      <Handle type="target" position={Position.Left} className="!bg-ink/20" />
+      <p className="text-[11px] font-medium text-ink-soft">还有 {hidden} 章</p>
+      <p className="mt-0.5 text-[10px] text-teal-700">点此展开全部 →</p>
     </div>
   );
 }

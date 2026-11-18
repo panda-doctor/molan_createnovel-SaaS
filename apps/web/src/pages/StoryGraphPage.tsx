@@ -48,6 +48,7 @@ export default function StoryGraphPage() {
   const [manualEdges, setManualEdges] = useState<StoryEdge[]>([]);
   const [selectedChapter, setSelectedChapter] = useState<number | null>(null);
   const [expandedVolumes, setExpandedVolumes] = useState<number[]>([]);
+  const [chapterLimit, setChapterLimit] = useState<number | 'all'>(6);
   const [showStoryEdges, setShowStoryEdges] = useState(false);
   const [edgeType, setEdgeType] = useState<StoryEdgeType>('causal');
   const [highlightCharacters, setHighlightCharacters] = useState<string[]>([]);
@@ -298,6 +299,14 @@ export default function StoryGraphPage() {
           <div className="surface p-3.5 text-[11.5px]">
             <p className="mb-2 text-[11px] font-medium text-ink-faint">导图</p>
             <button onClick={expandAll} className="h-7 w-full rounded-lg border border-ink/10 bg-white text-[11.5px] text-ink-soft hover:border-teal-500/40">展开当前范围（最多 3 卷）</button>
+            <label className="mt-2 block text-[10.5px] text-ink-faint">
+              每卷先显示
+              <select value={String(chapterLimit)} onChange={(event) => setChapterLimit(event.target.value === 'all' ? 'all' : Number(event.target.value))} className={`${selectClass} mt-1`}>
+                <option value="6">6 章</option>
+                <option value="10">10 章</option>
+                <option value="all">全部章节</option>
+              </select>
+            </label>
             <label className="mt-2 flex items-center gap-1.5 text-ink-soft">
               <input type="checkbox" checked={showStoryEdges} onChange={(event) => setShowStoryEdges(event.target.checked)} /> 显示剧情线
             </label>
@@ -332,9 +341,11 @@ export default function StoryGraphPage() {
                 totalChapters={total}
                 generated={generated}
                 volumeTitles={volumeTitles}
-                fitKey={`${view}:${String(filters.volumeIndex)}:${expandedVolumes.join(',')}`}
+                chapterLimit={chapterLimit}
+                fitKey={`${view}:${String(filters.volumeIndex)}:${expandedVolumes.join(',')}:${String(chapterLimit)}`}
                 onSelect={setSelectedChapter}
                 onToggleVolume={toggleVolume}
+                onExpandChapters={() => setChapterLimit('all')}
                 onConnect={onConnect}
                 onDeleteEdge={deleteEdge}
               />

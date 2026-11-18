@@ -18,7 +18,17 @@ export interface MindmapVolume {
   expanded: boolean;
   total: number;
   chapters: MindmapChapter[];
-  counts: { generated: number; needsReview: number; approved: number; planned: number };
+  counts: {
+    generated: number; needsReview: number; approved: number; planned: number;
+    strong: number; light: number; none: number; repeat: number;
+  };
+}
+
+export interface MindmapMore {
+  volumeIndex: number;
+  x: number;
+  y: number;
+  hidden: number;
 }
 
 export interface MindmapLayout {
@@ -26,6 +36,7 @@ export interface MindmapLayout {
   width: number;
   height: number;
   volumes: MindmapVolume[];
+  more: MindmapMore[];
   edges: Array<{ id: string; source: string; target: string }>;
 }
 
@@ -33,8 +44,8 @@ const ROOT_X = 0;
 const VOLUME_X = 300;
 const CHAPTER_X = 620;
 const CHAPTER_GAP = 300;
-const CHAPTER_HEIGHT = 92;
-const ROW_GAP = 34;
+const CHAPTER_HEIGHT = 108;
+const ROW_GAP = 30;
 
 /**
  * 书→卷→章：每卷占一行，章节在同一行从左到右排列（车厢链）。
@@ -42,7 +53,7 @@ const ROW_GAP = 34;
  */
 export function layoutMindmap(
   nodes: StoryNode[],
-  opts: { expandedVolumes: Set<number>; volumeTitles?: Map<number, string> },
+  opts: { expandedVolumes: Set<number>; volumeTitles?: Map<number, string>; chapterLimit?: number | 'all' },
 ): MindmapLayout {
   const sorted = [...nodes].sort((a, b) => a.chapterIndex - b.chapterIndex);
   const groups = new Map<number, StoryNode[]>();
@@ -55,17 +66,26 @@ export function layoutMindmap(
   let cursor = 60;
   let previous: StoryNode | null = null;
   const volumes: MindmapVolume[] = [];
+  const more: MindmapMore[] = [];
+  const chapterLimit = opts.chapterLimit ?? 6;
+  const limits = chapterLimit === 'all' ? Infinity : Math.max(1, chapterLimit);
 
   for (const [volumeIndex, chapters] of [...groups.entries()].sort((a, b) => a[0] - b[0])) {
     const expanded = opts.expandedVolumes.has(volumeIndex);
-    const counts = { generated: 0, needsReview: 0, approved: 0, planned: 0 };
-    const chapterNodes: MindmapChapter[] = [];
+    const counts = {
+      generated: 0, needsReview: 0, approved: 0, planned: 0,
+      strong: 0, light: 0, none: 0, repeat: 0,
+    };
+    const visibleChapters: MindmapChapter[] = [];
 
-    for (const [index, node] of chapters.entries()) {
+    for (const node of chapters) {
       if (node.status === 'generated') counts.generated += 1;
       else if (node.status === 'needs_review') counts.needsReview += 1;
       else if (node.status === 'approved') counts.approved += 1;
       else counts.planned += 1;
+      if (node.hook?.intensity === 2) counts.strong += 1;
+      else if (node.hook?.intensity === 1) counts.light += 1;
+      else counts.none += 1;
 
       const repeatEnding = Boolean(previous?.endingMode && node.endingMode && previous.endingMode === node.endingMode);
       const repeatHook = Boolean(
@@ -73,17 +93,27 @@ export function layoutMindmap(
         && previous.hook.kind === node.hook.kind
         && previous.hook.intensity === node.hook.intensity,
       );
+      if (repeatEnding || repeatHook) counts.repeat += 1;
       previous = node;
 
-      if (expanded) {
-        chapterNodes.push({
+      if (expanded && visibleChapters.length < limits) {
+        visibleChapters.push({
           node,
-          x: CHAPTER_X + index * CHAPTER_GAP,
+          x: CHAPTER_X + visibleChapters.length * CHAPTER_GAP,
           y: cursor,
           repeatEnding,
           repeatHook,
         });
       }
+    }
+
+    if (expanded && visibleChapters.length < chapters.length) {
+      more.push({
+        volumeIndex,
+        x: CHAPTER_X + visibleChapters.length * CHAPTER_GAP,
+        y: cursor,
+        hidden: chapters.length - visibleChapters.length,
+      });
     }
 
     volumes.push({
@@ -93,10 +123,10 @@ export function layoutMindmap(
       y: cursor + 8,
       expanded,
       total: chapters.length,
-      chapters: chapterNodes,
+      chapters: visibleChapters,
       counts,
     });
-    cursor += (expanded ? CHAPTER_HEIGHT : 74) + ROW_GAP;
+    cursor += (expanded ? CHAPTER_HEIGHT : 96) + ROW_GAP;
   }
 
   const height = Math.max(320, cursor);
@@ -107,7 +137,6 @@ export function layoutMindmap(
       source: 'root',
       target: `volume-${volume.volumeIndex}`,
     });
-    // 卷 → 第一节车厢；之后章节之间首尾相连，形成横向车厢链
     volume.chapters.forEach((chapter, index) => {
       edges.push({
         id: index === 0 ? `mind-volume-${volume.volumeIndex}-${chapter.node.chapterIndex}` : `mind-chain-${volume.volumeIndex}-${chapter.node.chapterIndex}`,
@@ -115,6 +144,16 @@ export function layoutMindmap(
         target: String(chapter.node.chapterIndex),
       });
     });
+    const moreNode = more.find((item) => item.volumeIndex === volume.volumeIndex);
+    if (moreNode) {
+      edges.push({
+        id: `mind-more-${volume.volumeIndex}`,
+        source: volume.chapters.length
+          ? String(volume.chapters[volume.chapters.length - 1].node.chapterIndex)
+          : `volume-${volume.volumeIndex}`,
+        target: `more-${volume.volumeIndex}`,
+      });
+    }
   }
 
   const maxChapterX = Math.max(
@@ -127,6 +166,7 @@ export function layoutMindmap(
     width: maxChapterX + 270,
     height,
     volumes,
+    more,
     edges,
   };
 }
