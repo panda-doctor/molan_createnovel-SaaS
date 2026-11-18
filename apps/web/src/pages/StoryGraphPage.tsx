@@ -306,7 +306,7 @@ export default function StoryGraphPage() {
                 {(Object.keys(EDGE_LABEL) as StoryEdgeType[]).map((type) => <option key={type} value={type}>{EDGE_LABEL[type]}线</option>)}
               </select>
             ) : null}
-            <p className="mt-2 text-[10.5px] leading-relaxed text-ink-faint">点卷展开/收起；点章看详情。{saving ? '保存中…' : ''}</p>
+            <p className="mt-2 text-[10.5px] leading-relaxed text-ink-faint">点卷展开/收起；每卷章节横向排列，拖动平移查看后续车厢。{saving ? '保存中…' : ''}</p>
           </div>
 
           <div className="surface p-3.5 text-[11px] text-ink-faint">

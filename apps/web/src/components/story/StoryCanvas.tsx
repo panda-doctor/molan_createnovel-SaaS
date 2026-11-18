@@ -104,15 +104,20 @@ function MindmapFlow({
   }, [layout, bookTitle, generated, totalChapters, selectedChapter, highlightCharacters, highlightClues]);
 
   const flowEdges = useMemo<Edge[]>(() => {
-    const tree: Edge[] = layout.edges.map((edge) => ({
-      id: edge.id,
-      source: edge.source,
-      target: edge.target,
-      type: 'default',
-      style: { stroke: '#b9b2a4', strokeWidth: 1.2, opacity: 0.8 },
-      deletable: false,
-      selectable: false,
-    }));
+    const tree: Edge[] = layout.edges.map((edge) => {
+      const chain = edge.id.startsWith('mind-chain-');
+      return {
+        id: edge.id,
+        source: edge.source,
+        target: edge.target,
+        type: chain ? 'straight' : 'default',
+        style: chain
+          ? { stroke: '#b9b2a4', strokeWidth: 2, opacity: 0.9 }
+          : { stroke: '#c8c1b2', strokeWidth: 1.2, opacity: 0.75 },
+        deletable: false,
+        selectable: false,
+      };
+    });
 
     const visible = new Set(nodes.map((node) => String(node.chapterIndex)));
     const manual: Edge[] = showStoryEdges
@@ -136,10 +141,27 @@ function MindmapFlow({
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      void fitView({ padding: 0.2, duration: 280 });
+      // 横向车厢链会很长，不能 fit 全部章节；聚焦根节点 + 当前展开卷 + 前几节车厢
+      const expanded = layout.volumes.filter((volume) => volume.expanded);
+      const focusIds = new Set<string>(['root']);
+      if (expanded.length) {
+        const volume = expanded[0];
+        focusIds.add(`volume-${volume.volumeIndex}`);
+        for (const chapter of volume.chapters.slice(0, 4)) focusIds.add(String(chapter.node.chapterIndex));
+      } else {
+        for (const volume of layout.volumes) focusIds.add(`volume-${volume.volumeIndex}`);
+      }
+      void fitView({
+        padding: 0.16,
+        duration: 280,
+        maxZoom: 1.05,
+        nodes: flowNodes.filter((node) => focusIds.has(node.id)),
+      });
     }, 30);
     return () => window.clearTimeout(timer);
-  }, [fitKey, layout, fitView]);
+    // 只随展开/折叠和卷筛选重新适配；选中/高亮不应重置视口
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fitKey, layout]);
 
   const nodeTypes = useMemo(() => ({
     root: MindRootCard,

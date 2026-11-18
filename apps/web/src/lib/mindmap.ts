@@ -32,12 +32,13 @@ export interface MindmapLayout {
 const ROOT_X = 0;
 const VOLUME_X = 300;
 const CHAPTER_X = 620;
-const VOLUME_GAP = 20;
-const CHAPTER_GAP = 86;
+const CHAPTER_GAP = 300;
+const CHAPTER_HEIGHT = 92;
+const ROW_GAP = 34;
 
 /**
- * 书→卷→章的思维导图布局。折叠卷只占一个卷节点高度，章节完全不渲染，
- * 避免 600 章一次性铺开造成信息噪声。
+ * 书→卷→章：每卷占一行，章节在同一行从左到右排列（车厢链）。
+ * 折叠卷只保留卷节点；展开卷的章节不换行，画布通过平移查看整列。
  */
 export function layoutMindmap(
   nodes: StoryNode[],
@@ -77,8 +78,8 @@ export function layoutMindmap(
       if (expanded) {
         chapterNodes.push({
           node,
-          x: CHAPTER_X,
-          y: cursor + 80 + index * CHAPTER_GAP,
+          x: CHAPTER_X + index * CHAPTER_GAP,
+          y: cursor,
           repeatEnding,
           repeatHook,
         });
@@ -89,13 +90,13 @@ export function layoutMindmap(
       volumeIndex,
       title: opts.volumeTitles?.get(volumeIndex) || `第 ${volumeIndex} 卷`,
       x: VOLUME_X,
-      y: cursor,
+      y: cursor + 8,
       expanded,
       total: chapters.length,
       chapters: chapterNodes,
       counts,
     });
-    cursor += (expanded ? 80 + chapters.length * CHAPTER_GAP : 74) + VOLUME_GAP;
+    cursor += (expanded ? CHAPTER_HEIGHT : 74) + ROW_GAP;
   }
 
   const height = Math.max(320, cursor);
@@ -106,18 +107,24 @@ export function layoutMindmap(
       source: 'root',
       target: `volume-${volume.volumeIndex}`,
     });
-    for (const chapter of volume.chapters) {
+    // 卷 → 第一节车厢；之后章节之间首尾相连，形成横向车厢链
+    volume.chapters.forEach((chapter, index) => {
       edges.push({
-        id: `mind-${volume.volumeIndex}-${chapter.node.chapterIndex}`,
-        source: `volume-${volume.volumeIndex}`,
+        id: index === 0 ? `mind-volume-${volume.volumeIndex}-${chapter.node.chapterIndex}` : `mind-chain-${volume.volumeIndex}-${chapter.node.chapterIndex}`,
+        source: index === 0 ? `volume-${volume.volumeIndex}` : String(volume.chapters[index - 1].node.chapterIndex),
         target: String(chapter.node.chapterIndex),
       });
-    }
+    });
   }
+
+  const maxChapterX = Math.max(
+    CHAPTER_X,
+    ...volumes.map((volume) => CHAPTER_X + Math.max(0, volume.total - 1) * CHAPTER_GAP),
+  );
 
   return {
     root: { x: ROOT_X, y: Math.max(80, height / 2 - 40) },
-    width: CHAPTER_X + 260,
+    width: maxChapterX + 270,
     height,
     volumes,
     edges,

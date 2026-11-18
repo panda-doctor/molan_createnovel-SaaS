@@ -38,7 +38,10 @@ describe('思维导图布局', () => {
     expect(layout.volumes[1].chapters).toHaveLength(0);
     expect(layout.volumes[1].total).toBe(1);
     expect(layout.volumes[1].title).toBe('第二卷');
-    expect(layout.edges.filter((edge) => edge.source === 'volume-1')).toHaveLength(2);
+    expect(layout.edges.filter((edge) => edge.source === 'volume-1')).toHaveLength(1);
+    expect(layout.edges.filter((edge) => edge.id.startsWith('mind-chain-'))).toHaveLength(1);
+    expect(layout.volumes[0].chapters[0].y).toBe(layout.volumes[0].chapters[1].y);
+    expect(layout.volumes[0].chapters[1].x).toBeGreaterThan(layout.volumes[0].chapters[0].x);
   });
 
   it('识别同款结尾与同类型钩子', () => {
