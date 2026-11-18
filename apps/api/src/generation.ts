@@ -244,11 +244,10 @@ async function buildVolume(
   options: { jobId?: string; force?: boolean } = {},
 ): Promise<VolumeRow> {
   const existing = one<VolumeRow>('SELECT * FROM volumes WHERE book_id = ? AND volume_index = ?', book.id, volumeIndex);
-  const volumes = parseJson<{ volumes?: Array<Record<string, unknown>> }>(book.volumes_json, {});
-  const meta = (volumes.volumes ?? []).find((v) => Number(v.volume_index) === volumeIndex) ?? {};
-  const planKeys = Object.keys((meta.chapter_plan as Record<string, unknown>) ?? {});
-
-  if (!options.force && existing && planKeys.length > 0 && existing.chapter_plan !== '{}') return existing;
+  // 已有卷计划优先：volume 行自己的 chapter_plan 才是权威；不能依赖 volumes_json 的旧 meta，
+  // 否则旧书每次重生成都会误触发一次蓝图生成，蓝图失败就把章节任务打挂。
+  const existingPlan = parseJson<Record<string, unknown>>(existing?.chapter_plan, {});
+  if (!options.force && existing && Object.keys(existingPlan).length > 0) return existing;
 
   const start = (volumeIndex - 1) * book.volume_size + 1;
   const count = Math.min(book.volume_size, book.total_chapters - start + 1);

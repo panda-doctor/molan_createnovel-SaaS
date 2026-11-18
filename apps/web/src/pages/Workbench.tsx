@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, Check, GitCompare, ListTree, MessageSquareText, RefreshCw, Save, Sparkles, Square, Undo2, X } from 'lucide-react';
+import { ArrowLeft, AlertTriangle, Check, GitCompare, ListTree, MessageSquareText, RefreshCw, Save, Sparkles, Square, Undo2, X } from 'lucide-react';
 import { ApiError, api, errorText } from '../lib/api';
 import { useAuth } from '../hooks/useAuth';
-import type { BookDetail, ChapterDetail } from '../lib/types';
+import type { BookDetail, ChapterDetail, JobErrorCode } from '../lib/types';
 import { cn, statusMeta } from '../lib/format';
 import { clearChapterDraft, loadChapterDraft, saveChapterDraft, type ChapterDraft } from '../lib/chapterDraft';
 import { replaceSelection } from '../lib/rewrite';
@@ -61,6 +61,17 @@ function promptBadge(input: {
   };
 }
 
+const JOB_FAILURE_HINT: Partial<Record<JobErrorCode, string>> = {
+  blueprint_failed: '卷蓝图生成失败（模型输出被截断或格式不合格）。已有卷计划会继续复用，可直接重试；持续失败请检查模型 Key/余额或更换模型。',
+  blueprint_incomplete: '卷蓝图缺少章节或字段不合格，已有正文未改变。请重试生成蓝图，或检查模型设置。',
+  llm_auth: '模型 Key 无效或已过期，请到模型设置重新绑定。',
+  llm_budget: '模型输出预算耗尽，通常是思考模式占用或模型上限过低；请更换模型或调整设置。',
+  llm_rate_limit: '模型请求过于频繁，请稍后重试。',
+  llm_timeout: '模型请求超时，原正文已保留，可直接重试。',
+  llm_empty: '模型没有返回正文，原正文已保留，可直接重试。',
+  moderation_blocked: '内容未通过安全审核，请调整本章任务或设定后重试。',
+};
+
 export default function Workbench() {
   const { id = '' } = useParams();
   const navigate = useNavigate();
@@ -76,6 +87,7 @@ export default function Workbench() {
   const [showDiff, setShowDiff] = useState(false);
   const [showRewrite, setShowRewrite] = useState(false);
   const [error, setError] = useState('');
+  const [errorSource, setErrorSource] = useState<'general' | 'regenerate'>('general');
   const [conflict, setConflict] = useState('');
   const [chapterLoading, setChapterLoading] = useState(true);
   const [localDraft, setLocalDraft] = useState<ChapterDraft | null>(null);
@@ -333,6 +345,7 @@ export default function Workbench() {
         return;
       }
       setError(caught instanceof ApiError ? caught.message : '重生成失败，请稍后重试');
+      setErrorSource('regenerate');
     }
   };
 
@@ -363,7 +376,8 @@ export default function Workbench() {
         setChapterJobId(null);
       });
     } else if (chapterJob.status === 'failed') {
-      setError(chapterJob.message || '重生成失败，请稍后重试');
+      setError(chapterJob.message || (chapterJob.errorCode ? JOB_FAILURE_HINT[chapterJob.errorCode] : '') || '重生成失败，请稍后重试');
+      setErrorSource('regenerate');
       setChapterJobId(null);
     }
   }, [chapterJob, chapterJobId, chapter, hydrate]);
@@ -563,7 +577,59 @@ export default function Workbench() {
           </button>
         </header>
 
-        {error ? <p className="border-b border-brick/20 bg-brick/5 px-5 py-2 text-[12px] text-brick">{error}</p> : null}
+        {error ? (
+          <div className="border-b border-brick/10 bg-brick/[0.025] px-4 py-3">
+            <div className="flex items-start gap-3 rounded-xl border border-brick/20 bg-white/85 px-4 py-3 shadow-sm">
+              <span className="mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-brick/10 text-brick">
+                <AlertTriangle size={15} />
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-start justify-between gap-3">
+                  <p className="text-[13px] font-medium text-ink">
+                    {errorSource === 'regenerate' ? '重生成未完成' : '操作未完成'}
+                  </p>
+                  <button
+                    onClick={() => { setError(''); setErrorSource('general'); }}
+                    className="rounded-md p-0.5 text-ink-faint hover:bg-ink/5"
+                    aria-label="关闭错误提示"
+                  >
+                    <X size={14} />
+                  </button>
+                </div>
+                <p className="mt-1 text-[12px] leading-relaxed text-brick">{error}</p>
+                {errorSource === 'regenerate' ? (
+                  <p className="mt-1 text-[11px] leading-relaxed text-ink-faint">
+                    原正文已保留。可重试；若持续失败，通常是模型 Key/余额或蓝图生成问题。
+                  </p>
+                ) : null}
+                <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                  {errorSource === 'regenerate' && !dirty && !chapterJobId ? (
+                    <button
+                      onClick={() => void regenerate()}
+                      className="inline-flex h-7 items-center gap-1 rounded-lg bg-brick px-2.5 text-[11.5px] font-medium text-white transition hover:bg-brick/90"
+                    >
+                      <RefreshCw size={12} /> 重试生成
+                    </button>
+                  ) : null}
+                  {errorSource === 'regenerate' ? (
+                    <Link
+                      to="/app/settings"
+                      className="inline-flex h-7 items-center rounded-lg border border-ink/12 bg-white px-2.5 text-[11.5px] text-ink-soft hover:border-teal-500/40"
+                    >
+                      检查模型设置
+                    </Link>
+                  ) : null}
+                  <button
+                    onClick={() => { setError(''); setErrorSource('general'); }}
+                    className="h-7 rounded-lg px-2 text-[11.5px] text-ink-faint hover:bg-ink/5"
+                  >
+                    关闭
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        ) : null}
 
         {conflict ? (
           <div className="flex flex-wrap items-center gap-2 border-b border-clay/25 bg-clay/[0.06] px-5 py-2 text-[12px] text-clay">

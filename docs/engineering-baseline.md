@@ -18,7 +18,7 @@
 | 怎么收费 | 订阅制：试用 14 天 / 创作者 ¥39/月 / 工作室 ¥199/月；**BYO Key**，平台不代付 token【核验】`apps/api/src/billing/plans.ts:38-70`、`README.md:7` |
 | 技术形态 | TypeScript 全栈；React 18 + Vite 8；Express 4 + zod；`node:sqlite` 单文件（WAL）；无 ORM / Redis / 消息队列；单进程单写【核验】三个 `package.json`、`apps/api/src/db.ts:9-19` |
 | 核心资产 | `packages/engine`：提示词构建、QC 硬门、审稿解析与判定、文风/群像/取向、指标（纯函数，被单测与黄金集锁定）【核验】`packages/engine/src/index.ts:1-11` |
-| 规模 | **94 个 API 端点 / 25 张表（+ `customer_users` 视图）/ 89 个测试文件、612 例**【核验】§12（2026-11-18 复核） |
+| 规模 | **94 个 API 端点 / 25 张表（+ `customer_users` 视图）/ 89 个测试文件、613 例**【核验】§12（2026-11-18 复核） |
 | 跑起来 | `npm install && npm run seed && npm run dev` → API :8787 + Web :5173；`demo@molan.app / demo1234`【核验】`README.md:14-20` |
 | 最大风险 | 单实例不可扩容且无优雅停机（§13） |
 
@@ -322,7 +322,7 @@ x-powered-by off → trust proxy(仅生产,1) → requestLogger(X-Request-Id)
 - **错误语义**：`callLlm` 解析 `finish_reason`——`length` + 空内容 → `llm_budget`，`length` + 有内容 → `llm_truncated`，`content_filter` → `llm_blocked`；401/403 → `llm_auth`。auth/blocked/取消不重试；budget/truncated 放大 1.5 倍重试一次；空输出重试一次；其余最多 3 次。
 - **可观测**：每次调用把 `finish_reason/error_code/attempts/reasoning_chars` 写入 `llm_calls`。
 - **思考模式**：DeepSeek `deepseek-flash` / `v4-pro` 默认开启思考；生成时默认发送 `thinking:{type:"disabled"}`（`LLM_THINKING=off`）。实测出现过思考 18,720 字符、正文 0 字符的 `llm_budget`；`deepseek-chat` / `deepseek-reasoner` 不发该参数，代理不支持时 400 自动去掉重试。
-- **蓝图**：真实模型必须输出覆盖全部章号的**结构化章节节拍**（关系变化/冲突等级/结尾方式/钩子），否则抛 `blueprint_failed/blueprint_incomplete`，**不写占位任务**；只有演示模式允许字符串 `mockBlueprint`；`volumes.blueprint_source` 记录 `llm|demo|manual|unknown`，历史占位文案在读取时识别为 `fallback`。
+- **蓝图**：真实模型必须输出覆盖全部章号的**结构化章节节拍**（关系变化/冲突等级/结尾方式/钩子），否则抛 `blueprint_failed/blueprint_incomplete`，**不写占位任务**；只有演示模式允许字符串 `mockBlueprint`；`volumes.blueprint_source` 记录 `llm|demo|manual|unknown`，历史占位文案在读取时识别为 `fallback`。`ensureVolume` 以 `volumes.chapter_plan` 非空为权威，(2026-11-18 修复) 不再依赖 `volumes_json` 的旧 meta——旧书重生成章节不会误触发蓝图、不会因蓝图失败把章节任务打挂。重生成失败在 Workbench 显示为可重试/可去模型设置的结构化卡片。
 - **取消**：`POST /api/jobs/:id/cancel`；`job-cancel.ts` 维护进程内 AbortController，排队任务移出队列并释放额度，运行中任务 abort 在飞 LLM 请求；`jobs.status='cancelled'` 为终态，SSE 立即关闭，`updateJob/failJob` 拒绝覆盖终态。
 
 ### 6.8 结构化章节节拍与结尾验收（2026-11-18）
@@ -498,7 +498,7 @@ CI（`.github/workflows/ci.yml`）：`npm ci` → 依赖审计（high/critical �
 | 检查 | 结果 |
 |---|---|
 | `tsc --noEmit`（engine / api / web） | **0 error**（2026-11-11 复跑三个包） |
-| `vitest run` | **89 files / 612 tests passed**（2026-11-18 本机全量，提升权限后运行） |
+| `vitest run` | **89 files / 613 tests passed**（2026-11-18 本机全量，提升权限后运行） |
 | API 端点 | **91** 个（auth 16 / credentials 5 / books 16 / chapters 13 / jobs 4 / billing 6 / leads 1 / admin 30）+ `/api/health` |
 | 数据表 | **25**（新增 `quota_grants`；代码与本地库一致） |
 | 唯一/部分唯一约束 | **19**（2026-10-29 口径，本次未复核） |

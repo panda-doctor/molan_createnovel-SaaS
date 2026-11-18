@@ -17,7 +17,7 @@ process.env.NODE_ENV = 'test';
 
 const { exec, one } = await import('./db');
 const { encryptSecret } = await import('./crypto');
-const { regenerateVolumeBlueprint, isPlaceholderBlueprintPlan, BlueprintError } = await import('./generation');
+const { regenerateVolumeBlueprint, ensureVolume, isPlaceholderBlueprintPlan, BlueprintError } = await import('./generation');
 
 const realFetch = globalThis.fetch;
 let handler: () => Response = () => {
@@ -167,6 +167,22 @@ describe('卷蓝图可信度', () => {
     expect(error).toBeInstanceOf(BlueprintError);
     expect((error as InstanceType<typeof BlueprintError>).code).toBe('blueprint_incomplete');
     expect(one<{ n: number }>('SELECT COUNT(*) AS n FROM volumes WHERE book_id = ?', bookId)?.n).toBe(0);
+  });
+
+  it('已有 chapter_plan 的旧卷不会因 volumes_json 缺 meta 而重跑蓝图', async () => {
+    const bookId = seedBook('u-bp-llm');
+    exec(
+      `INSERT INTO volumes (id, book_id, volume_index, title, theme, cliffhanger, chapter_plan, status, blueprint_source)
+       VALUES ('v-existing', ?, 1, '旧卷', '', '', ?, 'planned', 'llm')`,
+      bookId, JSON.stringify({ 1: '旧任务一', 2: '旧任务二', 3: '旧任务三' }),
+    );
+    handler = () => { throw new Error('不应该调用蓝图模型'); };
+
+    const book = one<Record<string, unknown>>('SELECT * FROM books WHERE id = ?', bookId)!;
+    const volume = await ensureVolume('u-bp-llm', book as never, 1);
+    expect(volume.blueprint_source).toBe('llm');
+    expect(Object.keys(JSON.parse(volume.chapter_plan) as Record<string, unknown>)).toHaveLength(3);
+    expect(calls).toBe(0);
   });
 
   it('非法 JSON：两次解析失败后 blueprint_failed', async () => {

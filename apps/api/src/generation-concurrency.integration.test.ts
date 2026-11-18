@@ -93,19 +93,28 @@ describe('并发生成收敛', () => {
   });
 
   it('runChapterJob 抛错后任务必须 failed，并释放额度', async () => {
-    // 构造卷元数据损坏，让 ensureVolume 在进入模型调用前抛错；
-    // 验证安全外壳会把任务收口为 failed，而不是永久 running。
-    exec("UPDATE books SET volumes_json = '{\"volumes\":{}}' WHERE id = 'b-dup'");
-    const jobId = enqueueChapter('u-dup', 'b-dup', 1, 1, 'new');
-    const job = await waitForTerminal(jobId);
-    expect(job.status).toBe('failed');
-    expect(job.error_code).toBe('job_internal');
-    expect(job.error).toBeTruthy();
+    // 用 SQLite 触发器强制写章节失败。不能依赖 volumes_json 损坏：
+    // 已有 chapter_plan 的卷现在会直接复用，不再误触发蓝图生成。
+    exec(`CREATE TRIGGER fail_chapter_insert
+      BEFORE INSERT ON chapters
+      WHEN NEW.book_id = 'b-dup'
+      BEGIN
+        SELECT RAISE(ABORT, 'forced test failure');
+      END`);
+    try {
+      const jobId = enqueueChapter('u-dup', 'b-dup', 1, 1, 'new');
+      const job = await waitForTerminal(jobId);
+      expect(job.status).toBe('failed');
+      expect(job.error_code).toBe('job_internal');
+      expect(job.error).toBeTruthy();
 
-    const log = one<{ status: string }>(
-      'SELECT status FROM generation_logs WHERE job_id = ? AND chapter_index = 1',
-      jobId,
-    );
-    expect(log?.status).toBe('failed');
+      const log = one<{ status: string }>(
+        'SELECT status FROM generation_logs WHERE job_id = ? AND chapter_index = 1',
+        jobId,
+      );
+      expect(log?.status).toBe('failed');
+    } finally {
+      exec('DROP TRIGGER IF EXISTS fail_chapter_insert');
+    }
   });
 });
