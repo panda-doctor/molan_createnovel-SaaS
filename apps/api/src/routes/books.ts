@@ -515,21 +515,21 @@ booksRouter.patch('/:id/volumes/:volumeIndex', asyncHandler(async (req, res) => 
   }
 
   // 允许在首次生成前创建空蓝图，避免只能先生成正文再校对结构
-  let volume = one<{ id: string; title: string; theme: string; cliffhanger: string; chapter_plan: string }>(
-    'SELECT id, title, theme, cliffhanger, chapter_plan FROM volumes WHERE book_id = ? AND volume_index = ?',
+  let volume = one<{ id: string; title: string; theme: string; cliffhanger: string; chapter_plan: string; chapter_beats: string | null }>(
+    'SELECT id, title, theme, cliffhanger, chapter_plan, chapter_beats FROM volumes WHERE book_id = ? AND volume_index = ?',
     book.id, volumeIndex,
   );
   if (!volume) {
     exec(
-      `INSERT INTO volumes (id, book_id, volume_index, title, theme, cliffhanger, chapter_plan, status, blueprint_source)
-       VALUES (?, ?, ?, ?, ?, ?, '{}', 'planned', 'manual')`,
+      `INSERT INTO volumes (id, book_id, volume_index, title, theme, cliffhanger, chapter_plan, chapter_beats, status, blueprint_source)
+       VALUES (?, ?, ?, ?, ?, ?, '{}', NULL, 'planned', 'manual')`,
       uid(), book.id, volumeIndex,
       parsed.data.title ?? `第 ${volumeIndex} 卷`,
       parsed.data.theme ?? '',
       parsed.data.cliffhanger ?? '',
     );
-    volume = one<{ id: string; title: string; theme: string; cliffhanger: string; chapter_plan: string }>(
-      'SELECT id, title, theme, cliffhanger, chapter_plan FROM volumes WHERE book_id = ? AND volume_index = ?',
+    volume = one<{ id: string; title: string; theme: string; cliffhanger: string; chapter_plan: string; chapter_beats: string | null }>(
+      'SELECT id, title, theme, cliffhanger, chapter_plan, chapter_beats FROM volumes WHERE book_id = ? AND volume_index = ?',
       book.id, volumeIndex,
     )!;
   }
@@ -552,7 +552,10 @@ booksRouter.patch('/:id/volumes/:volumeIndex', asyncHandler(async (req, res) => 
   const nextTitle = parsed.data.title ?? volume.title;
   const nextTheme = parsed.data.theme ?? volume.theme;
   const nextCliffhanger = parsed.data.cliffhanger ?? volume.cliffhanger;
-  const nextPlan = parsed.data.chapterPlan ? JSON.stringify(parsed.data.chapterPlan) : volume.chapter_plan;
+  const manualPlan = parsed.data.chapterPlan !== undefined;
+  const nextPlan = manualPlan ? JSON.stringify(parsed.data.chapterPlan) : volume.chapter_plan;
+  // 手动改任务串后，旧的自动节拍可能已经对应不上：清空，让生成走 fallback
+  const nextBeats = manualPlan ? null : volume.chapter_beats;
 
   try {
     await assertContentAllowed({
@@ -569,9 +572,9 @@ booksRouter.patch('/:id/volumes/:volumeIndex', asyncHandler(async (req, res) => 
   }
 
   exec(
-    `UPDATE volumes SET title = ?, theme = ?, cliffhanger = ?, chapter_plan = ?,
+    `UPDATE volumes SET title = ?, theme = ?, cliffhanger = ?, chapter_plan = ?, chapter_beats = ?,
             blueprint_source = 'manual', blueprint_error = NULL WHERE id = ?`,
-    nextTitle, nextTheme, nextCliffhanger, nextPlan, volume.id,
+    nextTitle, nextTheme, nextCliffhanger, nextPlan, nextBeats, volume.id,
   );
   exec('UPDATE books SET updated_at = ? WHERE id = ?', now(), book.id);
   logEvent(req.user!.id, 'volume_plan_updated', { bookId: book.id, volumeIndex });

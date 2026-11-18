@@ -87,6 +87,8 @@ CREATE TABLE IF NOT EXISTS volumes (
   theme TEXT NOT NULL DEFAULT '',
   cliffhanger TEXT NOT NULL DEFAULT '',
   chapter_plan TEXT NOT NULL DEFAULT '{}',
+  -- 结构化章节节拍（JSON；旧卷为空时回落到 chapter_plan 字符串）
+  chapter_beats TEXT,
   status TEXT NOT NULL DEFAULT 'planned',
   -- 蓝图来源：llm | demo | manual | unknown；生成失败时 blueprint_error 记录原因
   blueprint_source TEXT NOT NULL DEFAULT 'unknown',
@@ -523,6 +525,7 @@ try {
 for (const ddl of [
   "ALTER TABLE volumes ADD COLUMN blueprint_source TEXT NOT NULL DEFAULT 'unknown'",
   'ALTER TABLE volumes ADD COLUMN blueprint_error TEXT',
+  'ALTER TABLE volumes ADD COLUMN chapter_beats TEXT',
 ]) {
   try {
     db.exec(ddl);

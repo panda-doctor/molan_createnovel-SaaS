@@ -6,8 +6,8 @@
  * 预算只是**请求上限**，实际值还会被 provider 能力与 `LLM_MAX_OUTPUT_TOKENS` 夹住。
  */
 export const LLM_BUDGETS = {
-  /** 卷蓝图：每卷 3–30 章的 JSON 任务表 */
-  blueprint: 6000,
+  /** 卷蓝图：结构化章节节拍（关系变化/冲突/结尾/钩子） */
+  blueprint: 8192,
   /** 设定卡：世界观 + 主线 + 主角团 + 铁律，JSON */
   canon: 8192,
   /** 正文初稿 */
@@ -16,6 +16,8 @@ export const LLM_BUDGETS = {
   review: 6000,
   /** 重写正文 */
   rewrite: 8192,
+  /** 结尾定向修复（只重写最后 1–2 段） */
+  endingRepair: 1200,
   /** 章节摘要 */
   summary: 1200,
   /** 卷级概要 / 人物状态 */

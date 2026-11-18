@@ -1,4 +1,5 @@
 /** 生成与审稿链路共享的类型定义。字段语义对齐旧流水线 novel-volume-prod.js:612-617。 */
+import type { ChapterBeat } from './beat';
 
 export type Severity = 'P0' | 'P1' | 'P2';
 
@@ -56,6 +57,10 @@ export interface ChapterPromptInput {
   ledgerText?: string;
   /** 本章结尾口径：普通章自然收束、关键节点才允许轻伏笔 */
   endingGuidance?: string;
+  /** 结构化章节节拍；有值时优先于 endingGuidance */
+  beat?: ChapterBeat | null;
+  /** 最近 3 章正文结尾片段，用于避免同型重复 */
+  recentEndings?: string[];
   /** 平台风格块（番茄/七猫/起点） */
   platformBlock?: string;
   /** 文风预设块（见 style.ts）；不传则用 DEFAULT_STYLE_BLOCK */
@@ -83,6 +88,10 @@ export interface ReviewPromptInput {
   structText: string;
   /** 本章结尾口径：审稿不要反向要求强悬念 */
   endingGuidance?: string;
+  /** 结构化章节节拍 */
+  beat?: ChapterBeat | null;
+  /** 最近 3 章正文结尾片段 */
+  recentEndings?: string[];
   /** 人物当前状态；审稿据此判"信息链断裂"。不传或为空时不注入该段 */
   characterStatesText?: string;
 }

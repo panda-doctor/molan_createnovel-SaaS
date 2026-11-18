@@ -3,20 +3,26 @@ import {
   analyzeProse,
   buildBlueprintPrompt,
   buildChapterPrompt,
+  buildEndingRepairPrompt,
   buildP0Block,
   buildQcBlock,
   buildReviewPrompt,
   buildRewritePrompt,
   buildSummaryPrompt,
+  chapterPlanFromBeats,
   decide,
   endingGuidanceFor,
   formatIssues,
   genreProfileFor,
+  inspectEnding,
+  parseBeatSheet,
   parseReview,
   parseSummary,
   pickCast,
   projectCanonForPrompt,
   runQc,
+  type ChapterBeat,
+  type EndingIssue,
   type QcReport,
   type ReviewReport,
 } from '@novel/engine';
@@ -70,7 +76,8 @@ interface BookRow {
 }
 interface VolumeRow {
   id: string; book_id: string; volume_index: number; title: string; theme: string;
-  cliffhanger: string; chapter_plan: string; blueprint_source: string; blueprint_error: string | null;
+  cliffhanger: string; chapter_plan: string; chapter_beats: string | null;
+  blueprint_source: string; blueprint_error: string | null;
 }
 
 export function canonSlim(canon: Record<string, unknown>, profile: { hasPowerSystem: boolean }): string {
@@ -144,7 +151,19 @@ function parseBlueprint(content: string): BlueprintPayload | null {
 }
 
 /** 逐章检查覆盖：缺章返回 missing，不再用占位任务补齐真实模型的输出。 */
-function coverBlueprint(raw: Record<string, unknown> | undefined, start: number, count: number) {
+function coverStructuredBlueprint(raw: Record<string, unknown> | undefined, start: number, count: number) {
+  const parsed = parseBeatSheet(raw, start, count);
+  const complete = parsed.missing.length === 0 && parsed.issues.length === 0;
+  return {
+    plan: complete ? chapterPlanFromBeats(parsed.beats) : {},
+    beats: complete ? parsed.beats : null,
+    missing: parsed.missing,
+    issues: parsed.issues,
+  };
+}
+
+/** 演示模式仍使用字符串任务；不进入结构化校验。 */
+function coverLegacyBlueprint(raw: Record<string, unknown> | undefined, start: number, count: number) {
   const plan: Record<string, string> = {};
   const missing: number[] = [];
   for (let index = start; index < start + count; index += 1) {
@@ -152,7 +171,7 @@ function coverBlueprint(raw: Record<string, unknown> | undefined, start: number,
     if (typeof value === 'string' && value.trim()) plan[String(index)] = value.trim();
     else missing.push(index);
   }
-  return { plan, missing };
+  return { plan, beats: null as Record<string, ChapterBeat> | null, missing, issues: [] as string[] };
 }
 
 function persistVolume(input: {
@@ -163,28 +182,31 @@ function persistVolume(input: {
   theme: string;
   cliffhanger: string;
   plan: Record<string, string>;
+  beats?: Record<string, ChapterBeat> | null;
   source: string;
 }): VolumeRow {
   const planJson = JSON.stringify(input.plan);
+  const beatsJson = input.beats ? JSON.stringify(input.beats) : null;
   if (input.existing) {
     exec(
-      `UPDATE volumes SET title = ?, theme = ?, cliffhanger = ?, chapter_plan = ?,
+      `UPDATE volumes SET title = ?, theme = ?, cliffhanger = ?, chapter_plan = ?, chapter_beats = ?,
               blueprint_source = ?, blueprint_error = NULL WHERE id = ?`,
-      input.title, input.theme, input.cliffhanger, planJson, input.source, input.existing.id,
+      input.title, input.theme, input.cliffhanger, planJson, beatsJson, input.source, input.existing.id,
     );
     return {
       ...input.existing,
       title: input.title, theme: input.theme, cliffhanger: input.cliffhanger,
-      chapter_plan: planJson, blueprint_source: input.source, blueprint_error: null,
+      chapter_plan: planJson, chapter_beats: beatsJson,
+      blueprint_source: input.source, blueprint_error: null,
     };
   }
 
   const id = uid();
   try {
     exec(
-      `INSERT INTO volumes (id, book_id, volume_index, title, theme, cliffhanger, chapter_plan, status, blueprint_source)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'planned', ?)`,
-      id, input.book.id, input.volumeIndex, input.title, input.theme, input.cliffhanger, planJson, input.source,
+      `INSERT INTO volumes (id, book_id, volume_index, title, theme, cliffhanger, chapter_plan, chapter_beats, status, blueprint_source)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'planned', ?)`,
+      id, input.book.id, input.volumeIndex, input.title, input.theme, input.cliffhanger, planJson, beatsJson, input.source,
     );
   } catch (error) {
     // 多实例/极端竞态：另一个任务已经写入同卷，直接读取已有行，而不是把任务炸成 running。
@@ -259,7 +281,12 @@ async function buildVolume(
     mock: () => JSON.stringify(mockBlueprint(volumeIndex, start, count)),
   });
 
-  const persist = (payload: BlueprintPayload | null, plan: Record<string, string>, source: string) => persistVolume({
+  const persist = (
+    payload: BlueprintPayload | null,
+    plan: Record<string, string>,
+    source: string,
+    beats: Record<string, ChapterBeat> | null = null,
+  ) => persistVolume({
     existing,
     book,
     volumeIndex,
@@ -267,6 +294,7 @@ async function buildVolume(
     theme: payload?.theme?.trim() ?? '',
     cliffhanger: payload?.volume_cliffhanger?.trim() ?? '',
     plan,
+    beats,
     source,
   });
 
@@ -274,7 +302,7 @@ async function buildVolume(
     const first = await call('');
     if (first.mock) {
       const demo = mockBlueprint(volumeIndex, start, count);
-      const covered = coverBlueprint(demo.chapters, start, count);
+      const covered = coverLegacyBlueprint(demo.chapters, start, count);
       return persist(
         { title: demo.title, theme: demo.theme, chapters: demo.chapters, volume_cliffhanger: demo.volume_cliffhanger },
         covered.plan,
@@ -292,24 +320,34 @@ async function buildVolume(
       throw new BlueprintError('blueprint_failed', '卷蓝图 JSON 解析失败（输出可能被截断），请重试或更换模型');
     }
 
-    let covered = coverBlueprint(payload.chapters, start, count);
-    if (covered.missing.length) {
-      // 缺章：一次带缺失清单的重试；仍缺则显式失败，绝不写占位任务
+    let covered = coverStructuredBlueprint(payload.chapters, start, count);
+    if (covered.missing.length || covered.issues.length) {
+      // 缺章/字段不合格/分布不合格：一次带具体问题的重试；仍不合格则显式失败
+      const problems = [
+        covered.missing.length ? `缺少第 ${covered.missing.join('、')} 章` : '',
+        covered.issues.slice(0, 20).join('；'),
+      ].filter(Boolean).join('；');
       const retry = await call(
-        `【必须补齐】上次缺少第 ${covered.missing.join('、')} 章。本次必须输出第 ${start}-${start + count - 1} 章的全部条目，一章都不能省略。`,
+        `【必须修正】${problems}。本次必须输出第 ${start}-${start + count - 1} 章全部条目，并严格遵守【要求】中的结构、关系变化、冲突分布、结尾方式与钩子规则。`,
       );
       const retryPayload = retry.mock ? null : parseBlueprint(retry.content);
       if (!retryPayload) {
-        throw new BlueprintError('blueprint_incomplete', `卷蓝图缺少第 ${covered.missing.join('、')} 章（重试后仍不完整）`);
+        throw new BlueprintError('blueprint_incomplete', `卷蓝图不合格（重试后仍无法解析）：${problems}`);
       }
       payload = retryPayload;
-      covered = coverBlueprint(payload.chapters, start, count);
-      if (covered.missing.length) {
-        throw new BlueprintError('blueprint_incomplete', `卷蓝图缺少第 ${covered.missing.join('、')} 章（重试后仍不完整）`);
+      covered = coverStructuredBlueprint(payload.chapters, start, count);
+      if (covered.missing.length || covered.issues.length) {
+        throw new BlueprintError(
+          'blueprint_incomplete',
+          `卷蓝图不合格（重试后仍不通过）：${[
+            covered.missing.length ? `缺少第 ${covered.missing.join('、')} 章` : '',
+            covered.issues.slice(0, 10).join('；'),
+          ].filter(Boolean).join('；')}`,
+        );
       }
     }
 
-    return persist(payload, covered.plan, 'llm');
+    return persist(payload, covered.plan, 'llm', covered.beats);
   } catch (error) {
     // 保留旧计划，只记录失败原因，避免一次失败把可用蓝图清空
     if (existing) {
@@ -746,6 +784,61 @@ function memoryTraceOf(input: {
   });
 }
 
+function chapterBeatFor(volume: VolumeRow, chapterIndex: number): ChapterBeat | null {
+  const beats = parseJson<Record<string, ChapterBeat>>(volume.chapter_beats, {});
+  const beat = beats[String(chapterIndex)];
+  return beat && typeof beat === 'object' && typeof beat.task === 'string' ? beat : null;
+}
+
+/** 只取最近 3 章正文结尾，供本章避免同型收束；不注入整章正文。 */
+function recentEndingsFor(bookId: string, chapterIndex: number): string[] {
+  return many<{ content: string | null }>(
+    `SELECT content FROM chapters
+      WHERE book_id = ? AND chapter_index < ? AND content IS NOT NULL AND content <> ''
+      ORDER BY chapter_index DESC LIMIT 3`,
+    bookId, chapterIndex,
+  )
+    .reverse()
+    .map((row) => String(row.content ?? '').trim().slice(-160))
+    .filter(Boolean);
+}
+
+/** 命中硬问题时只重写最后 1–2 段；失败保留原文，不循环。 */
+async function repairChapterEnding(args: {
+  userId: string; book: BookRow; chapterIndex: number; text: string; jobId: string;
+  beat: ChapterBeat | null; recentEndings: string[]; issues: EndingIssue[];
+}): Promise<string> {
+  const { userId, book, chapterIndex, text, jobId, beat, recentEndings, issues } = args;
+  const trimmed = text.trimEnd();
+  const paragraphs = trimmed.split(/\n{2,}/);
+  const selection = paragraphs.length > 1
+    ? paragraphs.slice(-2).join('\n\n')
+    : trimmed.slice(-600);
+  if (!selection.trim()) return text;
+  const prefix = trimmed.slice(0, Math.max(0, trimmed.length - selection.length));
+  const result = await callLlm({
+    userId,
+    apiKey: apiKeyFor(userId),
+    prompt: buildEndingRepairPrompt({
+      bookTitle: book.title,
+      chapterIndex,
+      selection,
+      beat,
+      recentEndings,
+      issues,
+    }),
+    temperature: 0.5,
+    maxTokens: LLM_BUDGETS.endingRepair,
+    timeoutMs: 120_000,
+    jobId,
+    chapterIndex,
+    mock: () => selection,
+  });
+  const repaired = result.content.trim();
+  if (!repaired) return text;
+  return `${prefix}${prefix.trimEnd() ? '\n\n' : ''}${repaired}`;
+}
+
 /**
  * 单章生产：细纲 → 正文 → QC → 审稿 → ≤2 轮重写 → 摘要。
  * 只负责产出草稿，落库策略由调用方决定（首次生成 / 重新生成）。
@@ -779,10 +872,15 @@ async function produceChapter(
   const outlineText = `本卷主题：${volume.theme}\n本章任务：${chapterTask || '按主线推进，制造新的阻力'}`;
   const profile = genreProfileFor(book.genre, book.topic);
   const promptCanon = projectCanonForPrompt(canon, profile);
-  const endingGuidance = endingGuidanceFor(chapterIndex, {
+  const beat = chapterBeatFor(volume, chapterIndex);
+  const recentEndings = recentEndingsFor(book.id, chapterIndex);
+  const endingGuidance = beat ? undefined : endingGuidanceFor(chapterIndex, {
     volumeSize: book.volume_size,
     totalChapters: book.total_chapters,
   });
+  const chapterOutlineText = beat
+    ? `本卷主题：${volume.theme}\n本章任务：${beat.task}`
+    : outlineText;
   const canonText = canonSlim(promptCanon, profile);
   const castText = castFor(promptCanon, chapterIndex, policies.cast);
   const redlineText = redlineFor(promptCanon);
@@ -797,15 +895,17 @@ async function produceChapter(
   const prompt = buildChapterPrompt({
     bookTitle: book.title,
     chapterIndex,
-    chapterTask,
+    chapterTask: beat?.task ?? chapterTask,
     volumeTheme: volume.theme,
     genre: book.genre,
     topic: book.topic,
+    beat,
+    recentEndings,
     endingGuidance,
     canonText,
     castText,
     prevSummaries,
-    outlineText,
+    outlineText: chapterOutlineText,
     redlineText,
     ledgerText: ledgerFor(promptCanon, profile),
     platformBlock: platformBlockFor(book.platform),
@@ -828,6 +928,26 @@ async function produceChapter(
   });
 
   let text = mainResult.content;
+  if (!mainResult.mock) {
+    const endingIssues = inspectEnding(text, beat, recentEndings);
+    if (endingIssues.some((issue) => issue.severity === 'hard')) {
+      updateJob(jobId, { stage: `第 ${chapterIndex} 章 · 修正结尾` });
+      try {
+        const repaired = await repairChapterEnding({
+          userId, book, chapterIndex, text, jobId, beat, recentEndings, issues: endingIssues,
+        });
+        if (repaired !== text) {
+          logger.info('chapter_ending_repaired', { bookId: book.id, chapterIndex, issues: endingIssues.map((i) => i.code) });
+          text = repaired;
+        }
+      } catch (error) {
+        // 结尾修复是增强步骤：失败保留原文，继续正常审稿，不把整章任务打挂
+        logger.warn('chapter_ending_repair_failed', {
+          bookId: book.id, chapterIndex, message: String((error as Error).message).slice(0, 200),
+        });
+      }
+    }
+  }
   let qc: QcReport = runQc(text);
   let report: ReviewReport | null = null;
   let rounds = 0;
@@ -845,6 +965,8 @@ async function produceChapter(
         prevSummaries, redlineText,
         roleText: reviewRoleText(policies.review.tone), structText: reviewStructText(policies.review.tone),
         characterStatesText: statesText,
+        beat,
+        recentEndings,
         endingGuidance,
       }),
       mock: () => JSON.stringify(mockReview()),
@@ -860,7 +982,9 @@ async function produceChapter(
       userId, apiKey: key, temperature: 0.7, maxTokens: LLM_BUDGETS.rewrite, jobId, chapterIndex,
       prompt: buildRewritePrompt({
         chapterIndex, previousText: text, qcBlock: buildQcBlock(qc), p0Block: buildP0Block(report),
-        reviewIssues: formatIssues(report, qc), outlineText, redlineText: redlineFor(promptCanon), targetWords,
+        reviewIssues: formatIssues(report, qc), outlineText: chapterOutlineText, redlineText: redlineFor(promptCanon), targetWords,
+        beat,
+        recentEndings,
         endingGuidance,
       }),
       mock: () => composeChapter(chapterIndex, demoCast, book.genre),

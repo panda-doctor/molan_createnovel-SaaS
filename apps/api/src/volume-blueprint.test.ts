@@ -69,7 +69,29 @@ function seedBook(userId: string): string {
   return bookId;
 }
 
-const fullChapters = { '1': '第一章任务', '2': '第二章任务', '3': '第三章任务' };
+const fullBeats = {
+  '1': {
+    task: '陈默在旧楼发现账本',
+    relationship_change: { characters: ['陈默', '林小夏'], from: '互相试探', to: '第一次并肩' },
+    conflict_level: 1,
+    ending: { mode: 'action', note: '他把伞递给林小夏，自己淋雨走开' },
+    hook: null,
+  },
+  '2': {
+    task: '两人去后勤处核对收据',
+    relationship_change: { characters: ['陈默', '温柚'], from: '单向求助', to: '开始互相信任' },
+    conflict_level: 2,
+    ending: { mode: 'object', note: '温柚把没盖章的合同压在水杯下面' },
+    hook: { intensity: 1, kind: 'information', note: '合同背面多出一行陌生编号', tied_to: '温柚开始信任陈默' },
+  },
+  '3': {
+    task: '旧实验楼对峙，证据被毁',
+    relationship_change: { characters: ['陈默', '林小夏'], from: '并肩', to: '林小夏决定不再隐瞒' },
+    conflict_level: 4,
+    ending: { mode: 'reveal', note: '林小夏把手里的备份钥匙放到桌上' },
+    hook: { intensity: 2, kind: 'threat', note: '楼下传来第二个人的脚步声', tied_to: '林小夏不再隐瞒' },
+  },
+};
 
 beforeAll(() => {
   seedUser('u-bp-llm', true);
@@ -102,25 +124,27 @@ afterAll(() => {
 describe('卷蓝图可信度', () => {
   it('完整 JSON：写入 source=llm，覆盖全部章号', async () => {
     const bookId = seedBook('u-bp-llm');
-    handler = () => llmReply(JSON.stringify({ title: '第1卷 账本', theme: '调查', chapters: fullChapters, volume_cliffhanger: '线索断了' }));
+    handler = () => llmReply(JSON.stringify({ title: '第1卷 账本', theme: '调查', chapters: fullBeats, volume_cliffhanger: '线索断了' }));
 
     const volume = await regenerateVolumeBlueprint('u-bp-llm', bookId, 1);
     expect(volume.blueprintSource).toBe('llm');
-    expect(volume.chapterPlan).toEqual(fullChapters);
+    expect(Object.keys(volume.chapterPlan).sort()).toEqual(['1', '2', '3']);
+    expect(volume.chapterPlan['1']).toContain('他把伞递给林小夏');
     expect(volume.theme).toBe('调查');
 
-    const row = one<{ blueprint_source: string; blueprint_error: string | null; chapter_plan: string }>(
-      'SELECT blueprint_source, blueprint_error, chapter_plan FROM volumes WHERE book_id = ? AND volume_index = 1',
+    const row = one<{ blueprint_source: string; blueprint_error: string | null; chapter_plan: string; chapter_beats: string | null }>(
+      'SELECT blueprint_source, blueprint_error, chapter_plan, chapter_beats FROM volumes WHERE book_id = ? AND volume_index = 1',
       bookId,
     );
     expect(row?.blueprint_source).toBe('llm');
     expect(row?.blueprint_error).toBeNull();
+    expect(JSON.parse(row?.chapter_beats ?? '{}')['1'].task).toBe('陈默在旧楼发现账本');
   });
 
   it('缺章：重试后仍缺则 blueprint_incomplete，且不写占位任务', async () => {
     const bookId = seedBook('u-bp-llm');
     handler = () => llmReply(JSON.stringify({
-      title: '第1卷', chapters: calls === 1 ? { '1': '第一章' } : { '2': '第二章' },
+      title: '第1卷', chapters: calls === 1 ? { '1': fullBeats['1'] } : { '2': fullBeats['2'] },
     }));
 
     const error = await regenerateVolumeBlueprint('u-bp-llm', bookId, 1).catch((caught: unknown) => caught);
@@ -129,6 +153,20 @@ describe('卷蓝图可信度', () => {
 
     const row = one<{ n: number }>('SELECT COUNT(*) AS n FROM volumes WHERE book_id = ?', bookId);
     expect(row?.n).toBe(0);
+  });
+
+  it('字段/结尾方式不合格：重试后 blueprint_incomplete，不写卷', async () => {
+    const bookId = seedBook('u-bp-llm');
+    const invalid = {
+      ...fullBeats,
+      '1': { ...fullBeats['1'], ending: { mode: 'quiet', note: '他问：谁在外面？' } },
+    };
+    handler = () => llmReply(JSON.stringify({ title: '第1卷', chapters: invalid }));
+
+    const error = await regenerateVolumeBlueprint('u-bp-llm', bookId, 1).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(BlueprintError);
+    expect((error as InstanceType<typeof BlueprintError>).code).toBe('blueprint_incomplete');
+    expect(one<{ n: number }>('SELECT COUNT(*) AS n FROM volumes WHERE book_id = ?', bookId)?.n).toBe(0);
   });
 
   it('非法 JSON：两次解析失败后 blueprint_failed', async () => {
@@ -153,7 +191,7 @@ describe('卷蓝图可信度', () => {
        VALUES ('v-old', ?, 1, '旧卷', '', '', ?, 'planned', 'fallback', '上次失败')`,
       bookId, JSON.stringify({ 1: '旧占位任务', 2: '旧占位任务', 3: '旧占位任务' }),
     );
-    handler = () => llmReply(JSON.stringify({ title: '新卷', chapters: fullChapters }));
+    handler = () => llmReply(JSON.stringify({ title: '新卷', chapters: fullBeats }));
 
     const volume = await regenerateVolumeBlueprint('u-bp-llm', bookId, 1);
     expect(volume.blueprintSource).toBe('llm');

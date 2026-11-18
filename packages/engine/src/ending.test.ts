@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { endingGuidanceFor, isKeyEndingNode } from './ending';
+import type { ChapterBeat } from './beat';
 import { buildChapterPrompt } from './prompts';
 import { buildReviewPrompt, buildRewritePrompt } from './review';
 
@@ -70,5 +71,59 @@ describe('结尾口径注入', () => {
     });
     expect(prompt).toContain('【本章结尾口径】');
     expect(prompt).toContain('自然收束');
+  });
+});
+
+describe('结构化节拍注入', () => {
+  const beat: ChapterBeat = {
+    task: '两人核对收据',
+    relationship_change: { characters: ['陈默', '温柚'], from: '单向求助', to: '开始互相信任' },
+    conflict_level: 2,
+    ending: { mode: 'object', note: '温柚把合同压在水杯下面' },
+    hook: null,
+  };
+  const recentEndings = ['上一章结尾：他把门带上'];
+
+  it('正文提示词用节拍，不再使用通用结尾口径', () => {
+    const prompt = buildChapterPrompt({
+      bookTitle: '账本',
+      chapterIndex: 2,
+      chapterTask: beat.task,
+      outlineText: '推进',
+      canonText: '{}',
+      castText: '[]',
+      prevSummaries: '无',
+      redlineText: '无',
+      targetWords: { min: 1800, max: 2600 },
+      beat,
+      recentEndings,
+    });
+    expect(prompt).toContain('【本章节拍（硬约束）】');
+    expect(prompt).toContain('温柚把合同压在水杯下面');
+    expect(prompt).toContain('【最近章节结尾');
+    expect(prompt).not.toContain('【本章结尾口径】');
+  });
+
+  it('审稿提示词有节拍结尾验收，且不反向要求强悬念', () => {
+    const prompt = buildReviewPrompt({
+      chapterIndex: 2, content: '正文', wordCount: 2000,
+      outlineText: '推进', canonText: '{}', castText: '[]', prevSummaries: '无',
+      redlineText: '无', roleText: '审稿', structText: '{}',
+      beat,
+      recentEndings,
+    });
+    expect(prompt).toContain('【结尾验收】');
+    expect(prompt).toContain('不要因为章末没有强悬念');
+    expect(prompt).toContain('【最近章节结尾');
+  });
+
+  it('重写提示词带节拍与最近结尾', () => {
+    const prompt = buildRewritePrompt({
+      chapterIndex: 2, previousText: '旧正文', qcBlock: '', p0Block: '',
+      reviewIssues: '', outlineText: '推进', redlineText: '无',
+      targetWords: { min: 1800, max: 2600 }, beat, recentEndings,
+    });
+    expect(prompt).toContain('【本章节拍（硬约束）】');
+    expect(prompt).toContain('【最近章节结尾');
   });
 });

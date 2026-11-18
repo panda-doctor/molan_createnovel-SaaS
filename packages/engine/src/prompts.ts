@@ -1,4 +1,5 @@
 import { CHARACTER_ROLES } from './cast';
+import { beatPromptBlock } from './beat';
 import { DEFAULT_STYLE_BLOCK, PLATFORM_BLOCKS } from './constants';
 import { genreProfileFor } from './genre-profile';
 import {
@@ -16,6 +17,10 @@ export function buildChapterPrompt(input: ChapterPromptInput): string {
     : '';
   // genre 只有调用方显式传入时才加边界；不传时输出与旧版逐字一致（snapshot 兼容）
   const profile = input.genre ? genreProfileFor(input.genre, input.topic) : null;
+  const beatBlock = input.beat ? beatPromptBlock(input.beat) : '';
+  const recentBlock = input.recentEndings?.length
+    ? `【最近章节结尾（不得复用相同句式/意象/收束方式）】\n${input.recentEndings.map((item, index) => `最近${index + 1}章尾：${item}`).join('\n')}`
+    : '';
   return [
     `你是签约级网文作者，正在写《${input.bookTitle}》第${input.chapterIndex}章正文（第三人称有限视角，只输出正文，不要标题/编号/解释）。`,
     input.chapterIndex <= 3
@@ -37,7 +42,9 @@ export function buildChapterPrompt(input: ChapterPromptInput): string {
     `【前文记忆（最近3章摘要，严格承接其结尾状态，禁止重演前文事件）】${input.prevSummaries || '无'}`,
     `【本章细纲（按场景顺序推进，可丰富细节，禁止偏离、禁止跳场景）】${input.outlineText}`,
     `【本章任务】${input.chapterTask || '按细纲推进'}`,
-    input.endingGuidance ? `【本章结尾口径】${input.endingGuidance}` : '',
+    beatBlock,
+    input.beat ? '' : input.endingGuidance ? `【本章结尾口径】${input.endingGuidance}` : '',
+    recentBlock,
     `【红线】${input.redlineText}${ledger}`,
     `【字数】总字数（去空白）${input.targetWords.min}-${input.targetWords.max}字。`,
   ]
@@ -59,16 +66,14 @@ export function buildBlueprintPrompt(args: {
   overrides?: PromptOverrides;
 }): string {
   const { bookTitle, volumeIndex, startChapter, endChapter, chapterCount, mainLineGoal, stageText } = args;
-  const chapterKeys = Array.from({ length: chapterCount }, (_, i) => startChapter + i)
-    .map((n) => `"${n}":"任务"`)
-    .join(', ');
+  const sample = '{"task":"一句话核心事件","relationship_change":{"characters":["A","B"],"from":"本章开始时","to":"本章结束时"},"conflict_level":1,"ending":{"mode":"action","note":"具体收尾动作/物件/画面"},"hook":null}';
   return [
     `你是签约级网文主编。为《${bookTitle}》第${volumeIndex}卷（ch${startChapter}-${endChapter}，共${chapterCount}章）编写卷级执行蓝图。`,
     `【全书主线】${mainLineGoal}`,
     `【主线阶段】${stageText.slice(0, 2500)}`,
     renderSegment(args.overrides?.blueprintRequirements ?? DEFAULT_BLUEPRINT_REQUIREMENTS),
     args.ledgerText ? `【金手指规则】${args.ledgerText}` : '',
-    `严格只输出 JSON：{"title":"卷标题","theme":"主题一句话","chapters":{${chapterKeys}}, "volume_cliffhanger":"卷末悬念"}`,
+    `严格只输出 JSON：{"title":"卷标题","theme":"主题一句话","chapters":{"${startChapter}":${sample}, "...":"必须覆盖 ${startChapter}-${endChapter} 每一章","${endChapter}":${sample}},"volume_cliffhanger":"卷末悬念"}`,
   ]
     .filter(Boolean)
     .join('\n\n');

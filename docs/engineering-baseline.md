@@ -18,7 +18,7 @@
 | 怎么收费 | 订阅制：试用 14 天 / 创作者 ¥39/月 / 工作室 ¥199/月；**BYO Key**，平台不代付 token【核验】`apps/api/src/billing/plans.ts:38-70`、`README.md:7` |
 | 技术形态 | TypeScript 全栈；React 18 + Vite 8；Express 4 + zod；`node:sqlite` 单文件（WAL）；无 ORM / Redis / 消息队列；单进程单写【核验】三个 `package.json`、`apps/api/src/db.ts:9-19` |
 | 核心资产 | `packages/engine`：提示词构建、QC 硬门、审稿解析与判定、文风/群像/取向、指标（纯函数，被单测与黄金集锁定）【核验】`packages/engine/src/index.ts:1-11` |
-| 规模 | **91 个 API 端点 / 25 张表（+ `customer_users` 视图）/ 83 个测试文件、585 例**【核验】§12（2026-11-17 复核） |
+| 规模 | **91 个 API 端点 / 25 张表（+ `customer_users` 视图）/ 85 个测试文件、599 例**【核验】§12（2026-11-18 复核） |
 | 跑起来 | `npm install && npm run seed && npm run dev` → API :8787 + Web :5173；`demo@molan.app / demo1234`【核验】`README.md:14-20` |
 | 最大风险 | 单实例不可扩容且无优雅停机（§13） |
 
@@ -184,7 +184,7 @@ novel-saas/
 | `books` | `planning → ready` | 设定卡落库时切换；失败保留 `canon_draft_json` |
 | `chapters` | `planned → generated \| needs_review` | 人工编辑置 `human_edited=1`；可被打回写 `review_note` |
 
-半结构化内容用 JSON 列：`books.canon_json`、`volumes.chapter_plan`（`{"12":"本章任务"}`）、`chapters.qc_json/review_json/metrics_json/memory_json/prompt_versions_json`、`books.policies_json`。查询从不依赖 JSON 内部字段，只整块读写。
+半结构化内容用 JSON 列：`books.canon_json`、`volumes.chapter_plan`（`{"12":"本章任务"}`）、`volumes.chapter_beats`（结构化章节节拍：关系变化/冲突等级/结尾方式/钩子）、`chapters.qc_json/review_json/metrics_json/memory_json/prompt_versions_json`、`books.policies_json`。查询从不依赖 JSON 内部字段，只整块读写。
 
 ### 4.4 迁移方式
 
@@ -322,18 +322,19 @@ x-powered-by off → trust proxy(仅生产,1) → requestLogger(X-Request-Id)
 - **错误语义**：`callLlm` 解析 `finish_reason`——`length` + 空内容 → `llm_budget`，`length` + 有内容 → `llm_truncated`，`content_filter` → `llm_blocked`；401/403 → `llm_auth`。auth/blocked/取消不重试；budget/truncated 放大 1.5 倍重试一次；空输出重试一次；其余最多 3 次。
 - **可观测**：每次调用把 `finish_reason/error_code/attempts/reasoning_chars` 写入 `llm_calls`。
 - **思考模式**：DeepSeek `deepseek-flash` / `v4-pro` 默认开启思考；生成时默认发送 `thinking:{type:"disabled"}`（`LLM_THINKING=off`）。实测出现过思考 18,720 字符、正文 0 字符的 `llm_budget`；`deepseek-chat` / `deepseek-reasoner` 不发该参数，代理不支持时 400 自动去掉重试。
-- **蓝图**：真实模型必须覆盖全部章号，否则抛 `blueprint_failed/blueprint_incomplete`，**不写占位任务**；只有演示模式允许 `mockBlueprint`；`volumes.blueprint_source` 记录 `llm|demo|manual|unknown`，历史占位文案在读取时识别为 `fallback`。
+- **蓝图**：真实模型必须输出覆盖全部章号的**结构化章节节拍**（关系变化/冲突等级/结尾方式/钩子），否则抛 `blueprint_failed/blueprint_incomplete`，**不写占位任务**；只有演示模式允许字符串 `mockBlueprint`；`volumes.blueprint_source` 记录 `llm|demo|manual|unknown`，历史占位文案在读取时识别为 `fallback`。
 - **取消**：`POST /api/jobs/:id/cancel`；`job-cancel.ts` 维护进程内 AbortController，排队任务移出队列并释放额度，运行中任务 abort 在飞 LLM 请求；`jobs.status='cancelled'` 为终态，SSE 立即关闭，`updateJob/failJob` 拒绝覆盖终态。
 
-### 6.8 章末收束节奏（2026-11-17）
+### 6.8 结构化章节节拍与结尾验收（2026-11-18）
 
-- **问题**：平台块/文风块/卷蓝图要求都写着“章末留硬钩子”“结尾落悬念”，导致每章都用疑问或未完成动作吊胃口。
-- **规则**：`packages/engine/src/ending.ts` 统一判定；`STRONG_HOOK_EVERY=4`，卷末额外例外。
-  - 普通章：自然收束，用具体动作/物件/环境细节/当下情绪停住；完成关系变化与小情节闭环；禁止疑问句、省略号吊胃口、结尾新增人物/冲突/线索。
-  - 关键节点：允许轻度伏笔/强悬念，但必须先闭环本章小情节，不得用疑问句硬收。
-- **注入**：`buildChapterPrompt`、`buildReviewPrompt`、`buildRewritePrompt` 共用 `endingGuidanceFor()`；审稿明确“不要因为章末没有强悬念判 P0”。
-- **配套**：卷蓝图要求删除“每章结尾钩子”，改为章内闭环 + 关键节点强悬念；平台/文风块去掉硬钩子；QC 压缩保留“结尾落点”。
-- **范围**：只影响新生成与重写；旧章不回改。`metrics.endingHook` 仅作看板启发式，不是质量门。
+- **问题**：只靠“不要每章悬念”的提示词，模型仍会复用高频套路（短信/新人物/凝视停顿）；`chapter_plan` 只有任务串，缺关系变化、冲突强度、结尾落点，也没有跨章结尾记忆。
+- **数据**：`volumes.chapter_beats` 存 `ChapterBeat`：`relationship_change`（characters/from/to）、`conflict_level` 0–4、`ending.mode`（action/object/decision/emotion/reveal/quiet）+ `ending.note`、`hook`（null 或 intensity/kind/note/tied_to）。`chapter_plan` 仍由节拍派生字符串，UI 不变。
+- **生成**：卷蓝图一次输出整卷节拍；`parseBeatSheet` 校验缺章/字段/结尾方式/关系变化/钩子分布，失败带问题重试一次，仍失败 `blueprint_incomplete`，不写占位。`buildChapterPrompt` 注入节拍与最近 3 章结尾；有节拍时不再用固定 `STRONG_HOOK_EVERY`。
+- **分布**：强钩子 ≤ `ceil(章数/4)+1`、不能相邻、要求 `conflict_level≥3` 且 `tied_to` 含本章人物；低冲突日常章至少 1/3；`conflict_level=4` 只放卷末 25%；相邻结尾方式不得相同。
+- **验收**：`inspectEnding` 对问句、无钩子省略号、短信/电话/新人物、与最近结尾同型做确定性检查；命中时只重写最后 1–2 段一次（`endingRepair` 预算 1200），失败保留原文。
+- **审稿/重写**：`buildReviewPrompt` 带节拍、最近结尾和“不要因为章末没有强悬念判 P0”；`buildRewritePrompt` 继续带同一约束。
+- **旧数据**：`chapter_beats` 为空的卷回落旧 `chapter_plan` + `endingGuidanceFor` + 最近结尾/结尾修复；旧章节不回改；手动编辑 `chapterPlan` 会清空该卷自动节拍，避免双源冲突。
+- **范围**：`metrics.endingHook` 仅作看板启发式，不是质量门。
 
 ---
 
@@ -373,7 +374,7 @@ x-powered-by off → trust proxy(仅生产,1) → requestLogger(X-Request-Id)
 | 层 | 载体 | 注入方式 | 上限 |
 |---|---|---|---|
 | L1 全局设定 | `books.canon_json` | `canonSlim()` + `pickCast()` 按角色定位选 2–6 人 + 红线 + 金手指账本 | 见 `generation.ts:52-83` |
-| L2 卷蓝图 | `volumes.chapter_plan` | 当前章任务一句话 | — |
+| L2 卷蓝图 | `volumes.chapter_plan / chapter_beats` | 当前章任务一句话 + 关系变化/冲突/结尾/钩子节拍 | — |
 | L3 近程 | `chapters.summary` | 最近 N 章（书级策略 `recentChapters`，默认 3，0–10） | N 章 |
 | L4 长程 | `volume_summaries` + `character_states` | 当前卷之前的最近 5 卷概要（总量 ≤2000 字）+ 每人最新一卷的差异字段（≤800 字） | 5 卷 / 2000 / 800 |
 | 一致性 | `summary_stale` + `memory_json` | 改稿/回滚置 1；生成前 `refreshStaleWindow()`；后台异步重算；可手动重试 | — |
@@ -489,7 +490,7 @@ CI（`.github/workflows/ci.yml`）：`npm ci` → 依赖审计（high/critical �
 | 检查 | 结果 |
 |---|---|
 | `tsc --noEmit`（engine / api / web） | **0 error**（2026-11-11 复跑三个包） |
-| `vitest run` | **83 files / 585 tests passed**（2026-11-17 本机全量，提升权限后运行） |
+| `vitest run` | **85 files / 599 tests passed**（2026-11-18 本机全量，提升权限后运行） |
 | API 端点 | **91** 个（auth 16 / credentials 5 / books 16 / chapters 13 / jobs 4 / billing 6 / leads 1 / admin 30）+ `/api/health` |
 | 数据表 | **25**（新增 `quota_grants`；代码与本地库一致） |
 | 唯一/部分唯一约束 | **19**（2026-10-29 口径，本次未复核） |

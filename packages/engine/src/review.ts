@@ -1,3 +1,4 @@
+import { beatPromptBlock, type ChapterBeat } from './beat';
 import { DIMENSION_PASS_SCORE, REVIEW_DIMENSIONS, WORDY_P0_MARKERS } from './constants';
 import type {
   GenerationVerdict,
@@ -97,8 +98,15 @@ export function buildReviewPrompt(input: ReviewPromptInput): string {
       : '',
     `【前文摘要（最近3章）】${input.prevSummaries}`,
     `【红线要求】${input.redlineText}`,
-    input.endingGuidance
-      ? `【本章结尾判定】不要因为章末没有强悬念或疑问句而判 P0；只有本章任务未完成、为吊胃口强行新增人物/冲突导致小情节未闭环，才按叙事问题记录。\n【本章结尾口径】${input.endingGuidance}`
+    input.beat ? beatPromptBlock(input.beat) : '',
+    input.recentEndings?.length
+      ? `【最近章节结尾（检查是否同型/同意象/同位置）】\n${input.recentEndings.map((item, index) => `最近${index + 1}章尾：${item}`).join('\n')}`
+      : '',
+    input.beat || input.endingGuidance
+      ? `【本章结尾判定】不要因为章末没有强悬念或疑问句而判 P0；只有本章任务未完成、为吊胃口强行新增人物/冲突导致小情节未闭环，才按叙事问题记录。\n${input.endingGuidance ? `【本章结尾口径】${input.endingGuidance}` : ''}`
+      : '',
+    input.beat
+      ? '【结尾验收】核对本章关系变化是否真的发生、结尾是否符合节拍中的方式与落点、无钩子章是否用疑问/短信/新人物硬造悬念、有钩子章是否只有一个钩子且绑定本章变化。'
       : '',
     input.structText,
   ].filter(Boolean).join('\n\n');
@@ -115,14 +123,20 @@ export function buildRewritePrompt(args: {
   redlineText: string;
   targetWords: { min: number; max: number };
   endingGuidance?: string;
+  beat?: ChapterBeat | null;
+  recentEndings?: string[];
 }): string {
-  const { chapterIndex, previousText, qcBlock, p0Block, reviewIssues, outlineText, redlineText, targetWords, endingGuidance } = args;
+  const { chapterIndex, previousText, qcBlock, p0Block, reviewIssues, outlineText, redlineText, targetWords, endingGuidance, beat, recentEndings } = args;
   return [
     `你是签约级网文作者。下面是第${chapterIndex}章的上一版正文与审稿意见，请按意见逐条修订（只改被指出的问题，不偏离细纲与红线，不改变剧情骨架），重新输出完整正文（${targetWords.min}-${targetWords.max}字）。`,
     qcBlock,
     p0Block,
     `【审稿意见】${reviewIssues}`,
+    beat ? beatPromptBlock(beat) : '',
     endingGuidance ? `【本章结尾口径】${endingGuidance}` : '',
+    recentEndings?.length
+      ? `【最近章节结尾（不要复用其句式/意象/道具）】\n${recentEndings.map((item, index) => `最近${index + 1}章尾：${item}`).join('\n')}`
+      : '',
     `【上一版正文】\n${previousText}`,
     `【细纲】${outlineText}`,
     `【红线】${redlineText}`,

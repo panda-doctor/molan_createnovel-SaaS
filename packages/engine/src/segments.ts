@@ -110,7 +110,14 @@ export function canonRequirementsFor(profile: GenreProfile): string {
   return DEFAULT_CANON_REQUIREMENTS;
 }
 
-export const DEFAULT_BLUEPRINT_REQUIREMENTS = '【要求】1) 每章任务必须能闭环：完成一个关系变化或小事件，章末用具体动作/物件/日常决定收住，禁止每章写“疑问/悬念/结尾钩子”；2) 强悬念只放关键节点（约每 3–5 章一次或卷末），日常章允许回落，不强行升级冲突；3) 不强行新增人物/冲突吊胃口；新角色首次出场仍要有结识过程；4) 卷内冲突有张有弛，卷末为关键高潮；同一事件/危机在卷内只出现一次；5) 主角视角占绝对主导。';
+export const DEFAULT_BLUEPRINT_REQUIREMENTS = `【要求】
+1) chapters 必须覆盖本卷每一章，值是对象；不允许用字符串任务或省略任何章。
+2) 每章 task 是一句话的核心事件；relationship_change 必须给 2 个当事人，并写清 from→to；本章必须真的发生这个关系变化。
+3) conflict_level 取 0–4：日常章 ≤2，至少 1/3 章节是低冲突；4 只能放在本卷后 25% 或卷末。
+4) ending.mode 取 action/object/decision/emotion/reveal/quiet；ending.note 是具体收尾动作、物件或画面（6–80 字），禁止疑问句；相邻章节不得用同一种 ending.mode。
+5) hook 只能是 null 或对象：intensity 1/2、kind（information/threat/decision/reversal）、note、tied_to。强钩子 intensity=2 只能用于 conflict_level≥3，不能相邻出现，整卷最多 ceil(章数/4)+1 个；tied_to 必须包含 relationship_change.characters 中至少一个名字。
+6) 普通章默认 hook=null；不要为了制造钩子新增短信、电话、新人物、新线索。
+7) volume_cliffhanger 只用于卷末，不要求每章都有。`;
 
 export const DEFAULT_SUMMARY_SPEC = `请为以下小说章节输出两行内容，不要任何额外解释、不要编号：
 第一行：章节标题（8-14 字，不含"第N章"，具体、有画面感、带一点悬念）
