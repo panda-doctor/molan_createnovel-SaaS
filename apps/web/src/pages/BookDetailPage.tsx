@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, BarChart3, ChevronRight, Download, Loader2, Pencil, RefreshCw, Sparkles, Square, Trash2, Users } from 'lucide-react';
 import { ApiError, api, downloadBookExport } from '../lib/api';
 import type { BookDetail, BookUsage, Canon, ChapterItem } from '../lib/types';
-import { PLATFORM_LABEL, cn, formatMoney, formatNumber, formatWords, percent, statusMeta, timeAgo } from '../lib/format';
+import { PLATFORM_LABEL, cn, formatNumber, formatWords, percent, statusMeta, timeAgo } from '../lib/format';
 import { stylePresetLabel } from '../lib/stylePresets';
 import { useAuth } from '../hooks/useAuth';
 import { Modal } from '../components/ui/Modal';
@@ -813,22 +813,20 @@ export default function BookDetailPage() {
           </div>
 
           <div className="surface p-5">
-            <div className="flex items-center justify-between">
-              <p className="label">成本</p>
-              <span className="text-[10.5px] text-ink-faint">估算</span>
-            </div>
-            <p className="mt-2 text-[18px] font-medium">{formatMoney(usage?.totals.costMicros ?? 0)}</p>
-            <p className="mt-1 text-[11.5px] leading-relaxed text-ink-faint">
-              {formatNumber(usage?.totals.calls ?? 0)} 次调用 · 输入 {formatNumber(usage?.totals.promptTokens ?? 0)}
-              {' / '}输出 {formatNumber(usage?.totals.completionTokens ?? 0)} token
+            <p className="label">Token 用量</p>
+            <p className="mt-2 text-[18px] font-medium tabular-nums">
+              {formatNumber(usage?.totals.promptTokens ?? 0)}
+              <span className="mx-1 text-[11px] font-normal text-ink-faint">输入</span>
+              <span className="text-ink-faint">/</span>
+              {formatNumber(usage?.totals.completionTokens ?? 0)}
+              <span className="ml-1 text-[11px] font-normal text-ink-faint">输出</span>
             </p>
-            {usage && usage.totals.unpricedCalls > 0 ? (
-              <p className="mt-2 text-[11px] text-clay">{usage.totals.unpricedCalls} 次调用使用未知模型，只计 token。</p>
-            ) : null}
+            <p className="mt-1 text-[11.5px] leading-relaxed text-ink-faint">
+              {formatNumber(usage?.totals.calls ?? 0)} 次调用 · 单位 token
+            </p>
             {usage && usage.totals.legacyCalls > 0 ? (
-              <p className="mt-1 text-[11px] text-ink-faint">{usage.totals.legacyCalls} 次历史调用无 token 数据。</p>
+              <p className="mt-2 text-[11px] text-ink-faint">{usage.totals.legacyCalls} 次历史调用无 token 数据。</p>
             ) : null}
-            <p className="mt-2 text-[10.5px] leading-relaxed text-ink-faint">费用为估算值，最终以厂商账单为准。</p>
           </div>
 
           <div className="surface p-5">

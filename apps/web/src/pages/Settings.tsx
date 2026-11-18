@@ -9,7 +9,7 @@ import { OrderHistory } from '../components/billing/OrderHistory';
 import { UpgradeDialog } from '../components/billing/UpgradeDialog';
 import { accountExportUrl, api } from '../lib/api';
 import { useAuth } from '../hooks/useAuth';
-import { formatMoney, formatNumber } from '../lib/format';
+import { formatNumber } from '../lib/format';
 import type { LlmProvider, MeUsage, ProviderModel } from '../lib/types';
 
 const PLAN_LABEL: Record<string, string> = { trial: '试用版', creator: '创作者', studio: '工作室' };
@@ -513,17 +513,11 @@ export default function Settings() {
               <dt className="text-ink-faint">Token（输入 / 输出）</dt>
               <dd>{formatNumber(usage?.totals.promptTokens ?? 0)} / {formatNumber(usage?.totals.completionTokens ?? 0)}</dd>
             </div>
-            <div className="flex justify-between">
-              <dt className="text-ink-faint">估算费用</dt>
-              <dd>{formatMoney(usage?.totals.costMicros ?? 0)}</dd>
-            </div>
           </dl>
           <p className="mt-2 text-[11px] leading-relaxed text-ink-faint">
             用量口径：近 30 天调用为生成/改写成功请求数；token 优先取厂商 usage，
             缺失时按字符估算（{formatNumber(usage?.totals.estimatedCalls ?? 0)} 次）。
-            {usage?.totals.unpricedCalls ? ` ${usage.totals.unpricedCalls} 次调用使用未知模型，只计 token 不计费。` : ''}
             {usage?.totals.legacyCalls ? ` ${usage.totals.legacyCalls} 次历史调用无 token 数据。` : ''}
-            费用为估算值，最终以厂商账单为准。
           </p>
           {mailState ? <p className="mt-2 text-[11.5px] leading-relaxed text-ink-faint">{mailState}</p> : null}
           <button onClick={() => void logout()} className="mt-4 text-[12.5px] text-ink-soft hover:text-brick">退出登录</button>
