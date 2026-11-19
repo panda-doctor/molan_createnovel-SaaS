@@ -20,6 +20,7 @@ import {
   parseSummary,
   pickCast,
   projectCanonForPrompt,
+  repairBeatSheet,
   runQc,
   type ChapterBeat,
   type EndingIssue,
@@ -153,12 +154,16 @@ function parseBlueprint(content: string): BlueprintPayload | null {
 /** 逐章检查覆盖：缺章返回 missing，不再用占位任务补齐真实模型的输出。 */
 function coverStructuredBlueprint(raw: Record<string, unknown> | undefined, start: number, count: number) {
   const parsed = parseBeatSheet(raw, start, count);
-  const complete = parsed.missing.length === 0 && parsed.issues.length === 0;
+  const hardIssues = [...parsed.hardIssues];
+  const canPersist = parsed.missing.length === 0 && hardIssues.length === 0;
+  const beats = canPersist ? repairBeatSheet(parsed.beats, start, count) : null;
   return {
-    plan: complete ? chapterPlanFromBeats(parsed.beats) : {},
-    beats: complete ? parsed.beats : null,
+    plan: beats ? chapterPlanFromBeats(beats) : {},
+    beats,
     missing: parsed.missing,
-    issues: parsed.issues,
+    hardIssues,
+    softIssues: parsed.softIssues,
+    issues: [...hardIssues, ...parsed.softIssues],
   };
 }
 
@@ -320,11 +325,11 @@ async function buildVolume(
     }
 
     let covered = coverStructuredBlueprint(payload.chapters, start, count);
-    if (covered.missing.length || covered.issues.length) {
-      // 缺章/字段不合格/分布不合格：一次带具体问题的重试；仍不合格则显式失败
+    if (covered.missing.length || covered.hardIssues.length) {
+      // 只有缺章/核心字段问题才重试；分布问题交给 repairBeatSheet 修复
       const problems = [
         covered.missing.length ? `缺少第 ${covered.missing.join('、')} 章` : '',
-        covered.issues.slice(0, 20).join('；'),
+        covered.hardIssues.slice(0, 20).join('；'),
       ].filter(Boolean).join('；');
       const retry = await call(
         `【必须修正】${problems}。本次必须输出第 ${start}-${start + count - 1} 章全部条目，并严格遵守【要求】中的结构、关系变化、冲突分布、结尾方式与钩子规则。`,
@@ -335,19 +340,31 @@ async function buildVolume(
       }
       payload = retryPayload;
       covered = coverStructuredBlueprint(payload.chapters, start, count);
-      if (covered.missing.length || covered.issues.length) {
+      if (covered.missing.length || covered.hardIssues.length) {
         throw new BlueprintError(
           'blueprint_incomplete',
           `卷蓝图不合格（重试后仍不通过）：${[
             covered.missing.length ? `缺少第 ${covered.missing.join('、')} 章` : '',
-            covered.issues.slice(0, 10).join('；'),
+            covered.hardIssues.slice(0, 10).join('；'),
           ].filter(Boolean).join('；')}`,
         );
       }
     }
 
+    if (covered.softIssues.length) {
+      logger.warn('blueprint_repaired', {
+        bookId: book.id, volumeIndex, issues: covered.softIssues.slice(0, 20),
+      });
+    }
     return persist(payload, covered.plan, 'llm', covered.beats);
   } catch (error) {
+    // 新卷失败也要留服务端痕迹，避免前端只看到网络超时
+    logger.warn('blueprint_failed', {
+      bookId: book.id,
+      volumeIndex,
+      code: (error as { code?: string }).code ?? 'unknown',
+      message: String((error as Error).message).slice(0, 500),
+    });
     // 保留旧计划，只记录失败原因，避免一次失败把可用蓝图清空
     if (existing) {
       exec(
@@ -368,13 +385,25 @@ export interface VolumeBlueprintView {
   blueprintSource: string;
 }
 
+/** 强制蓝图生成去重：客户端超时后重复点击不应重复消耗模型。 */
+const blueprintForceInflight = new Map<string, Promise<VolumeRow>>();
+
 /** 编辑器「重新生成蓝图」入口：强制重跑；失败时旧计划保留，blueprint_error 记录原因。 */
 export async function regenerateVolumeBlueprint(
   userId: string, bookId: string, volumeIndex: number,
 ): Promise<VolumeBlueprintView> {
   const book = one<BookRow>('SELECT * FROM books WHERE id = ? AND user_id = ?', bookId, userId);
   if (!book) throw new BlueprintError('blueprint_failed', '书籍不存在');
-  const volume = await buildVolume(userId, book, volumeIndex, { force: true });
+  const key = `${book.id}:${volumeIndex}`;
+  const inflight = blueprintForceInflight.get(key);
+  let pending = inflight;
+  if (!pending) {
+    pending = buildVolume(userId, book, volumeIndex, { force: true }).finally(() => {
+      if (blueprintForceInflight.get(key) === pending) blueprintForceInflight.delete(key);
+    });
+    blueprintForceInflight.set(key, pending);
+  }
+  const volume = await pending;
   return {
     volumeIndex: volume.volume_index,
     title: volume.title,

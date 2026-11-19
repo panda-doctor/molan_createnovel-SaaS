@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, BarChart3, ChevronRight, Download, Loader2, Network, Pencil, RefreshCw, Sparkles, Square, Trash2, Users } from 'lucide-react';
+import { ArrowLeft, AlertTriangle, BarChart3, ChevronRight, Download, Loader2, Network, Pencil, RefreshCw, Sparkles, Square, Trash2, Users } from 'lucide-react';
 import { ApiError, api, downloadBookExport } from '../lib/api';
 import type { BookDetail, BookUsage, Canon, ChapterItem } from '../lib/types';
 import { PLATFORM_LABEL, cn, formatNumber, formatWords, percent, statusMeta, timeAgo } from '../lib/format';
@@ -86,6 +86,7 @@ export default function BookDetailPage() {
   const [usage, setUsage] = useState<BookUsage | null>(null);
   const [blueprintBusy, setBlueprintBusy] = useState<number | null>(null);
   const [blueprintError, setBlueprintError] = useState('');
+  const [blueprintErrorVolume, setBlueprintErrorVolume] = useState<number | null>(null);
   const [stopOpen, setStopOpen] = useState(false);
   const [stopBusy, setStopBusy] = useState(false);
   const job = useJobStream(jobId);
@@ -405,11 +406,13 @@ export default function BookDetailPage() {
     if (!book || blueprintBusy) return;
     setBlueprintBusy(volumeIndex);
     setBlueprintError('');
+    setBlueprintErrorVolume(null);
     try {
       await api.regenerateBlueprint(book.id, volumeIndex);
       await load();
     } catch (caught) {
       setBlueprintError(caught instanceof Error ? caught.message : '蓝图生成失败，请稍后重试');
+      setBlueprintErrorVolume(volumeIndex);
     } finally {
       setBlueprintBusy(null);
     }
@@ -566,9 +569,41 @@ export default function BookDetailPage() {
         <p className="mt-4 rounded-xl border border-brick/20 bg-brick/5 px-4 py-2 text-[12.5px] text-brick">{actionError}</p>
       ) : null}
       {blueprintError ? (
-        <p className="mt-4 rounded-xl border border-brick/20 bg-brick/5 px-4 py-2 text-[12.5px] text-brick">
-          蓝图生成失败：{blueprintError}
-        </p>
+        <div className="mt-4 flex items-start gap-3 rounded-xl border border-brick/20 bg-white/85 px-4 py-3 shadow-sm">
+          <span className="mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-brick/10 text-brick">
+            <AlertTriangle size={15} />
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="text-[13px] font-medium text-ink">蓝图生成失败</p>
+            <p className="mt-1 text-[12px] leading-relaxed text-brick">{blueprintError}</p>
+            <p className="mt-1 text-[11px] leading-relaxed text-ink-faint">
+              蓝图生成通常需要 20–60 秒；已有计划会继续复用。重试会复用同一卷正在执行的生成任务。
+            </p>
+            <div className="mt-2.5 flex flex-wrap items-center gap-2">
+              {blueprintErrorVolume ? (
+                <button
+                  onClick={() => void regenerateBlueprint(blueprintErrorVolume)}
+                  disabled={Boolean(blueprintBusy)}
+                  className="inline-flex h-7 items-center gap-1 rounded-lg bg-brick px-2.5 text-[11.5px] font-medium text-white hover:bg-brick/90 disabled:opacity-50"
+                >
+                  {blueprintBusy === blueprintErrorVolume
+                    ? <Loader2 size={12} className="animate-spin" />
+                    : <RefreshCw size={12} />}
+                  重试当前卷
+                </button>
+              ) : null}
+              <Link to="/app/settings" className="inline-flex h-7 items-center rounded-lg border border-ink/12 bg-white px-2.5 text-[11.5px] text-ink-soft hover:border-teal-500/40">
+                检查模型设置
+              </Link>
+              <button
+                onClick={() => { setBlueprintError(''); setBlueprintErrorVolume(null); }}
+                className="h-7 rounded-lg px-2 text-[11.5px] text-ink-faint hover:bg-ink/5"
+              >
+                关闭
+              </button>
+            </div>
+          </div>
+        </div>
       ) : null}
 
       {quota.trialExpired ? (

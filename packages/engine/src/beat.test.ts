@@ -3,6 +3,7 @@ import {
   beatPromptBlock,
   chapterPlanFromBeats,
   parseBeatSheet,
+  repairBeatSheet,
   type ChapterBeat,
 } from './beat';
 
@@ -47,13 +48,15 @@ describe('结构化章节节拍', () => {
     expect(beatPromptBlock(result.beats['1'])).toContain('悬念：无');
   });
 
-  it('人物与线索字段校验，旧节拍不传仍合法', () => {
+  it('可选人物/线索/场景格式不对时丢弃字段，不拖垮本章', () => {
     expect(parseBeatSheet(sheet([beat()]), 1, 1).issues).toEqual([]);
     const bad = beat({ characters: ['只有一个人'], clues: ['超过三十个字'.repeat(10)], scenes: ['场景'.repeat(30)] });
-    const issues = parseBeatSheet(sheet([bad]), 1, 1).issues.join('；');
-    expect(issues).toContain('characters');
-    expect(issues).toContain('clues');
-    expect(issues).toContain('scenes');
+    const parsed = parseBeatSheet(sheet([bad]), 1, 1);
+    expect(parsed.hardIssues).toEqual([]);
+    expect(parsed.issues).toEqual([]);
+    expect(parsed.beats['1'].characters).toBeUndefined();
+    expect(parsed.beats['1'].clues).toBeUndefined();
+    expect(parsed.beats['1'].scenes).toBeUndefined();
   });
 
   it('缺章、字符串任务、缺关系变化都会被拒绝', () => {
@@ -95,5 +98,25 @@ describe('结构化章节节拍', () => {
     const issues = parseBeatSheet(sheet([mismatch]), 1, 1).issues.join('；');
     expect(issues).toContain('conflict_level ≥ 3');
     expect(issues).toContain('没有绑定');
+  });
+
+  it('分布问题归为 soft，修复后强钩子降级且结尾方式轮换', () => {
+    const hooked = beat({
+      conflict_level: 1,
+      ending: { mode: 'action', note: '他把门轻轻带上' },
+      hook: { intensity: 2, kind: 'threat', note: '门外有人', tied_to: '另一个人' },
+    });
+    const sameEnding = beat({
+      conflict_level: 2,
+      ending: { mode: 'action', note: '她把钥匙放在桌上' },
+      hook: null,
+    });
+    const parsed = parseBeatSheet(sheet([hooked, sameEnding]), 1, 2);
+    expect(parsed.hardIssues).toEqual([]);
+    expect(parsed.softIssues.length).toBeGreaterThan(0);
+
+    const repaired = repairBeatSheet(parsed.beats, 1, 2);
+    expect(repaired['1'].hook).toBeNull();
+    expect(repaired['1'].ending.mode).not.toBe(repaired['2'].ending.mode);
   });
 });

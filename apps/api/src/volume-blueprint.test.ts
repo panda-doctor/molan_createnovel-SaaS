@@ -169,6 +169,37 @@ describe('卷蓝图可信度', () => {
     expect(one<{ n: number }>('SELECT COUNT(*) AS n FROM volumes WHERE book_id = ?', bookId)?.n).toBe(0);
   });
 
+  it('分布类软问题自动修复后落库，不因同款结尾整卷失败', async () => {
+    const bookId = seedBook('u-bp-llm');
+    const soft = {
+      ...fullBeats,
+      '2': { ...fullBeats['2'], ending: { mode: 'action', note: '温柚把合同压在水杯下面' } },
+    };
+    handler = () => llmReply(JSON.stringify({ title: '第1卷 账本', theme: '调查', chapters: soft }));
+    const volume = await regenerateVolumeBlueprint('u-bp-llm', bookId, 1);
+    expect(volume.blueprintSource).toBe('llm');
+    const row = one<{ chapter_beats: string; blueprint_error: string | null }>(
+      'SELECT chapter_beats, blueprint_error FROM volumes WHERE book_id = ? AND volume_index = 1',
+      bookId,
+    );
+    expect(row?.blueprint_error).toBeNull();
+    const beats = JSON.parse(row?.chapter_beats ?? '{}');
+    expect(beats['2'].ending.mode).not.toBe(beats['1'].ending.mode);
+    expect(calls).toBe(1);
+  });
+
+  it('同卷并发生成复用同一个 in-flight 请求', async () => {
+    const bookId = seedBook('u-bp-llm');
+    handler = () => llmReply(JSON.stringify({ title: '第1卷 账本', theme: '调查', chapters: fullBeats }));
+    const [first, second] = await Promise.all([
+      regenerateVolumeBlueprint('u-bp-llm', bookId, 1),
+      regenerateVolumeBlueprint('u-bp-llm', bookId, 1),
+    ]);
+    expect(first.blueprintSource).toBe('llm');
+    expect(second.blueprintSource).toBe('llm');
+    expect(calls).toBe(1);
+  });
+
   it('已有 chapter_plan 的旧卷不会因 volumes_json 缺 meta 而重跑蓝图', async () => {
     const bookId = seedBook('u-bp-llm');
     exec(

@@ -28,19 +28,28 @@ export function errorText(caught: unknown, fallback: string): string {
   return fallback;
 }
 
-/** 请求超时：断网或休眠唤醒后不让页面无限停在加载态。 */
+/** 请求超时：断网或休眠唤醒后不让页面无限停在加载态。长任务可单独覆盖。 */
 const REQUEST_TIMEOUT_MS = 20_000;
+const BLUEPRINT_TIMEOUT_MS = 420_000;
+const PLAN_TIMEOUT_MS = 300_000;
+const LONG_RUN_TIMEOUT_MS = 180_000;
 
-async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+interface RequestOptions extends RequestInit {
+  /** 覆盖本次请求的超时；蓝图等同步长任务需要更长时间 */
+  timeoutMs?: number;
+}
+
+async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const { timeoutMs = REQUEST_TIMEOUT_MS, ...init } = options;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   let response: Response;
   try {
     response = await fetch(`/api${path}`, {
       credentials: 'include',
-      headers: { 'Content-Type': 'application/json', ...(options.headers ?? {}) },
-      ...options,
-      signal: options.signal ?? controller.signal,
+      headers: { 'Content-Type': 'application/json', ...(init.headers ?? {}) },
+      ...init,
+      signal: init.signal ?? controller.signal,
     });
   } catch (caught) {
     // 网络层失败统一成 ApiError(status=0)，调用方的三态与文案不用各自特判
@@ -79,11 +88,12 @@ export const api = {
     request<StoryCheckResponse>(`/books/${id}/story-graph/check`, {
       method: 'POST',
       body: JSON.stringify(volumeIndex ? { volumeIndex } : {}),
+      timeoutMs: LONG_RUN_TIMEOUT_MS,
     }),
   regenerateBlueprint: (bookId: string, volumeIndex: number) =>
     request<{ ok: boolean; volume: { blueprintSource: string; chapterPlan: Record<string, string> } }>(
       `/books/${bookId}/volumes/${volumeIndex}/blueprint`,
-      { method: 'POST' },
+      { method: 'POST', timeoutMs: BLUEPRINT_TIMEOUT_MS },
     ),
   login: (email: string, password: string) =>
     request<User>('/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) }),
@@ -115,7 +125,7 @@ export const api = {
   createBook: (input: Record<string, unknown>) =>
     request<CreateBookResult>('/books', { method: 'POST', body: JSON.stringify(input) }),
   // 异步：只入队并返回任务 ID，前端订阅 /jobs/:id/events（断线自动轮询兜底）
-  planBook: (id: string) => request<PlanBookResult>(`/books/${id}/plan`, { method: 'POST' }),
+  planBook: (id: string) => request<PlanBookResult>(`/books/${id}/plan`, { method: 'POST', timeoutMs: PLAN_TIMEOUT_MS }),
   // canon 生成前允许回改建书字段；生成后后端只接受 title
   updateBook: (id: string, input: Record<string, unknown>) =>
     request<{ ok: boolean; book: Record<string, unknown> }>(`/books/${id}`, {
@@ -168,7 +178,7 @@ export const api = {
       body: JSON.stringify({ versionNo }),
     }),
   rewrite: (id: string, selection: string, instruction: string) =>
-    request<{ text: string; mock: boolean }>(`/chapters/${id}/rewrite`, { method: 'POST', body: JSON.stringify({ selection, instruction }) }),
+    request<{ text: string; mock: boolean }>(`/chapters/${id}/rewrite`, { method: 'POST', body: JSON.stringify({ selection, instruction }), timeoutMs: LONG_RUN_TIMEOUT_MS }),
   approve: (id: string) => request<{ ok: boolean }>(`/chapters/${id}/approve`, { method: 'POST' }),
   rejectChapter: (id: string, reason: string) =>
     request<{ ok: boolean; status: 'needs_review'; reviewNote: string }>(`/chapters/${id}/reject`, {

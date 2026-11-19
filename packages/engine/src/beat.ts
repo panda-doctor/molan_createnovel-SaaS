@@ -50,6 +50,11 @@ export interface ChapterBeat {
 export interface BeatSheetResult {
   beats: Record<string, ChapterBeat>;
   missing: number[];
+  /** 缺章/核心字段不可用，必须重试 */
+  hardIssues: string[];
+  /** 分布/可选字段问题，可自动修复后落库 */
+  softIssues: string[];
+  /** 兼容旧调用：hard + soft */
   issues: string[];
 }
 
@@ -83,27 +88,18 @@ function parseBeat(index: number, raw: Record<string, unknown>): { beat: Chapter
     issues.push(`${prefix}关系变化必须写清 from→to（各 2–80 字）`);
   }
 
-  const cast = Array.isArray(raw.characters) ? raw.characters.map(text).filter(Boolean) : [];
-  if (raw.characters !== undefined) {
-    if (cast.length < 2 || cast.length > 6) issues.push(`${prefix}characters 需为 2–6 个本章人物`);
-    if (cast.some((name) => name.length > 20)) issues.push(`${prefix}characters 人物名过长`);
-  }
+  const cast = Array.isArray(raw.characters)
+    ? raw.characters.map(text).filter((name) => name && name.length <= 20).slice(0, 6)
+    : [];
+  // characters 是可选字段：格式不对就丢弃，不因为辅助信息阻止整章落库
+  const validCast = cast.length >= 2 && cast.length <= 6 ? cast : [];
 
-  const clues = Array.isArray(raw.clues) ? raw.clues.map(text).filter(Boolean) : [];
-  if (raw.clues !== undefined) {
-    if (clues.length > 5) issues.push(`${prefix}clues 最多 5 条`);
-    if (clues.some((clue) => clue.length < 2 || clue.length > 30)) {
-      issues.push(`${prefix}clues 每条需为 2–30 字`);
-    }
-  }
-
-  const scenes = Array.isArray(raw.scenes) ? raw.scenes.map(text).filter(Boolean) : [];
-  if (raw.scenes !== undefined) {
-    if (scenes.length > 3) issues.push(`${prefix}scenes 最多 3 条`);
-    if (scenes.some((scene) => scene.length < 2 || scene.length > 40)) {
-      issues.push(`${prefix}scenes 每条需为 2–40 字`);
-    }
-  }
+  const clues = Array.isArray(raw.clues)
+    ? raw.clues.map(text).filter((clue) => clue.length >= 2 && clue.length <= 30).slice(0, 5)
+    : [];
+  const scenes = Array.isArray(raw.scenes)
+    ? raw.scenes.map(text).filter((scene) => scene.length >= 2 && scene.length <= 40).slice(0, 3)
+    : [];
 
   const conflict = integer(raw.conflict_level);
   if (conflict === null || conflict < 0 || conflict > 4) {
@@ -119,18 +115,18 @@ function parseBeat(index: number, raw: Record<string, unknown>): { beat: Chapter
 
   let hook: ChapterBeat['hook'] = null;
   if (raw.hook !== null && raw.hook !== undefined) {
-    if (!isRecord(raw.hook)) {
-      issues.push(`${prefix}hook 必须是 null 或对象`);
-    } else {
+    if (isRecord(raw.hook)) {
       const intensity = integer(raw.hook.intensity);
       const kind = text(raw.hook.kind) as HookKind;
       const hookNote = text(raw.hook.note);
       const tiedTo = text(raw.hook.tied_to);
-      if (intensity !== 1 && intensity !== 2) issues.push(`${prefix}hook.intensity 只能是 1 或 2`);
-      if (!HOOK_KINDS.includes(kind)) issues.push(`${prefix}hook.kind 非法`);
-      if (hookNote.length < 2 || hookNote.length > 120) issues.push(`${prefix}hook.note 长度需为 2–120 字`);
-      if (tiedTo.length < 2 || tiedTo.length > 120) issues.push(`${prefix}hook.tied_to 长度需为 2–120 字`);
-      if ((intensity === 1 || intensity === 2) && HOOK_KINDS.includes(kind) && hookNote && tiedTo) {
+      // hook 是可选诊断字段：字段不全时丢弃，不拖垮整章计划
+      if (
+        (intensity === 1 || intensity === 2)
+        && HOOK_KINDS.includes(kind)
+        && hookNote.length >= 2 && hookNote.length <= 120
+        && tiedTo.length >= 2 && tiedTo.length <= 120
+      ) {
         hook = { intensity, kind, note: hookNote, tied_to: tiedTo };
       }
     }
@@ -143,7 +139,7 @@ function parseBeat(index: number, raw: Record<string, unknown>): { beat: Chapter
     beat: {
       task,
       relationship_change: { characters, from, to },
-      ...(cast.length ? { characters: cast } : {}),
+      ...(validCast.length ? { characters: validCast } : {}),
       ...(clues.length ? { clues } : {}),
       ...(scenes.length ? { scenes } : {}),
       conflict_level: conflict as ChapterBeat['conflict_level'],
@@ -163,17 +159,18 @@ export function parseBeatSheet(
   const source = isRecord(raw) ? raw : {};
   const beats: Record<string, ChapterBeat> = {};
   const missing: number[] = [];
-  const issues: string[] = [];
+  const hardIssues: string[] = [];
+  const softIssues: string[] = [];
 
   for (let index = start; index < start + count; index += 1) {
     const item = source[String(index)];
     if (!isRecord(item)) {
       missing.push(index);
-      issues.push(`第${index}章缺少结构化节拍`);
+      hardIssues.push(`第${index}章缺少结构化节拍`);
       continue;
     }
     const parsed = parseBeat(index, item);
-    issues.push(...parsed.issues);
+    hardIssues.push(...parsed.issues);
     if (parsed.beat) beats[String(index)] = parsed.beat;
   }
 
@@ -182,22 +179,22 @@ export function parseBeatSheet(
   if (ordered.length === count) {
     const low = ordered.filter((index) => beats[String(index)].conflict_level <= 2).length;
     if (low < Math.ceil(count / 3)) {
-      issues.push(`低冲突日常章不足：至少需要 ${Math.ceil(count / 3)} 章 conflict_level ≤ 2`);
+      softIssues.push(`低冲突日常章不足：至少需要 ${Math.ceil(count / 3)} 章 conflict_level ≤ 2`);
     }
 
     const strong = ordered.filter((index) => beats[String(index)].hook?.intensity === 2);
     const maxStrong = Math.ceil(count / 4) + 1;
     if (strong.length > maxStrong) {
-      issues.push(`强钩子过多：最多 ${maxStrong} 个，当前 ${strong.length} 个`);
+      softIssues.push(`强钩子过多：最多 ${maxStrong} 个，当前 ${strong.length} 个`);
     }
     for (let i = 1; i < strong.length; i += 1) {
       if (strong[i] === strong[i - 1] + 1) {
-        issues.push(`强钩子不能在相邻章节连续出现（第${strong[i - 1]}、${strong[i]}章）`);
+        softIssues.push(`强钩子不能在相邻章节连续出现（第${strong[i - 1]}、${strong[i]}章）`);
       }
       const prev = beats[String(strong[i - 1])].hook;
       const next = beats[String(strong[i])].hook;
       if (prev && next && prev.kind === next.kind) {
-        issues.push(`相邻强钩子不能使用同一种类型（第${strong[i - 1]}、${strong[i]}章）`);
+        softIssues.push(`相邻强钩子不能使用同一种类型（第${strong[i - 1]}、${strong[i]}章）`);
       }
     }
 
@@ -205,17 +202,17 @@ export function parseBeatSheet(
     for (const index of ordered) {
       const beat = beats[String(index)];
       if (beat.conflict_level === 4 && index < highStart) {
-        issues.push(`第${index}章冲突强度 4 出现得过早，应放在本卷后 25% 或卷末`);
+        softIssues.push(`第${index}章冲突强度 4 出现得过早，应放在本卷后 25% 或卷末`);
       }
       if (beat.hook?.intensity === 2) {
-        if (beat.conflict_level < 3) issues.push(`第${index}章强钩子要求 conflict_level ≥ 3`);
+        if (beat.conflict_level < 3) softIssues.push(`第${index}章强钩子要求 conflict_level ≥ 3`);
         const tied = beat.hook.tied_to;
         if (!beat.relationship_change.characters.some((name) => tied.includes(name))) {
-          issues.push(`第${index}章 hook.tied_to 没有绑定本章关系变化中的人物`);
+          softIssues.push(`第${index}章 hook.tied_to 没有绑定本章关系变化中的人物`);
         }
       }
       if (beat.hook?.intensity === 1 && beat.conflict_level < 2) {
-        issues.push(`第${index}章轻钩子要求 conflict_level ≥ 2`);
+        softIssues.push(`第${index}章轻钩子要求 conflict_level ≥ 2`);
       }
     }
 
@@ -223,16 +220,74 @@ export function parseBeatSheet(
       const prev = beats[String(ordered[i - 1])];
       const next = beats[String(ordered[i])];
       if (prev.ending.mode === next.ending.mode) {
-        issues.push(`第${ordered[i - 1]}、${ordered[i]}章结尾方式连续相同（${ENDING_MODE_LABEL[next.ending.mode]}）`);
+        softIssues.push(`第${ordered[i - 1]}、${ordered[i]}章结尾方式连续相同（${ENDING_MODE_LABEL[next.ending.mode]}）`);
       }
     }
     const modes = new Set(ordered.map((index) => beats[String(index)].ending.mode));
     if (count >= 5 && modes.size < 3) {
-      issues.push('整卷至少需要 3 种不同的结尾方式');
+      softIssues.push('整卷至少需要 3 种不同的结尾方式');
     }
   }
 
-  return { beats, missing, issues };
+  return { beats, missing, hardIssues, softIssues, issues: [...hardIssues, ...softIssues] };
+}
+
+/**
+ * 对“分布类”软问题做确定性修复；缺章/核心字段错误不会进入这里。
+ * 修复目标是让接近可用的整卷计划落库，而不是因为钩子超额整卷作废。
+ */
+export function repairBeatSheet(
+  beats: Record<string, ChapterBeat>, start: number, count: number,
+): Record<string, ChapterBeat> {
+  const result: Record<string, ChapterBeat> = Object.fromEntries(
+    Object.entries(beats).map(([key, beat]) => [key, {
+      ...beat,
+      characters: beat.characters ? [...beat.characters] : undefined,
+      clues: beat.clues ? [...beat.clues] : undefined,
+      scenes: beat.scenes ? [...beat.scenes] : undefined,
+      relationship_change: { ...beat.relationship_change, characters: [...beat.relationship_change.characters] },
+      ending: { ...beat.ending },
+      hook: beat.hook ? { ...beat.hook } : null,
+    }]),
+  );
+  const ordered = Object.keys(result).map(Number).sort((a, b) => a - b);
+  const highStart = start + Math.floor(count * 0.75);
+  const maxStrong = Math.ceil(count / 4) + 1;
+  let strongCount = 0;
+  let lastStrong = false;
+  let previousMode: EndingMode | null = null;
+
+  for (const index of ordered) {
+    const beat = result[String(index)];
+    if (beat.conflict_level === 4 && index < highStart) {
+      beat.conflict_level = 3;
+    }
+
+    if (beat.hook) {
+      const tied = beat.hook.tied_to;
+      if (!beat.relationship_change.characters.some((name) => tied.includes(name))) {
+        beat.hook.tied_to = beat.relationship_change.characters[0];
+      }
+      if (beat.hook.intensity === 2) {
+        if (beat.conflict_level < 3 || lastStrong || strongCount >= maxStrong) {
+          beat.hook = null;
+        } else {
+          strongCount += 1;
+        }
+      } else if (beat.hook.intensity === 1 && beat.conflict_level < 2) {
+        beat.hook = null;
+      }
+    }
+    lastStrong = beat.hook?.intensity === 2;
+
+    if (previousMode && beat.ending.mode === previousMode) {
+      const next = ENDING_MODES.find((mode) => mode !== previousMode && mode !== 'reveal');
+      if (next) beat.ending.mode = next;
+    }
+    previousMode = beat.ending.mode;
+  }
+
+  return result;
 }
 
 /** 供 UI/`chapter_plan` 使用的可读任务串；真正生成时仍读结构化 beats。 */
