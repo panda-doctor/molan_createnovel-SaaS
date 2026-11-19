@@ -1,16 +1,18 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ChevronRight } from 'lucide-react';
+import { ChevronRight, Loader2 } from 'lucide-react';
 import type { BookDetail } from '../../lib/types';
 import { cn, statusMeta } from '../../lib/format';
 
 export function ChapterTree({
   book,
   currentId,
+  regeneratingChapterId,
   onNavigate,
 }: {
   book: BookDetail | null;
   currentId: string;
+  regeneratingChapterId?: string | null;
   onNavigate?: () => void;
 }) {
   const [openVolumes, setOpenVolumes] = useState<Set<number>>(new Set());
@@ -68,6 +70,7 @@ export function ChapterTree({
             </button>
             {isOpen ? chapters.map((chapter) => {
               const active = chapter.id === currentId;
+              const regenerating = chapter.id === regeneratingChapterId;
               const meta = statusMeta(chapter.status);
               return (
                 <Link
@@ -82,7 +85,13 @@ export function ChapterTree({
                   <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', meta.dot)} />
                   <span className="w-6 shrink-0 tabular-nums text-[11px] text-ink-faint">{chapter.chapterIndex}</span>
                   <span className="min-w-0 flex-1 truncate">{chapter.title.replace(/^第\d+章\s*/, '')}</span>
-                  {chapter.status === 'needs_review' ? <span className="text-[10px] text-clay">待审</span> : null}
+                  {regenerating ? (
+                    <span className="inline-flex shrink-0 items-center gap-1 text-[10px] text-clay">
+                      <Loader2 size={10} className="animate-spin" /> 重生成
+                    </span>
+                  ) : chapter.status === 'needs_review' ? (
+                    <span className="text-[10px] text-clay">待审</span>
+                  ) : null}
                 </Link>
               );
             }) : null}

@@ -1,11 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, AlertTriangle, Check, GitCompare, ListTree, MessageSquareText, RefreshCw, Save, Sparkles, Square, Undo2, X } from 'lucide-react';
+import { ArrowLeft, AlertTriangle, Check, GitCompare, ListTree, Loader2, MessageSquareText, RefreshCw, Save, Sparkles, Square, Undo2, X } from 'lucide-react';
 import { ApiError, api, errorText } from '../lib/api';
 import { useAuth } from '../hooks/useAuth';
 import type { BookDetail, ChapterDetail, JobErrorCode } from '../lib/types';
 import { cn, statusMeta } from '../lib/format';
 import { clearChapterDraft, loadChapterDraft, saveChapterDraft, type ChapterDraft } from '../lib/chapterDraft';
+import {
+  isChapterGenerating,
+  shouldHydrateAfterJob,
+  shouldShowJobError,
+  type ChapterGenerationState,
+} from '../lib/chapterGeneration';
 import { replaceSelection } from '../lib/rewrite';
 import { useJobStream } from '../hooks/useJobStream';
 import { useUnsavedGuard } from '../hooks/useUnsavedGuard';
@@ -99,17 +105,23 @@ export default function Workbench() {
   const [rejectReason, setRejectReason] = useState('');
   const [rejecting, setRejecting] = useState(false);
   const [rejectError, setRejectError] = useState('');
-  const [chapterJobId, setChapterJobId] = useState<string | null>(null);
+  const [generation, setGeneration] = useState<ChapterGenerationState | null>(null);
   const [stopOpen, setStopOpen] = useState(false);
   const [stopBusy, setStopBusy] = useState(false);
   const [quotaOpen, setQuotaOpen] = useState(false);
   const [upgradeOpen, setUpgradeOpen] = useState(false);
   const [mobilePanel, setMobilePanel] = useState<'chapters' | 'review' | null>(null);
-  const chapterJob = useJobStream(chapterJobId);
+  const chapterJob = useJobStream(generation?.jobId ?? null);
+  const isCurrentChapterGenerating = isChapterGenerating(generation, chapter?.id);
+
+  useEffect(() => {
+    currentChapterIdRef.current = chapter?.id ?? null;
+  }, [chapter?.id]);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const loadSeq = useRef(0);
   const skipDraftFlushRef = useRef(false);
   const latestRef = useRef({ chapterId: '', content: '', baseUpdatedAt: '', dirty: false });
+  const currentChapterIdRef = useRef<string | null>(null);
 
   const { pendingHref, cancel: cancelLeave } = useUnsavedGuard(dirty || Boolean(conflict));
 
@@ -334,11 +346,11 @@ export default function Workbench() {
   };
 
   const regenerate = async () => {
-    if (!chapter || dirty) return;
+    if (!chapter || dirty || generation) return;
     setError('');
     try {
       const result = await api.regenerateChapter(chapter.id);
-      setChapterJobId(result.jobId);
+      setGeneration({ jobId: result.jobId, chapterId: chapter.id, chapterIndex: chapter.chapterIndex });
     } catch (caught) {
       if (caught instanceof ApiError && (caught.code === 'daily_limit' || caught.code === 'plan_required')) {
         setQuotaOpen(true);
@@ -351,11 +363,11 @@ export default function Workbench() {
 
   /** 停止当前章节重生成：本次额度会被释放，正文保持原样。 */
   const stopChapterJob = async () => {
-    if (!chapterJobId) return;
+    if (!generation) return;
     setStopBusy(true);
     try {
-      await api.cancelJob(chapterJobId);
-      setChapterJobId(null);
+      await api.cancelJob(generation.jobId);
+      setGeneration(null);
       setStopOpen(false);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : '取消失败，请稍后重试');
@@ -365,22 +377,27 @@ export default function Workbench() {
   };
 
   useEffect(() => {
-    if (!chapterJobId || !chapter || !chapterJob) return;
+    if (!generation || !chapter || !chapterJob) return;
+    const targetChapterId = generation.chapterId;
     if (chapterJob.status === 'succeeded') {
-      clearChapterDraft(chapter.id);
-      void api.chapter(chapter.id).then((fresh) => {
-        hydrate(fresh);
-        setChapterJobId(null);
+      clearChapterDraft(targetChapterId);
+      setGeneration(null);
+      if (!shouldHydrateAfterJob(generation, chapter.id)) return;
+      void api.chapter(targetChapterId).then((fresh) => {
+        // 请求期间用户可能已切换到别的章节，不能把旧章正文写进新页面
+        if (currentChapterIdRef.current === targetChapterId) hydrate(fresh);
       }).catch(() => {
         setError('重生成完成，但刷新章节失败，请手动刷新');
-        setChapterJobId(null);
       });
     } else if (chapterJob.status === 'failed') {
+      setGeneration(null);
+      if (!shouldShowJobError(generation, chapter.id)) return;
       setError(chapterJob.message || (chapterJob.errorCode ? JOB_FAILURE_HINT[chapterJob.errorCode] : '') || '重生成失败，请稍后重试');
       setErrorSource('regenerate');
-      setChapterJobId(null);
+    } else if (chapterJob.status === 'cancelled') {
+      setGeneration(null);
     }
-  }, [chapterJob, chapterJobId, chapter, hydrate]);
+  }, [chapterJob, generation, chapter, hydrate]);
 
   const reloadLatest = async () => {
     if (!chapter) return;
@@ -479,7 +496,7 @@ export default function Workbench() {
   return (
     <div className="flex h-[calc(100vh-4rem)] overflow-hidden">
       <div className="hidden shrink-0 lg:block">
-        <ChapterTree book={book} currentId={chapter.id} />
+        <ChapterTree book={book} currentId={chapter.id} regeneratingChapterId={generation?.chapterId ?? null} />
       </div>
 
       <section className="flex min-w-0 flex-1 flex-col">
@@ -545,26 +562,35 @@ export default function Workbench() {
           </button>
           <button
             onClick={() => setRejectOpen(true)}
-            disabled={approving || Boolean(chapterJobId)}
+            disabled={approving || Boolean(generation)}
             className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-clay/30 bg-white/70 px-2.5 text-[12px] text-clay transition hover:bg-clay/5 disabled:opacity-50"
           >
             <Undo2 size={13} /> 打回修改
           </button>
           <button
             onClick={() => void regenerate()}
-            disabled={dirty || Boolean(conflict) || Boolean(chapterJobId)}
-            title={dirty ? '请先保存或放弃当前修改，再重生成' : '重新生成本章，会覆盖当前正文'}
+            disabled={dirty || Boolean(conflict) || Boolean(generation)}
+            title={
+              dirty ? '请先保存或放弃当前修改，再重生成'
+                : generation && !isCurrentChapterGenerating ? `第 ${generation.chapterIndex} 章正在重生成，请完成后重试`
+                  : '重新生成本章，会覆盖当前正文'
+            }
             className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-ink/12 bg-white/70 px-2.5 text-[12px] transition hover:border-teal-500/40 disabled:opacity-50"
           >
-            <RefreshCw size={13} className={chapterJobId ? 'animate-spin' : ''} />
-            {chapterJobId ? '重生成中' : '重生成'}
+            <RefreshCw size={13} className={isCurrentChapterGenerating ? 'animate-spin' : ''} />
+            {isCurrentChapterGenerating ? '重生成中' : '重生成'}
           </button>
-          {chapterJobId ? (
+          {generation && !isCurrentChapterGenerating ? (
+            <span className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-clay/[0.06] px-2.5 text-[11.5px] text-clay">
+              <Loader2 size={12} className="animate-spin" /> 第 {generation.chapterIndex} 章重生成中
+            </span>
+          ) : null}
+          {generation ? (
             <button
               onClick={() => setStopOpen(true)}
               className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-brick/25 bg-brick/[0.06] px-2.5 text-[12px] text-brick transition hover:bg-brick/10"
             >
-              <Square size={12} /> 停止
+              <Square size={12} /> {isCurrentChapterGenerating ? '停止' : `第 ${generation.chapterIndex} 章 · 停止`}
             </button>
           ) : null}
           <button
@@ -603,7 +629,7 @@ export default function Workbench() {
                   </p>
                 ) : null}
                 <div className="mt-2.5 flex flex-wrap items-center gap-2">
-                  {errorSource === 'regenerate' && !dirty && !chapterJobId ? (
+                  {errorSource === 'regenerate' && !dirty && !generation ? (
                     <button
                       onClick={() => void regenerate()}
                       className="inline-flex h-7 items-center gap-1 rounded-lg bg-brick px-2.5 text-[11.5px] font-medium text-white transition hover:bg-brick/90"
@@ -755,6 +781,7 @@ export default function Workbench() {
               <ChapterTree
                 book={book}
                 currentId={chapter.id}
+                regeneratingChapterId={generation?.chapterId ?? null}
                 onNavigate={() => setMobilePanel(null)}
               />
             </div>
