@@ -7,6 +7,7 @@ import type { BookDetail, ChapterDetail, JobErrorCode } from '../lib/types';
 import { cn, statusMeta } from '../lib/format';
 import { clearChapterDraft, loadChapterDraft, saveChapterDraft, type ChapterDraft } from '../lib/chapterDraft';
 import {
+  findActiveChapterJob,
   isChapterGenerating,
   shouldHydrateAfterJob,
   shouldShowJobError,
@@ -180,6 +181,24 @@ export default function Workbench() {
       setChapterLoading(false);
     }
   }, [id, hydrate]);
+
+  useEffect(() => {
+    // 刷新页面会丢失内存里的 generation；从最近任务里恢复当前章节仍在跑的重生成
+    if (!chapter || generation) return;
+    let cancelled = false;
+    void api.jobs(chapter.bookId).then((jobs) => {
+      if (cancelled) return;
+      const active = findActiveChapterJob(jobs, chapter.chapterIndex);
+      if (active) {
+        setGeneration({
+          jobId: active.id,
+          chapterId: chapter.id,
+          chapterIndex: chapter.chapterIndex,
+        });
+      }
+    }).catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [chapter, generation]);
 
   useEffect(() => {
     // 切到另一章前先把上一章的未保存内容落盘，避免快速点击时丢掉最后一段

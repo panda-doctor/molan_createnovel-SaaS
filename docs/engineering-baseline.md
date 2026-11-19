@@ -18,7 +18,7 @@
 | 怎么收费 | 订阅制：试用 14 天 / 创作者 ¥39/月 / 工作室 ¥199/月；**BYO Key**，平台不代付 token【核验】`apps/api/src/billing/plans.ts:38-70`、`README.md:7` |
 | 技术形态 | TypeScript 全栈；React 18 + Vite 8；Express 4 + zod；`node:sqlite` 单文件（WAL）；无 ORM / Redis / 消息队列；单进程单写【核验】三个 `package.json`、`apps/api/src/db.ts:9-19` |
 | 核心资产 | `packages/engine`：提示词构建、QC 硬门、审稿解析与判定、文风/群像/取向、指标（纯函数，被单测与黄金集锁定）【核验】`packages/engine/src/index.ts:1-11` |
-| 规模 | **94 个 API 端点 / 25 张表（+ `customer_users` 视图）/ 90 个测试文件、619 例**【核验】§12（2026-11-19 复核） |
+| 规模 | **94 个 API 端点 / 25 张表（+ `customer_users` 视图）/ 90 个测试文件、620 例**【核验】§12（2026-11-19 复核） |
 | 跑起来 | `npm install && npm run seed && npm run dev` → API :8787 + Web :5173；`demo@molan.app / demo1234`【核验】`README.md:14-20` |
 | 最大风险 | 单实例不可扩容且无优雅停机（§13） |
 
@@ -324,7 +324,7 @@ x-powered-by off → trust proxy(仅生产,1) → requestLogger(X-Request-Id)
 - **思考模式**：DeepSeek `deepseek-flash` / `v4-pro` 默认开启思考；生成时默认发送 `thinking:{type:"disabled"}`（`LLM_THINKING=off`）。实测出现过思考 18,720 字符、正文 0 字符的 `llm_budget`；`deepseek-chat` / `deepseek-reasoner` 不发该参数，代理不支持时 400 自动去掉重试。
 - **蓝图**：真实模型必须输出覆盖全部章号的**结构化章节节拍**（关系变化/冲突等级/结尾方式/钩子），否则抛 `blueprint_failed/blueprint_incomplete`，**不写占位任务**；只有演示模式允许字符串 `mockBlueprint`；`volumes.blueprint_source` 记录 `llm|demo|manual|unknown`，历史占位文案在读取时识别为 `fallback`。`ensureVolume` 以 `volumes.chapter_plan` 非空为权威，(2026-11-18 修复) 不再依赖 `volumes_json` 的旧 meta——旧书重生成章节不会误触发蓝图、不会因蓝图失败把章节任务打挂。重生成失败在 Workbench 显示为可重试/可去模型设置的结构化卡片。
 - **蓝图超时/去重/修复（2026-11-19）**：前端默认 20s 超时，但蓝图实际 23–25s；蓝图请求单独 420s，`planBook` 300s，rewrite/story check 180s。`regenerateVolumeBlueprint` 用 `blueprintForceInflight` 按 `book:volume` 复用并发请求。`parseBeatSheet` 拆分 hard/soft：缺章/核心字段/问句为 hard；强钩子相邻/超量、conflict 4 过早、结尾方式连续相同为 soft；`repairBeatSheet` 自动降级/轮换后落库，hard 才重试，重试仍 hard 才 `blueprint_incomplete`。新卷失败也记录 `blueprint_failed` 日志。
-- **单章重生成归属（2026-11-19）**：Workbench 的 `generation` 保存 `{jobId, chapterId, chapterIndex}`；只有所属章节显示“重生成中”，ChapterTree 只在该章节行显示 spinner，任务完成只 hydrate 所属章节（切换页面期间的旧请求用 currentChapterIdRef 防止覆盖新章）。
+- **单章重生成归属（2026-11-19）**：Workbench 的 `generation` 保存 `{jobId, chapterId, chapterIndex}`；只有所属章节显示“重生成中”，ChapterTree 只在该章节行显示 spinner，任务完成只 hydrate 所属章节（切换页面期间的旧请求用 currentChapterIdRef 防止覆盖新章）。刷新页面后通过 `api.jobs(bookId)` + `findActiveChapterJob` 恢复当前章节仍在 queued/running 的任务，SSE 继续订阅，后端任务不会因刷新丢失。
 - **取消**：`POST /api/jobs/:id/cancel`；`job-cancel.ts` 维护进程内 AbortController，排队任务移出队列并释放额度，运行中任务 abort 在飞 LLM 请求；`jobs.status='cancelled'` 为终态，SSE 立即关闭，`updateJob/failJob` 拒绝覆盖终态。
 
 ### 6.8 结构化章节节拍与结尾验收（2026-11-18）
@@ -500,7 +500,7 @@ CI（`.github/workflows/ci.yml`）：`npm ci` → 依赖审计（high/critical �
 | 检查 | 结果 |
 |---|---|
 | `tsc --noEmit`（engine / api / web） | **0 error**（2026-11-11 复跑三个包） |
-| `vitest run` | **90 files / 619 tests passed**（2026-11-19 本机全量，提升权限后运行） |
+| `vitest run` | **90 files / 620 tests passed**（2026-11-19 本机全量，提升权限后运行） |
 | API 端点 | **91** 个（auth 16 / credentials 5 / books 16 / chapters 13 / jobs 4 / billing 6 / leads 1 / admin 30）+ `/api/health` |
 | 数据表 | **25**（新增 `quota_grants`；代码与本地库一致） |
 | 唯一/部分唯一约束 | **19**（2026-10-29 口径，本次未复核） |
