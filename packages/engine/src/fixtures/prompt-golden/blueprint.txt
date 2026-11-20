@@ -2,7 +2,7 @@
 
 【全书主线】查清校园兼职渠道背后的产业链
 
-【主线阶段】[{"volume_range":[1,5],"stage_goal":"从一次兼职骗局切入，建立主角的行动准则"}]
+【本卷阶段】[{"volume_range":[1,5],"stage_goal":"从一次兼职骗局切入，建立主角的行动准则"}]
 
 【要求】
 1) chapters 必须覆盖本卷每一章，值是对象；不允许用字符串任务或省略任何章。
@@ -12,6 +12,7 @@
 5) hook 只能是 null 或对象：intensity 1/2、kind（information/threat/decision/reversal）、note、tied_to。强钩子 intensity=2 只能用于 conflict_level≥3，不能相邻出现，整卷最多 ceil(章数/4)+1 个；tied_to 必须包含 relationship_change.characters 中至少一个名字。
 6) 普通章默认 hook=null；不要为了制造钩子新增短信、电话、新人物、新线索。
 7) volume_cliffhanger 只用于卷末，不要求每章都有。
+8) 若提供【上一卷交接】，第 1 章必须直接承接其卷末悬念/末章状态/人物当前关系；禁止另起无关故事、重置关系或重新调查已解决事件。
 
 【金手指规则】真实助人后按困境难度结算
 

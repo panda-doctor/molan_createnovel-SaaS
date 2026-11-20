@@ -23,7 +23,7 @@ export const LLM_BUDGETS = {
   /** 章节摘要 */
   summary: 1200,
   /** 卷级概要 / 人物状态 */
-  memorySummary: 1200,
+  memorySummary: 4096,
 } as const;
 
 export type LlmBudgetKind = keyof typeof LLM_BUDGETS;

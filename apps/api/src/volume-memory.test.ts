@@ -22,6 +22,7 @@ function seedBook(): void {
   db.exec('DELETE FROM events');
   db.exec('DELETE FROM character_states');
   db.exec('DELETE FROM volume_summaries');
+  db.exec('DELETE FROM volumes');
   db.exec('DELETE FROM chapters');
   db.exec('DELETE FROM books');
   db.exec('DELETE FROM users');
@@ -57,6 +58,50 @@ afterAll(() => {
   } catch {
     /* Windows 偶发占用 */
   }
+});
+
+describe('上一卷交接包', () => {
+  function seedPreviousVolume(cliffhanger: string): void {
+    db.exec(
+      `INSERT INTO volumes (id, book_id, volume_index, title, theme, cliffhanger, chapter_plan, status, blueprint_source)
+       VALUES ('v1', ?, 1, '第一卷 收租', '主题', ?, '{}', 'planned', 'llm')`,
+      BOOK_ID, cliffhanger,
+    );
+    addChapter(1, 4, '第4章：陈天拿到令牌，发现背面刻着封印坐标。');
+    addChapter(1, 5, '第5章：门外传来敲门声，陈天握紧令牌。');
+  }
+
+  it('第1卷没有上一卷交接', () => {
+    expect(mem.previousVolumeHandoff(BOOK_ID, 1)).toBe('');
+  });
+
+  it('无卷摘要时用卷末悬念 + 末章摘要兜底', () => {
+    seedPreviousVolume('令牌背面刻着“封印下面还有人敲门”。');
+    const text = mem.previousVolumeHandoff(BOOK_ID, 2);
+    expect(text).toContain('卷末悬念');
+    expect(text).toContain('封印下面还有人敲门');
+    expect(text).toContain('第4章');
+    expect(text).toContain('第5章');
+    expect(text).toContain('硬性承接');
+  });
+
+  it('有卷摘要时优先注入摘要与人物状态', () => {
+    seedPreviousVolume('旧悬念');
+    db.exec(
+      'INSERT INTO volume_summaries (id, book_id, volume_index, summary, source, chars, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      'vs1', BOOK_ID, 1, '本卷完成收租线，未回收：令牌坐标。', 'compressed', 20, new Date().toISOString(),
+    );
+    db.exec(
+      'INSERT INTO character_states (id, book_id, character_id, volume_index, state_json, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+      'st1', BOOK_ID, 'C01', 1, JSON.stringify({
+        id: 'C01', name: '陈天', status: '持有临时令牌', knows: '封印坐标', relations: '与夏如烟合租', goals: '查封印',
+      }), new Date().toISOString(),
+    );
+    const text = mem.previousVolumeHandoff(BOOK_ID, 2);
+    expect(text).toContain('本卷完成收租线');
+    expect(text).toContain('持有临时令牌');
+    expect(text).toContain('旧悬念'); // 仍保留卷末悬念
+  });
 });
 
 describe('注入文本', () => {

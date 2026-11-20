@@ -61,6 +61,8 @@ export interface ChapterPromptInput {
   beat?: ChapterBeat | null;
   /** 最近 3 章正文结尾片段，用于避免同型重复 */
   recentEndings?: string[];
+  /** 上一卷交接包（仅每卷第一章注入） */
+  volumeHandoff?: string;
   /** 平台风格块（番茄/七猫/起点） */
   platformBlock?: string;
   /** 文风预设块（见 style.ts）；不传则用 DEFAULT_STYLE_BLOCK */
@@ -92,6 +94,8 @@ export interface ReviewPromptInput {
   beat?: ChapterBeat | null;
   /** 最近 3 章正文结尾片段 */
   recentEndings?: string[];
+  /** 上一卷交接包（每卷第一章） */
+  volumeHandoff?: string;
   /** 人物当前状态；审稿据此判"信息链断裂"。不传或为空时不注入该段 */
   characterStatesText?: string;
 }

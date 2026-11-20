@@ -16,6 +16,7 @@
 import { buildVolumeSummaryPrompt } from '@novel/engine';
 import { apiKeyFor } from './api-key';
 import { config } from './config';
+import { LLM_BUDGETS } from './llm-budgets';
 import { exec, logEvent, many, now, one, transaction, uid } from './db';
 import { callLlm, extractJson } from './llm';
 import { logger } from './logger';
@@ -114,6 +115,48 @@ export function listVolumeSummaries(bookId: string): VolumeSummaryRow[] {
 }
 
 /**
+ * 给下一卷蓝图/首章使用的“上一卷交接包”。
+ * 优先用压缩摘要；摘要缺失或失败时，用卷末悬念 + 末 3 章摘要兜底，
+ * 保证上一卷的记忆断裂不会直接变成下一卷“新开一个故事”。
+ */
+export function previousVolumeHandoff(bookId: string, volumeIndex: number): string {
+  if (volumeIndex <= 1) return '';
+  const previousIndex = volumeIndex - 1;
+  const volume = one<{ volume_index: number; title: string; cliffhanger: string }>(
+    'SELECT volume_index, title, cliffhanger FROM volumes WHERE book_id = ? AND volume_index = ?',
+    bookId, previousIndex,
+  );
+  const summary = one<{ summary: string }>(
+    'SELECT summary FROM volume_summaries WHERE book_id = ? AND volume_index = ?',
+    bookId, previousIndex,
+  );
+  const lastChapters = many<{ chapter_index: number; summary: string }>(
+    `SELECT chapter_index, summary FROM chapters
+     WHERE book_id = ? AND volume_index = ? AND summary <> ''
+     ORDER BY chapter_index DESC LIMIT 3`,
+    bookId, previousIndex,
+  ).reverse();
+  const states = characterStatesText(bookId, volumeIndex);
+  const lines: string[] = [];
+
+  if (volume) {
+    lines.push(`第${previousIndex}卷《${volume.title || '未命名'}》`);
+    if (volume.cliffhanger) lines.push(`卷末悬念：${volume.cliffhanger}`);
+  }
+  if (summary?.summary) {
+    lines.push(`卷级概要：${summary.summary}`);
+  } else if (!volume && !lastChapters.length) {
+    return '';
+  }
+  if (lastChapters.length) {
+    lines.push(`卷末章节摘要：${lastChapters.map((row) => `ch${row.chapter_index}：${row.summary}`).join('；')}`);
+  }
+  if (states) lines.push(`人物当前状态：${states}`);
+  lines.push('硬性承接：本卷第一章必须从上一卷结尾的时间、地点、人物关系和未完成动作继续，禁止重置关系或另起无关故事。');
+  return lines.join('\n').slice(0, 1800);
+}
+
+/**
  * 注入用文本：取当前卷之前的最近 MAX_VOLUME_SUMMARIES 卷，并按总字数上限截断。
  * 没有任何卷概要时返回空串 —— 调用方据此不注入该段（存量书输出不变）。
  *
@@ -170,7 +213,7 @@ export async function compressVolume(
       apiKey: apiKeyFor(userId),
       prompt: buildVolumeSummaryPrompt({ bookTitle, volumeIndex, chapterSummaries: joined }),
       temperature: 0.3,
-      maxTokens: 800,
+      maxTokens: LLM_BUDGETS.memorySummary,
       json: true,
       mock: () => mockVolumeSummary(volumeIndex, chapters, heroNames),
     });

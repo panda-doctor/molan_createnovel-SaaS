@@ -18,7 +18,7 @@
 | 怎么收费 | 订阅制：试用 14 天 / 创作者 ¥39/月 / 工作室 ¥199/月；**BYO Key**，平台不代付 token【核验】`apps/api/src/billing/plans.ts:38-70`、`README.md:7` |
 | 技术形态 | TypeScript 全栈；React 18 + Vite 8；Express 4 + zod；`node:sqlite` 单文件（WAL）；无 ORM / Redis / 消息队列；单进程单写【核验】三个 `package.json`、`apps/api/src/db.ts:9-19` |
 | 核心资产 | `packages/engine`：提示词构建、QC 硬门、审稿解析与判定、文风/群像/取向、指标（纯函数，被单测与黄金集锁定）【核验】`packages/engine/src/index.ts:1-11` |
-| 规模 | **94 个 API 端点 / 25 张表（+ `customer_users` 视图）/ 90 个测试文件、620 例**【核验】§12（2026-11-19 复核） |
+| 规模 | **94 个 API 端点 / 25 张表（+ `customer_users` 视图）/ 90 个测试文件、624 例**【核验】§12（2026-11-21 复核） |
 | 跑起来 | `npm install && npm run seed && npm run dev` → API :8787 + Web :5173；`demo@molan.app / demo1234`【核验】`README.md:14-20` |
 | 最大风险 | 单实例不可扩容且无优雅停机（§13） |
 
@@ -346,6 +346,15 @@ x-powered-by off → trust proxy(仅生产,1) → requestLogger(X-Request-Id)
 - **兼容**：旧卷无 `chapter_beats` 时 task 取 `chapter_plan`，人物回退关系人物，线索/场景为空；节点仍可画布/导出。旧书无 `story_graph_json` 时前端自动布局。
 - **写作策略**：`memory/cast/review` 只影响后续正文与审稿，不推进/回退故事进度；UI 已明确该语义，审稿尺度折叠到高级。
 
+### 6.10 跨卷连续性（2026-11-21）
+
+- **问题确认**：真实书第 3/4/5 卷主题重复为“阴司代理人”；第 4 卷第 61 章与第 5 卷第 81 章都写“第一次渡化第四只厉鬼出现人格错乱”；第 6 卷又重新“首次发现城隍庙封印”。
+- **根因**：`buildVolume` 只拿全书主线和全部阶段，不拿上一卷 `cliffhanger`/卷摘要/末章/人物状态；`volume_summaries` 只有第 5 卷成功，其余卷均因 `max_tokens=1200` 截断失败；卷末 `volume_cliffhanger` 写入后从未被下一卷消费。
+- **交接包**：`volume-memory.ts#previousVolumeHandoff` 取上一卷 cliffhanger + 卷摘要（缺失时末 3 章摘要）+ 人物状态，限制 1800 字；`buildVolume` 注入卷蓝图，`buildChapterPrompt` 只在每卷第一章注入。
+- **阶段**：`stageTextForVolume` 只传当前卷匹配的 stage，不再把全部阶段交给模型。
+- **摘要**：`LLM_BUDGETS.memorySummary` 1200→4096；卷任务“章节已全存在”和单章完成整卷时也触发压缩；失败时用交接包 fallback；提供 `npm run memory:backfill -- --book <id> [--dry-run]` 补齐历史卷摘要。
+- **范围**：旧正文不自动改写；后续卷使用交接包。已对当前书 dry-run 确认缺第 1、2、3、4、6 卷摘要。
+
 ---
 
 ## 7. 质量门与审稿判定
@@ -500,7 +509,7 @@ CI（`.github/workflows/ci.yml`）：`npm ci` → 依赖审计（high/critical �
 | 检查 | 结果 |
 |---|---|
 | `tsc --noEmit`（engine / api / web） | **0 error**（2026-11-11 复跑三个包） |
-| `vitest run` | **90 files / 620 tests passed**（2026-11-19 本机全量，提升权限后运行） |
+| `vitest run` | **90 files / 624 tests passed**（2026-11-21 本机全量，提升权限后运行） |
 | API 端点 | **91** 个（auth 16 / credentials 5 / books 16 / chapters 13 / jobs 4 / billing 6 / leads 1 / admin 30）+ `/api/health` |
 | 数据表 | **25**（新增 `quota_grants`；代码与本地库一致） |
 | 唯一/部分唯一约束 | **19**（2026-10-29 口径，本次未复核） |

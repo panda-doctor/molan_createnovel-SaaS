@@ -41,7 +41,7 @@ import { logger } from './logger';
 import { composeChapter, mockBlueprint, mockCanon, mockReview, mockSummary } from './mock';
 import { castFromCanon } from './mock-cast';
 import { normalizeBookPolicies } from './book-policies';
-import { characterStatesText, compressVolume, volumeSummariesText } from './volume-memory';
+import { characterStatesText, compressVolume, previousVolumeHandoff, volumeSummariesText } from './volume-memory';
 import { enqueueJob, planRank, removePending } from './job-queue';
 import { isCancelled, markCancelled, clearJob } from './job-cancel';
 import {
@@ -81,8 +81,7 @@ interface VolumeRow {
   blueprint_source: string; blueprint_error: string | null;
 }
 
-export function canonSlim(canon: Record<string, unknown>, profile: { hasPowerSystem: boolean }): string {
-  const worldview = (canon.worldview ?? {}) as Record<string, unknown>;
+export function canonSlim(canon: Record<string, unknown>, profile: { hasPowerSystem: boolean }): string {  const worldview = (canon.worldview ?? {}) as Record<string, unknown>;
   const slim: Record<string, unknown> = {
     overall_goal: (canon.main_line as Record<string, unknown> | undefined)?.overall_goal ?? '',
     invariant_rules: canon.invariant_rules ?? [],
@@ -223,6 +222,20 @@ function persistVolume(input: {
   return one<VolumeRow>('SELECT * FROM volumes WHERE id = ?', id) as VolumeRow;
 }
 
+/** 只把当前卷所属的主线阶段交给蓝图模型，避免把全部阶段混在一起。 */
+function stageTextForVolume(stages: unknown, volumeIndex: number): string {
+  const list = Array.isArray(stages) ? stages : [];
+  const current = list.find((stage) => {
+    if (!stage || typeof stage !== 'object') return false;
+    const range = (stage as { volume_range?: unknown }).volume_range;
+    return Array.isArray(range)
+      && range.length >= 2
+      && volumeIndex >= Number(range[0])
+      && volumeIndex <= Number(range[1]);
+  });
+  return JSON.stringify(current ? [current] : list);
+}
+
 /** 取卷定义；并发任务共享同一次蓝图生成，避免同卷双写。 */
 export function ensureVolume(userId: string, book: BookRow, volumeIndex: number, jobId?: string): Promise<VolumeRow> {
   const key = `${book.id}:${volumeIndex}`;
@@ -268,7 +281,8 @@ async function buildVolume(
     endChapter: start + count - 1,
     chapterCount: count,
     mainLineGoal: String(mainLine.overall_goal ?? book.topic),
-    stageText: JSON.stringify(mainLine.stages ?? []),
+    stageText: stageTextForVolume(mainLine.stages, volumeIndex),
+    previousVolumeText: previousVolumeHandoff(book.id, volumeIndex),
     ledgerText: ledgerFor(promptCanon, profile),
     overrides: promptOverrides(),
   });
@@ -630,6 +644,8 @@ async function runVolumeJob(jobId: string, chapterIndexes: number[]): Promise<vo
   const plan = parseJson<Record<string, string>>(volume.chapter_plan, {});
 
   if (!chapterIndexes.length) {
+    // 卷已完整存在时也要补卷摘要，否则下一卷拿不到长程记忆
+    await compressVolume(job.user_id, book.id, book.title, job.volume_index).catch(() => false);
     markJobLogs(jobId, 'done');
     updateJob(jobId, { status: 'succeeded', stage: '完成', message: '本卷章节均已存在，已跳过' });
     return;
@@ -690,7 +706,7 @@ async function runVolumeJob(jobId: string, chapterIndexes: number[]): Promise<vo
 
   // 整卷写完后压缩出卷级概要，供后续卷做长程记忆（跨卷防重演）。
   // 刻意放在收尾之后且捕获全部异常：长程记忆是增强项，失败不能让本卷白跑。
-  if (failed < completed) {
+  if (completed > 0) {
     await compressVolume(job.user_id, book.id, book.title, job.volume_index).catch(() => false);
   }
   if (isCancelled(jobId)) return;
@@ -739,6 +755,18 @@ async function runChapterJob(jobId: string, kind: 'new' | 'regen'): Promise<void
 
   if (isCancelled(jobId)) return;
   markChapterLog(jobId, job.chapter_index, 'done');
+
+  // 单章生成路径也可能补齐整卷：卷已无缺章时异步压缩卷记忆，供下一卷交接
+  const volumeStart = (job.volume_index - 1) * book.volume_size + 1;
+  const volumeEnd = Math.min(job.volume_index * book.volume_size, book.total_chapters);
+  const present = one<{ n: number }>(
+    'SELECT COUNT(*) AS n FROM chapters WHERE book_id = ? AND volume_index = ?',
+    job.book_id, job.volume_index,
+  )?.n ?? 0;
+  if (present >= volumeEnd - volumeStart + 1) {
+    void compressVolume(job.user_id, book.id, book.title, job.volume_index).catch(() => false);
+  }
+
   updateJob(jobId, {
     status: 'succeeded', completed: 1, stage: '完成',
     message: kind === 'new'
@@ -909,6 +937,8 @@ async function produceChapter(
   const chapterOutlineText = beat
     ? `本卷主题：${volume.theme}\n本章任务：${beat.task}`
     : outlineText;
+  const firstChapterOfVolume = chapterIndex === (volume.volume_index - 1) * book.volume_size + 1;
+  const volumeHandoff = firstChapterOfVolume ? previousVolumeHandoff(book.id, volume.volume_index) : '';
   const canonText = canonSlim(promptCanon, profile);
   const castText = castFor(promptCanon, chapterIndex, policies.cast);
   const redlineText = redlineFor(promptCanon);
@@ -930,6 +960,7 @@ async function produceChapter(
     beat,
     recentEndings,
     endingGuidance,
+    volumeHandoff: volumeHandoff || undefined,
     canonText,
     castText,
     prevSummaries,
@@ -995,6 +1026,7 @@ async function produceChapter(
         characterStatesText: statesText,
         beat,
         recentEndings,
+        volumeHandoff: volumeHandoff || undefined,
         endingGuidance,
       }),
       mock: () => JSON.stringify(mockReview()),
@@ -1013,6 +1045,7 @@ async function produceChapter(
         reviewIssues: formatIssues(report, qc), outlineText: chapterOutlineText, redlineText: redlineFor(promptCanon), targetWords,
         beat,
         recentEndings,
+        volumeHandoff: volumeHandoff || undefined,
         endingGuidance,
       }),
       mock: () => composeChapter(chapterIndex, demoCast, book.genre),

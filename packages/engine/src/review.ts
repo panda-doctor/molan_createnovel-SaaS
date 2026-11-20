@@ -102,6 +102,7 @@ export function buildReviewPrompt(input: ReviewPromptInput): string {
     input.recentEndings?.length
       ? `【最近章节结尾（检查是否同型/同意象/同位置）】\n${input.recentEndings.map((item, index) => `最近${index + 1}章尾：${item}`).join('\n')}`
       : '',
+    input.volumeHandoff ? `【上一卷交接（第一章必须承接）】${input.volumeHandoff}` : '',
     input.beat || input.endingGuidance
       ? `【本章结尾判定】不要因为章末没有强悬念或疑问句而判 P0；只有本章任务未完成、为吊胃口强行新增人物/冲突导致小情节未闭环，才按叙事问题记录。\n${input.endingGuidance ? `【本章结尾口径】${input.endingGuidance}` : ''}`
       : '',
@@ -125,8 +126,9 @@ export function buildRewritePrompt(args: {
   endingGuidance?: string;
   beat?: ChapterBeat | null;
   recentEndings?: string[];
+  volumeHandoff?: string;
 }): string {
-  const { chapterIndex, previousText, qcBlock, p0Block, reviewIssues, outlineText, redlineText, targetWords, endingGuidance, beat, recentEndings } = args;
+  const { chapterIndex, previousText, qcBlock, p0Block, reviewIssues, outlineText, redlineText, targetWords, endingGuidance, beat, recentEndings, volumeHandoff } = args;
   return [
     `你是签约级网文作者。下面是第${chapterIndex}章的上一版正文与审稿意见，请按意见逐条修订（只改被指出的问题，不偏离细纲与红线，不改变剧情骨架），重新输出完整正文（${targetWords.min}-${targetWords.max}字）。`,
     qcBlock,
@@ -137,6 +139,7 @@ export function buildRewritePrompt(args: {
     recentEndings?.length
       ? `【最近章节结尾（不要复用其句式/意象/道具）】\n${recentEndings.map((item, index) => `最近${index + 1}章尾：${item}`).join('\n')}`
       : '',
+    volumeHandoff ? `【上一卷交接（第一章必须承接）】${volumeHandoff}` : '',
     `【上一版正文】\n${previousText}`,
     `【细纲】${outlineText}`,
     `【红线】${redlineText}`,

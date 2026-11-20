@@ -40,6 +40,9 @@ export function buildChapterPrompt(input: ChapterPromptInput): string {
       ? `【已完成卷的概要（更早的剧情，禁止与之矛盾或重演）】${input.volumeSummaries}`
       : '',
     `【前文记忆（最近3章摘要，严格承接其结尾状态，禁止重演前文事件）】${input.prevSummaries || '无'}`,
+    input.volumeHandoff
+      ? `【上一卷交接（本章是每卷第一章，必须直接承接）】${input.volumeHandoff}`
+      : '',
     `【本章细纲（按场景顺序推进，可丰富细节，禁止偏离、禁止跳场景）】${input.outlineText}`,
     `【本章任务】${input.chapterTask || '按细纲推进'}`,
     beatBlock,
@@ -61,6 +64,8 @@ export function buildBlueprintPrompt(args: {
   chapterCount: number;
   mainLineGoal: string;
   stageText: string;
+  /** 上一卷交接包：卷末悬念/概要/末章/人物状态 */
+  previousVolumeText?: string;
   ledgerText?: string;
   /** 可覆盖的文本段（见 segments.ts） */
   overrides?: PromptOverrides;
@@ -70,7 +75,10 @@ export function buildBlueprintPrompt(args: {
   return [
     `你是签约级网文主编。为《${bookTitle}》第${volumeIndex}卷（ch${startChapter}-${endChapter}，共${chapterCount}章）编写卷级执行蓝图。`,
     `【全书主线】${mainLineGoal}`,
-    `【主线阶段】${stageText.slice(0, 2500)}`,
+    `【本卷阶段】${stageText.slice(0, 2500)}`,
+    args.previousVolumeText
+      ? `【上一卷交接（必须承接，不能另起故事）】${args.previousVolumeText}\n【开篇硬性】第${startChapter}章必须从上一卷结尾的时间、地点、人物关系和未完成动作继续；禁止重置关系、时间线或主角目标，禁止重新调查上一卷已经解决的事件。`
+      : '',
     renderSegment(args.overrides?.blueprintRequirements ?? DEFAULT_BLUEPRINT_REQUIREMENTS),
     args.ledgerText ? `【金手指规则】${args.ledgerText}` : '',
     `严格只输出 JSON：{"title":"卷标题","theme":"主题一句话","chapters":{"${startChapter}":${sample}, "...":"必须覆盖 ${startChapter}-${endChapter} 每一章","${endChapter}":${sample}},"volume_cliffhanger":"卷末悬念"}`,

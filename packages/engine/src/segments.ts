@@ -117,7 +117,8 @@ export const DEFAULT_BLUEPRINT_REQUIREMENTS = `【要求】
 4) ending.mode 取 action/object/decision/emotion/reveal/quiet；ending.note 是具体收尾动作、物件或画面（6–80 字），禁止疑问句；相邻章节不得用同一种 ending.mode。
 5) hook 只能是 null 或对象：intensity 1/2、kind（information/threat/decision/reversal）、note、tied_to。强钩子 intensity=2 只能用于 conflict_level≥3，不能相邻出现，整卷最多 ceil(章数/4)+1 个；tied_to 必须包含 relationship_change.characters 中至少一个名字。
 6) 普通章默认 hook=null；不要为了制造钩子新增短信、电话、新人物、新线索。
-7) volume_cliffhanger 只用于卷末，不要求每章都有。`;
+7) volume_cliffhanger 只用于卷末，不要求每章都有。
+8) 若提供【上一卷交接】，第 1 章必须直接承接其卷末悬念/末章状态/人物当前关系；禁止另起无关故事、重置关系或重新调查已解决事件。`;
 
 export const DEFAULT_SUMMARY_SPEC = `请为以下小说章节输出两行内容，不要任何额外解释、不要编号：
 第一行：章节标题（8-14 字，不含"第N章"，具体、有画面感、带一点悬念）

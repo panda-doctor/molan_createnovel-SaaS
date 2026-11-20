@@ -99,10 +99,14 @@ describe('可覆盖段（overrides）', () => {
 
   it('覆盖卷蓝图要求与摘要规格', () => {
     const blueprint = buildBlueprintPrompt({
-      bookTitle: '书', volumeIndex: 1, startChapter: 1, endChapter: 5, chapterCount: 5,
-      mainLineGoal: '目标', stageText: '阶段', overrides: { blueprintRequirements: '【要求】只准写一条。' },
+      bookTitle: '书', volumeIndex: 2, startChapter: 6, endChapter: 10, chapterCount: 5,
+      mainLineGoal: '目标', stageText: '当前阶段', previousVolumeText: '第1卷卷末：令牌背面有封印坐标。',
+      overrides: { blueprintRequirements: '【要求】只准写一条。' },
     });
     expect(blueprint).toContain('【要求】只准写一条。');
+    expect(blueprint).toContain('【本卷阶段】当前阶段');
+    expect(blueprint).toContain('令牌背面有封印坐标');
+    expect(blueprint).toContain('开篇硬性');
     expect(blueprint).not.toContain('卷内冲突逐章升级');
 
     const summary = buildSummaryPrompt('正文', { summarySpec: '只输出一行标题。' });
@@ -166,6 +170,14 @@ describe('buildChapterPrompt 的文风块', () => {
     expect(withStates).toContain('【人物当前状态（仅列与初始设定的差异，以此为准）】陈默（关系：与温柚决裂）');
     expect(withStates).not.toContain('\n\n\n');
     expect(buildChapterPrompt({ ...chapterBase, characterStates: '' })).toBe(without);
+  });
+
+  it('每卷第一章注入上一卷交接，其他章节不重复', () => {
+    const handoff = '第1卷卷末：门外传来敲门声。';
+    const first = buildChapterPrompt({ ...chapterBase, volumeHandoff: handoff });
+    expect(first).toContain('【上一卷交接（本章是每卷第一章，必须直接承接）】');
+    expect(first).toContain('门外传来敲门声');
+    expect(buildChapterPrompt(chapterBase)).not.toContain('上一卷交接');
   });
 });
 
