@@ -18,7 +18,7 @@
 | 怎么收费 | 订阅制：试用 14 天 / 创作者 ¥39/月 / 工作室 ¥199/月；**BYO Key**，平台不代付 token【核验】`apps/api/src/billing/plans.ts:38-70`、`README.md:7` |
 | 技术形态 | TypeScript 全栈；React 18 + Vite 8；Express 4 + zod；`node:sqlite` 单文件（WAL）；无 ORM / Redis / 消息队列；单进程单写【核验】三个 `package.json`、`apps/api/src/db.ts:9-19` |
 | 核心资产 | `packages/engine`：提示词构建、QC 硬门、审稿解析与判定、文风/群像/取向、指标（纯函数，被单测与黄金集锁定）【核验】`packages/engine/src/index.ts:1-11` |
-| 规模 | **94 个 API 端点 / 25 张表（+ `customer_users` 视图）/ 90 个测试文件、624 例**【核验】§12（2026-11-21 复核） |
+| 规模 | **94 个 API 端点 / 25 张表（+ `customer_users` 视图）/ 90 个测试文件、626 例**【核验】§12（2026-11-21 复核） |
 | 跑起来 | `npm install && npm run seed && npm run dev` → API :8787 + Web :5173；`demo@molan.app / demo1234`【核验】`README.md:14-20` |
 | 最大风险 | 单实例不可扩容且无优雅停机（§13） |
 
@@ -355,6 +355,15 @@ x-powered-by off → trust proxy(仅生产,1) → requestLogger(X-Request-Id)
 - **摘要**：`LLM_BUDGETS.memorySummary` 1200→4096；卷任务“章节已全存在”和单章完成整卷时也触发压缩；失败时用交接包 fallback；提供 `npm run memory:backfill -- --book <id> [--dry-run]` 补齐历史卷摘要。
 - **范围**：旧正文不自动改写；后续卷使用交接包。已对当前书 dry-run 确认缺第 1、2、3、4、6 卷摘要。
 
+### 6.11 跨章复写检测（2026-11-21）
+
+- **实际案例**：《济世系统》第 12 章重生成时复制第 9 章末 3 段（砂锅外卖/周秉坤名片）；原 `inspectEnding` 只比较最后 12 个规范化字符，未识别整段复制。
+- **检测**：`inspectDuplicateText` 对最近 3 章正文做规范化，比较本章最后 1600 字与最近 3 章最后 4000 字；连续 30 字相同即 `duplicate_text` hard。
+- **生成链路**：命中后定向修复最后最多 3 段；修复后仍重复则抛错阻止落库；审稿重写后再检查一次，避免重写把重复带回来。
+- **提示词**：`recentEndings` 从 160 字扩到 600 字，明确禁止连续复写 40 字以上原文/整段收尾。
+- **修复数据**：第 9/12 章案例已用新链路重生成第 12 章并验证无 30 字重复；`regen:chapter` / `reset:from-volume` 脚本已加入。
+- **注意**：30 字阈值针对中文长段落；只会拦住连续整段复写，不会因人物名、常用短语或同一道具出现而误报。
+
 ---
 
 ## 7. 质量门与审稿判定
@@ -509,7 +518,7 @@ CI（`.github/workflows/ci.yml`）：`npm ci` → 依赖审计（high/critical �
 | 检查 | 结果 |
 |---|---|
 | `tsc --noEmit`（engine / api / web） | **0 error**（2026-11-11 复跑三个包） |
-| `vitest run` | **90 files / 624 tests passed**（2026-11-21 本机全量，提升权限后运行） |
+| `vitest run` | **90 files / 626 tests passed**（2026-11-21 本机全量，提升权限后运行） |
 | API 端点 | **91** 个（auth 16 / credentials 5 / books 16 / chapters 13 / jobs 4 / billing 6 / leads 1 / admin 30）+ `/api/health` |
 | 数据表 | **25**（新增 `quota_grants`；代码与本地库一致） |
 | 唯一/部分唯一约束 | **19**（2026-10-29 口径，本次未复核） |

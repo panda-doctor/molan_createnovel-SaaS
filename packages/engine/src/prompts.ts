@@ -19,7 +19,7 @@ export function buildChapterPrompt(input: ChapterPromptInput): string {
   const profile = input.genre ? genreProfileFor(input.genre, input.topic) : null;
   const beatBlock = input.beat ? beatPromptBlock(input.beat) : '';
   const recentBlock = input.recentEndings?.length
-    ? `【最近章节结尾（不得复用相同句式/意象/收束方式）】\n${input.recentEndings.map((item, index) => `最近${index + 1}章尾：${item}`).join('\n')}`
+    ? `【最近章节结尾（不得复用相同句式/意象/收束方式；禁止连续复写 40 字以上原文，禁止整段复制收尾场景）】\n${input.recentEndings.map((item, index) => `最近${index + 1}章尾：${item}`).join('\n')}`
     : '';
   return [
     `你是签约级网文作者，正在写《${input.bookTitle}》第${input.chapterIndex}章正文（第三人称有限视角，只输出正文，不要标题/编号/解释）。`,

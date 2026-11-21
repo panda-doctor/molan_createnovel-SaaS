@@ -137,7 +137,7 @@ export function buildRewritePrompt(args: {
     beat ? beatPromptBlock(beat) : '',
     endingGuidance ? `【本章结尾口径】${endingGuidance}` : '',
     recentEndings?.length
-      ? `【最近章节结尾（不要复用其句式/意象/道具）】\n${recentEndings.map((item, index) => `最近${index + 1}章尾：${item}`).join('\n')}`
+      ? `【最近章节结尾（不得复用其句式/意象/道具；禁止连续复写 40 字以上原文或整段收尾）】\n${recentEndings.map((item, index) => `最近${index + 1}章尾：${item}`).join('\n')}`
       : '',
     volumeHandoff ? `【上一卷交接（第一章必须承接）】${volumeHandoff}` : '',
     `【上一版正文】\n${previousText}`,

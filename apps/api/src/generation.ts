@@ -14,6 +14,7 @@ import {
   endingGuidanceFor,
   formatIssues,
   genreProfileFor,
+  inspectDuplicateText,
   inspectEnding,
   parseBeatSheet,
   parseReview,
@@ -855,8 +856,20 @@ function recentEndingsFor(bookId: string, chapterIndex: number): string[] {
     bookId, chapterIndex,
   )
     .reverse()
-    .map((row) => String(row.content ?? '').trim().slice(-160))
+    .map((row) => String(row.content ?? '').trim().slice(-600))
     .filter(Boolean);
+}
+
+/** 供“大段复写”检测使用：保留章号和正文，避免只看最后 12 字漏掉整段复制。 */
+function recentChapterTextsFor(bookId: string, chapterIndex: number): Array<{ chapterIndex: number; text: string }> {
+  return many<{ chapter_index: number; content: string | null }>(
+    `SELECT chapter_index, content FROM chapters
+      WHERE book_id = ? AND chapter_index < ? AND content IS NOT NULL AND content <> ''
+      ORDER BY chapter_index DESC LIMIT 3`,
+    bookId, chapterIndex,
+  )
+    .reverse()
+    .map((row) => ({ chapterIndex: row.chapter_index, text: String(row.content ?? '') }));
 }
 
 /** 命中硬问题时只重写最后 1–2 段；失败保留原文，不循环。 */
@@ -868,7 +881,7 @@ async function repairChapterEnding(args: {
   const trimmed = text.trimEnd();
   const paragraphs = trimmed.split(/\n{2,}/);
   const selection = paragraphs.length > 1
-    ? paragraphs.slice(-2).join('\n\n')
+    ? paragraphs.slice(-3).join('\n\n')
     : trimmed.slice(-600);
   if (!selection.trim()) return text;
   const prefix = trimmed.slice(0, Math.max(0, trimmed.length - selection.length));
@@ -930,6 +943,7 @@ async function produceChapter(
   const promptCanon = projectCanonForPrompt(canon, profile);
   const beat = chapterBeatFor(volume, chapterIndex);
   const recentEndings = recentEndingsFor(book.id, chapterIndex);
+  const recentChapterTexts = recentChapterTextsFor(book.id, chapterIndex);
   const endingGuidance = beat ? undefined : endingGuidanceFor(chapterIndex, {
     volumeSize: book.volume_size,
     totalChapters: book.total_chapters,
@@ -989,21 +1003,30 @@ async function produceChapter(
   let text = mainResult.content;
   if (!mainResult.mock) {
     const endingIssues = inspectEnding(text, beat, recentEndings);
-    if (endingIssues.some((issue) => issue.severity === 'hard')) {
+    let duplicateIssues = inspectDuplicateText(text, recentChapterTexts);
+    const repairIssues = [...endingIssues, ...duplicateIssues];
+    if (repairIssues.some((issue) => issue.severity === 'hard')) {
       updateJob(jobId, { stage: `第 ${chapterIndex} 章 · 修正结尾` });
       try {
         const repaired = await repairChapterEnding({
-          userId, book, chapterIndex, text, jobId, beat, recentEndings, issues: endingIssues,
+          userId, book, chapterIndex, text, jobId, beat, recentEndings, issues: repairIssues,
         });
         if (repaired !== text) {
-          logger.info('chapter_ending_repaired', { bookId: book.id, chapterIndex, issues: endingIssues.map((i) => i.code) });
+          logger.info('chapter_ending_repaired', {
+            bookId: book.id, chapterIndex, issues: repairIssues.map((i) => i.code),
+          });
           text = repaired;
         }
       } catch (error) {
-        // 结尾修复是增强步骤：失败保留原文，继续正常审稿，不把整章任务打挂
+        // 普通结尾修复失败可保留原文；大段复写是必须拦下的硬问题，不能静默落库
+        if (duplicateIssues.length) throw error;
         logger.warn('chapter_ending_repair_failed', {
           bookId: book.id, chapterIndex, message: String((error as Error).message).slice(0, 200),
         });
+      }
+      duplicateIssues = inspectDuplicateText(text, recentChapterTexts);
+      if (duplicateIssues.length) {
+        throw new Error('章节结尾与最近章节大段重复，已阻止落库，请重试');
       }
     }
   }
@@ -1051,6 +1074,10 @@ async function produceChapter(
       mock: () => composeChapter(chapterIndex, demoCast, book.genre),
     });
     text = rewrite.content;
+    const rewriteDuplicate = inspectDuplicateText(text, recentChapterTexts);
+    if (rewriteDuplicate.length) {
+      throw new Error('重写后仍大段复写最近章节，已阻止落库，请重试');
+    }
     qc = runQc(text);
   }
 

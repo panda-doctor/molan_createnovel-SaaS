@@ -35,7 +35,9 @@
     "prompt:eval": "tsx scripts/prompt-eval.ts",
     "seed": "npm run seed -w @novel/api",
     "seed:admin": "npm run seed:admin -w @novel/api",
-    "memory:backfill": "tsx scripts/backfill-volume-memory.ts"
+    "memory:backfill": "tsx scripts/backfill-volume-memory.ts",
+    "reset:from-volume": "tsx scripts/reset-from-volume.ts",
+    "regen:chapter": "tsx scripts/regenerate-chapter.ts"
   },
   "engines": {
     "node": ">=22"
