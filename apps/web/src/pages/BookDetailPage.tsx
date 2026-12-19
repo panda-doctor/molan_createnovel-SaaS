@@ -12,6 +12,7 @@ import { PageError, PageLoading } from '../components/ui/PageState';
 import { CanonPreview } from '../components/book/CanonPreview';
 import { CastEditor } from '../components/book/CastEditor';
 import { PoliciesPanel } from '../components/book/PoliciesPanel';
+import { WritingProfilePanel } from '../components/book/WritingProfilePanel';
 import { UpgradeDialog } from '../components/billing/UpgradeDialog';
 import { QuotaExhaustedDialog } from '../components/billing/QuotaExhaustedDialog';
 import { ProgressRing } from '../components/ui/ProgressRing';
@@ -497,6 +498,16 @@ export default function BookDetailPage() {
           <PoliciesPanel
             book={book}
             onSaved={(policies) => setBook((prev) => (prev ? { ...prev, policies } : prev))}
+          />
+          <WritingProfilePanel
+            book={book}
+            onSaved={(writingProfile, writingProfileSource) => setBook((prev) => (prev ? {
+              ...prev,
+              writingProfile,
+              writingProfileVersion: writingProfile.profileVersion,
+              writingProfileHash: null,
+              writingProfileSource,
+            } : prev))}
           />
           <Link to={`/app/books/${id}/metrics`} className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-ink/12 bg-white/70 px-3 text-[13px] text-ink hover:border-teal-500/40">
             <BarChart3 size={14} /> 质量看板

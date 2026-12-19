@@ -52,20 +52,31 @@ export function countOutsideQuotes(text: string): number {
  * 硬质量门。规则与线上一致：
  * 字数 1800-2800；AI 套话合计 >3；禁意象 >0；引号外"我" >0 —— 任一命中即 hard。
  */
-export function runQc(text: string): QcReport {
+export interface QcOptions {
+  /** 画像为第一人称叙事时允许引号外“我”，不把其判为硬伤 */
+  allowFirstPerson?: boolean;
+  /** 题材允许的 AI 套话上限；默认沿用硬门 3 */
+  aiWordLimit?: number;
+  /** 题材禁意象；默认沿用全局 FORBIDDEN_IMAGES */
+  forbiddenImages?: readonly string[];
+}
+
+export function runQc(text: string, options: QcOptions = {}): QcReport {
   const details: QcDetail[] = [];
+  const forbiddenImages = options.forbiddenImages ?? FORBIDDEN_IMAGES;
+  const aiWordLimit = options.aiWordLimit ?? AI_WORD_LIMIT;
 
   for (const word of AI_BANNED_WORDS) {
     const { count, samples } = collect(text, word);
     if (count > 0) details.push({ type: 'AI词', word, count, samples });
   }
-  for (const word of FORBIDDEN_IMAGES) {
+  for (const word of forbiddenImages) {
     const { count, samples } = collect(text, word);
     if (count > 0) details.push({ type: '禁意象', word, count, samples });
   }
 
   const outside = countOutsideQuotes(text);
-  if (outside > 0) {
+  if (outside > 0 && !options.allowFirstPerson) {
     details.push({ type: '引号外我', word: '我', count: outside, samples: [] });
   }
 
@@ -76,9 +87,9 @@ export function runQc(text: string): QcReport {
   const issues: string[] = [];
   if (wordCount < WORD_COUNT_MIN) issues.push(`字数不足 ${wordCount}`);
   if (wordCount > WORD_COUNT_MAX) issues.push(`字数超限 ${wordCount}`);
-  if (aiCount > AI_WORD_LIMIT) issues.push(`AI词超标 ${aiCount}/上限${AI_WORD_LIMIT}`);
+  if (aiCount > aiWordLimit) issues.push(`AI词超标 ${aiCount}/上限${aiWordLimit}`);
   if (imageCount > 0) issues.push(`禁意象 ${imageCount}`);
-  if (outside > 0) issues.push(`引号外我 ${outside}`);
+  if (outside > 0 && !options.allowFirstPerson) issues.push(`引号外我 ${outside}`);
 
   return {
     wordCount,

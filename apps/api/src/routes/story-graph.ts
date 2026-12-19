@@ -13,6 +13,7 @@ import { callLlm } from '../llm';
 import { LLM_BUDGETS } from '../llm-budgets';
 import { apiKeyFor } from '../generation';
 import { rateLimit } from '../rate-limit';
+import { profileBlockFor, profileFromRow } from '../writing-profile';
 
 export const storyGraphRouter = Router();
 storyGraphRouter.use(requireAuth);
@@ -20,6 +21,7 @@ storyGraphRouter.use(requireAuth);
 type BookRow = {
   id: string; user_id: string; title: string; total_chapters: number; volume_size: number;
   story_graph_json: string | null; updated_at: string;
+  writing_profile_json?: string | null;
 };
 type VolumeRow = {
   volume_index: number; title: string; theme: string; chapter_plan: string; chapter_beats: string | null;
@@ -368,6 +370,7 @@ storyGraphRouter.post('/:id/story-graph/check', rateLimit({ windowMs: 60_000, ma
         volumeIndex,
         nodes: limited,
         edges,
+        writingProfileBlock: profileBlockFor(profileFromRow(book)),
       }),
       temperature: 0.2,
       maxTokens: LLM_BUDGETS.storyCheck,

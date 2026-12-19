@@ -39,6 +39,7 @@ export function buildStoryCheckPrompt(args: {
   volumeIndex?: number;
   nodes: StoryCheckNode[];
   edges: StoryCheckEdge[];
+  writingProfileBlock?: string;
 }): string {
   const { bookTitle, volumeIndex, nodes, edges } = args;
   const compactNodes = nodes.slice(0, 60).map((node) => ({
@@ -54,6 +55,7 @@ export function buildStoryCheckPrompt(args: {
   return [
     `你是长篇网文结构编辑。检查《${bookTitle}》${volumeIndex ? `第${volumeIndex}卷` : '当前范围'}的章节结构。`,
     '只判断结构问题：因果断裂、时间矛盾、人物动机/关系跳变、线索埋设未回收、钩子同型或强度失序、支线悬空。不要做文笔点评。',
+    ...(args.writingProfileBlock ? [args.writingProfileBlock] : []),
     `【节点】${JSON.stringify(compactNodes)}`,
     `【连线】${JSON.stringify(edges.slice(0, 120))}`,
     `严格只输出 JSON：{"score":0-100,"summary":"一句话总评","issues":[{"severity":"P0|P1|P2","chapter":章号或null,"type":"causal|character|clue|hook|pacing","problem":"具体问题","suggestion":"具体改法"}]}。最多 12 条，按严重度排序。`,

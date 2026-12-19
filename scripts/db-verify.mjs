@@ -44,6 +44,7 @@ const TABLES = [
   'character_states', 'prompt_eval_runs', 'events', 'feedback', 'orders',
   'billing_events', 'mail_outbox', 'moderation_logs', 'leads', 'generation_logs',
   'quota_grants', 'auth_tokens', 'admin_users', 'admin_audit_logs',
+  'commercial_reviews', 'submission_records', 'profile_change_logs',
 ];
 
 const integrity = db.prepare('PRAGMA integrity_check').get();

@@ -2,6 +2,7 @@ import type {
   BillingOrder, BillingPlansResponse, BookDetail, BookMemory, BookSummary, BookUsage, ChapterDetail,
   CreateBookResult, Job, LlmProvider, MeUsage, MetricsResponse, Notification, PaidPlanId, PlanBookResult,
   ProviderModelsResponse, StoryCheckResponse, StoryGraphLayout, StoryGraphResponse, User, VersionItem,
+  WritingProfile, WritingProfileOptions, WritingProfileSelection,
 } from './types';
 
 export class ApiError extends Error {
@@ -122,6 +123,18 @@ export const api = {
 
   books: () => request<BookSummary[]>('/books'),
   book: (id: string) => request<BookDetail>(`/books/${id}`),
+  profileOptions: () => request<WritingProfileOptions>('/profiles/options'),
+  updateBookProfile: (id: string, writingProfile: WritingProfileSelection) =>
+    request<{
+      ok: boolean;
+      writingProfile: WritingProfile;
+      writingProfileVersion: string;
+      writingProfileHash: string;
+      writingProfileSource: string;
+    }>(`/books/${id}/profile`, {
+      method: 'PATCH',
+      body: JSON.stringify({ writingProfile }),
+    }),
   createBook: (input: Record<string, unknown>) =>
     request<CreateBookResult>('/books', { method: 'POST', body: JSON.stringify(input) }),
   // 异步：只入队并返回任务 ID，前端订阅 /jobs/:id/events（断线自动轮询兜底）

@@ -1,7 +1,12 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { aggregateMetrics, analyzeProse, buildCanonPrompt, genreProfileFor, PLATFORM_BLOCKS, randomOrientation, stylePresetIds } from '@novel/engine';
-import { exec, logEvent, many, now, one, parseJson, uid } from '../db';
+import {
+  aggregateMetrics, analyzeProse, buildCanonPrompt, genreProfileFor, HOOK_INTENSITIES,
+  normalizeProfileSelection, PACING_IDS, PLATFORM_BLOCKS, POV_IDS, randomOrientation,
+  resolveWritingProfile, STORY_DRIVE_IDS, stylePresetIds, updateWritingProfile,
+  validateWritingProfile, VOICE_IDS, type WritingProfile, type WritingProfileSelection,
+} from '@novel/engine';
+import { exec, logEvent, many, now, one, parseJson, transaction, uid } from '../db';
 import { requireAuth } from '../auth';
 import { apiKeyFor, BlueprintError, enqueueChapter, enqueueVolume, isPlaceholderBlueprintPlan, regenerateVolumeBlueprint } from '../generation';
 import { buildVolumes, enqueueCanon, latestCanonJob, salvageCanonDraft, validateCanon } from '../canon';
@@ -24,6 +29,7 @@ import { MAX_RECENT_CHAPTERS, normalizeBookPolicies, reviewToneIds } from '../bo
 import { isUnlimited, limitsForUser, planOf, trialBlock, trialState } from '../plans';
 import { quotaFor } from '../quotas';
 import { rateLimit } from '../rate-limit';
+import { logProfileChange, profileBlockFor, profileFromRow, profileTracking } from '../writing-profile';
 
 export const booksRouter = Router();
 booksRouter.use(requireAuth);
@@ -36,6 +42,10 @@ interface BookRow {
   policies_json: string | null;
   volumes_json: string | null;
   exported_at: string | null;
+  writing_profile_json?: string | null;
+  writing_profile_version?: string | null;
+  writing_profile_hash?: string | null;
+  writing_profile_source?: string | null;
   created_at: string; updated_at: string;
 }
 
@@ -63,6 +73,20 @@ const policiesSchema = z.object({
   }).strict().optional(),
 }).strict();
 
+const writingProfileSelectionSchema = z.object({
+  primary: z.string().trim().min(1).max(40),
+  subgenre: z.string().trim().max(60).optional(),
+  platform: z.string().trim().max(30).optional(),
+  pov: z.enum(POV_IDS as [string, ...string[]]).optional(),
+  voice: z.enum(VOICE_IDS as [string, ...string[]]).optional(),
+  pacing: z.enum(PACING_IDS as [string, ...string[]]).optional(),
+  storyDrive: z.enum(STORY_DRIVE_IDS as [string, ...string[]]).optional(),
+  hookIntensity: z.enum(HOOK_INTENSITIES as [string, ...string[]]).optional(),
+  targetAudience: z.string().trim().max(200).optional(),
+  coreSellingPoints: z.array(z.string().trim().max(100)).max(8).optional(),
+  source: z.enum(['user', 'recommended']).optional(),
+}).strict();
+
 const createSchema = z.object({
   title: z.string().min(1).max(40),
   genre: z.string().min(1).max(24),
@@ -76,6 +100,8 @@ const createSchema = z.object({
   stylePreset: stylePresetSchema.default('default'),
   /** 书级策略（记忆窗口 / 群像配比）；不传等于全部取默认值 */
   policies: policiesSchema.optional(),
+  /** Writing Profile 选择；不传 = legacy（旧行为），不影响旧客户端 */
+  writingProfile: writingProfileSelectionSchema.optional(),
   /** 建书幂等键：同一 token 重试只返回同一本书 */
   clientToken: z.string().min(8).max(64).optional(),
 });
@@ -195,17 +221,43 @@ booksRouter.post('/', asyncHandler(async (req, res) => {
     return;
   }
 
+  let writingProfile: WritingProfile | null = null;
+  if (input.writingProfile && config.writingProfileEngine !== 'off') {
+    const selection = normalizeProfileSelection(input.writingProfile);
+    if (!selection) {
+      res.status(400).json({ error: 'invalid_input', message: '创作画像选择不合法' });
+      return;
+    }
+    try {
+      writingProfile = resolveWritingProfile({
+        genre: input.genre,
+        topic: input.topic,
+        platform: input.platform,
+        selection,
+      });
+    } catch (error) {
+      res.status(400).json({ error: 'invalid_profile', message: (error as Error).message });
+      return;
+    }
+  }
+  const profileFields = profileTracking(writingProfile);
+
   const volumeSize = Math.min(input.volumeSize, limits.volumeSize);
   const id = uid();
+  const createdAt = now();
   try {
     exec(
       `INSERT INTO books (id, user_id, title, genre, platform, topic, core_setting, status,
-        total_chapters, volume_size, words_per_chapter, style_preset, policies_json, canon_json, volumes_json, client_token, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'planning', ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?)`,
+        total_chapters, volume_size, words_per_chapter, style_preset, policies_json,
+        writing_profile_json, writing_profile_version, writing_profile_hash, writing_profile_source,
+        canon_json, volumes_json, client_token, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'planning', ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?)`,
       id, req.user!.id, input.title, input.genre, input.platform, input.topic, input.coreSetting,
       input.totalChapters, volumeSize, input.wordsPerChapter, input.stylePreset,
       input.policies ? JSON.stringify(normalizeBookPolicies(input.policies)) : null,
-      clientToken, now(), now(),
+      profileFields.json, profileFields.version, profileFields.hash,
+      writingProfile ? (input.writingProfile?.source ?? 'user') : 'legacy',
+      clientToken, createdAt, createdAt,
     );
   } catch (error) {
     // 并发重复提交：唯一索引拦下第二条，返回已经创建的那本
@@ -220,7 +272,14 @@ booksRouter.post('/', asyncHandler(async (req, res) => {
   }
   logEvent(req.user!.id, 'book_created', {
     bookId: id, genre: input.genre, platform: input.platform, idempotent: Boolean(clientToken),
+    writingProfile: writingProfile ? writingProfile.genre.primary : 'legacy',
   });
+  if (writingProfile) {
+    logProfileChange({
+      bookId: id, action: 'create', before: null, after: writingProfile,
+      actor: req.user!.id, note: input.writingProfile?.source === 'recommended' ? '系统推荐画像' : '用户选择画像',
+    });
+  }
   res.status(201).json({ id, status: 'planning', reused: false });
 }));
 
@@ -259,6 +318,11 @@ booksRouter.get('/:id', (req, res) => {
     stylePreset: book.style_preset ?? 'default',
     // 始终返回完整策略（缺失字段用默认值补齐），前端不需要再判空
     policies: normalizeBookPolicies(parseJson(book.policies_json, null)),
+    // Writing Profile：老书为 null（legacy），新书返回解析后的画像与版本/哈希
+    writingProfile: profileFromRow(book),
+    writingProfileVersion: book.writing_profile_version ?? null,
+    writingProfileHash: book.writing_profile_hash ?? null,
+    writingProfileSource: book.writing_profile_source ?? (book.writing_profile_json ? 'user' : 'legacy'),
     canon: parseJson<Record<string, unknown> | null>(book.canon_json, null),
     // 结构不合格但被保留的半成品：仅在设定卡尚未建立时返回，供前端「补齐人物」预填
     canonDraft: book.canon_json
@@ -418,6 +482,73 @@ booksRouter.patch('/:id', asyncHandler(async (req, res) => {
       volumeSize: nextVolumeSize,
       wordsPerChapter: patch.wordsPerChapter ?? book.words_per_chapter,
     },
+  });
+}));
+
+booksRouter.patch('/:id/profile', asyncHandler(async (req, res) => {
+  if (config.writingProfileEngine === 'off') {
+    res.status(403).json({ error: 'writing_profile_disabled', message: '创作画像引擎当前已关闭' });
+    return;
+  }
+  const parsed = z.object({ writingProfile: writingProfileSelectionSchema }).safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({ error: 'invalid_input', message: parsed.error.issues[0].message });
+    return;
+  }
+  const book = ownBook(req.user!.id, req.params.id);
+  if (!book) {
+    res.status(404).json({ error: 'not_found', message: '书籍不存在' });
+    return;
+  }
+  const selection = normalizeProfileSelection(parsed.data.writingProfile);
+  if (!selection) {
+    res.status(400).json({ error: 'invalid_input', message: '创作画像选择不合法' });
+    return;
+  }
+  const current = profileFromRow(book);
+  let next: WritingProfile;
+  try {
+    next = current
+      ? updateWritingProfile(current, selection)
+      : resolveWritingProfile({
+        genre: book.genre, topic: book.topic, platform: book.platform, selection,
+      });
+  } catch (error) {
+    res.status(400).json({ error: 'invalid_profile', message: (error as Error).message });
+    return;
+  }
+  const check = validateWritingProfile(next);
+  if (!check.ok) {
+    res.status(400).json({ error: 'invalid_profile', message: check.issues.join('；') });
+    return;
+  }
+  const fields = profileTracking(next);
+  const source = parsed.data.writingProfile.source ?? 'user';
+  transaction(() => {
+    exec(
+      `UPDATE books SET writing_profile_json = ?, writing_profile_version = ?, writing_profile_hash = ?,
+        writing_profile_source = ?, updated_at = ? WHERE id = ?`,
+      fields.json, fields.version, fields.hash, source, now(), book.id,
+    );
+    logProfileChange({
+      bookId: book.id,
+      action: current ? 'update' : 'adopt',
+      before: current,
+      after: next,
+      actor: req.user!.id,
+      note: '画像修改只影响后续任务，已生成章节保持不变',
+    });
+  });
+  logEvent(req.user!.id, 'book_profile_updated', {
+    bookId: book.id, primary: next.genre.primary, subgenre: next.genre.subgenre,
+    voice: next.narrative.voice, pacing: next.narrative.pacing, pov: next.narrative.pov,
+  });
+  res.json({
+    ok: true,
+    writingProfile: next,
+    writingProfileVersion: next.profileVersion,
+    writingProfileHash: fields.hash,
+    writingProfileSource: source,
   });
 }));
 
@@ -711,6 +842,7 @@ booksRouter.post('/:id/plan', asyncHandler(async (req, res) => {
     volumeSize: book.volume_size,
     wordsPerChapter: book.words_per_chapter,
     orientation,
+    writingProfileBlock: profileBlockFor(profileFromRow(book)),
     overrides: promptOverrides(),
   });
 

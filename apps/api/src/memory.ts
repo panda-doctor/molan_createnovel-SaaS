@@ -7,6 +7,7 @@ import { logger } from './logger';
 import { mockSummary } from './mock';
 import { castFromCanon } from './mock-cast';
 import { promptOverrides } from './prompt-store';
+import { profileBlockFor, profileFromRow } from './writing-profile';
 
 interface SummaryRow {
   id: string;
@@ -16,6 +17,7 @@ interface SummaryRow {
   updated_at: string;
   user_id: string;
   canon_json: string | null;
+  writing_profile_json: string | null;
   topic: string;
 }
 
@@ -26,7 +28,8 @@ interface SummaryRow {
  */
 export async function refreshChapterSummary(chapterId: string, jobId?: string): Promise<string> {
   const row = one<SummaryRow>(
-    `SELECT c.id, c.chapter_index, c.content, c.summary, c.updated_at, b.user_id, b.canon_json, b.topic
+    `SELECT c.id, c.chapter_index, c.content, c.summary, c.updated_at, b.user_id, b.canon_json, b.topic,
+            b.writing_profile_json
      FROM chapters c JOIN books b ON b.id = c.book_id
      WHERE c.id = ?`,
     chapterId,
@@ -41,7 +44,7 @@ export async function refreshChapterSummary(chapterId: string, jobId?: string): 
     maxTokens: LLM_BUDGETS.memorySummary,
     jobId,
     chapterIndex: row.chapter_index,
-    prompt: buildSummaryPrompt(row.content, promptOverrides()),
+    prompt: buildSummaryPrompt(row.content, promptOverrides(), profileBlockFor(profileFromRow(row))),
     mock: () => mockSummary(row.content, row.chapter_index, castFromCanon(parseJson(row.canon_json, null), row.topic)),
   });
 

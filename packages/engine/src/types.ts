@@ -71,6 +71,8 @@ export interface ChapterPromptInput {
   volumeSummaries?: string;
   /** 人物当前状态（只列与初始设定的差异）；不传或为空时不注入该段 */
   characterStates?: string;
+  /** Writing Profile Engine 组装出的创作画像块；旧路径不传时提示词逐字不变 */
+  writingProfileBlock?: string;
 }
 
 export interface ReviewPromptInput {
@@ -98,6 +100,8 @@ export interface ReviewPromptInput {
   volumeHandoff?: string;
   /** 人物当前状态；审稿据此判"信息链断裂"。不传或为空时不注入该段 */
   characterStatesText?: string;
+  /** Writing Profile Engine 组装出的创作画像块；旧路径不传时提示词逐字不变 */
+  writingProfileBlock?: string;
 }
 
 export interface GenerationVerdict {

@@ -4,7 +4,9 @@ import {
   AlertTriangle, ArrowLeft, ArrowRight, Check, ChevronDown, Loader2, RotateCcw, Settings, Sparkles, Trash2, Users,
 } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
-import type { BookDetail, Canon, Platform } from '../lib/types';
+import type {
+  BookDetail, Canon, Platform, WritingProfileOptions, WritingProfileSelection,
+} from '../lib/types';
 import { cn, formatWords } from '../lib/format';
 import { CUSTOM_GENRE, genreEngineLabel, genreHint, genreOptions } from '../lib/genres';
 import { DEFAULT_STYLE_PRESET, STYLE_PRESET_OPTIONS } from '../lib/stylePresets';
@@ -51,6 +53,18 @@ const FAILURE_HINT: Record<string, string> = {
 
 type Phase = 'form' | 'creating' | 'canonRunning' | 'canonPreview' | 'canonFailed';
 
+function guessPrimaryGenre(genre: string): string {
+  if (/系统流|签到|任务面板|金手指/.test(genre)) return 'system';
+  if (/玄幻|奇幻|仙侠|修真|修仙|武侠|异能|魔法|末世|星际|科幻/.test(genre)) return 'fantasy';
+  if (/悬疑|推理|刑侦|探案|惊悚|诡秘/.test(genre)) return 'mystery';
+  if (/古代|古言|宫斗|宅斗|权谋/.test(genre)) return 'ancient_romance';
+  if (/言情|甜宠|暗恋|追妻|虐恋|婚恋|女频/.test(genre)) return 'romance';
+  if (/历史|军事|战争/.test(genre)) return 'historical';
+  if (/游戏|电竞|竞技/.test(genre)) return 'game';
+  if (/现实|家庭|生活|成长/.test(genre)) return 'real_life';
+  return 'urban';
+}
+
 function formOf(book: BookDetail): BookForm {
   return {
     title: book.title,
@@ -93,12 +107,48 @@ export default function NewBook() {
   const [canonDraft, setCanonDraft] = useState<Canon | null>(null);
   const [canonSaving, setCanonSaving] = useState(false);
   const [canonError, setCanonError] = useState('');
+  /** Writing Profile Engine：用户选择的创作画像（未选择时保持默认推荐） */
+  const [profileOptions, setProfileOptions] = useState<WritingProfileOptions | null>(null);
+  const [profile, setProfile] = useState<WritingProfileSelection>({
+    primary: 'urban',
+    subgenre: 'workplace',
+    pov: 'third_person_limited',
+    voice: 'conversational',
+    pacing: 'fast',
+    storyDrive: 'career',
+    hookIntensity: 'light',
+    source: 'recommended',
+  });
   /** 模型产出不合格时保留的半成品（服务端 canon_draft_json） */
   const [salvage, setSalvage] = useState<Canon | null>(null);
 
   const job = useJobStream(jobId);
   const restored = useRef(false);
   const submitting = useRef(false);
+
+  useEffect(() => {
+    let active = true;
+    void api.profileOptions()
+      .then((options) => { if (active) setProfileOptions(options); })
+      .catch(() => { /* 选项加载失败不阻断旧版建书：仍可提交后端已支持的选择 */ });
+    return () => { active = false; };
+  }, []);
+
+  const selectedGenreOption = profileOptions?.genres.find((item) => item.id === profile.primary);
+
+  const changeProfilePrimary = (primary: string, source: 'user' | 'recommended' = 'user'): void => {
+    const option = profileOptions?.genres.find((item) => item.id === primary);
+    setProfile((prev) => ({
+      ...prev,
+      primary,
+      subgenre: option?.subgenres[0]?.id ?? 'general',
+      voice: option?.defaultVoice ?? prev.voice,
+      pacing: option?.defaultPacing ?? prev.pacing,
+      storyDrive: option?.defaultDrive ?? prev.storyDrive,
+      hookIntensity: option?.defaultHookIntensity ?? prev.hookIntensity,
+      source,
+    }));
+  };
 
   const formDirty = form.title.trim() !== ''
     || form.topic.trim() !== ''
@@ -130,6 +180,18 @@ export default function NewBook() {
       const detail = await api.book(id);
       setForm(formOf(detail));
       setBookId(detail.id);
+      if (detail.writingProfile) {
+        setProfile({
+          primary: detail.writingProfile.genre.primary,
+          subgenre: detail.writingProfile.genre.subgenre,
+          pov: detail.writingProfile.narrative.pov,
+          voice: detail.writingProfile.narrative.voice,
+          pacing: detail.writingProfile.narrative.pacing,
+          storyDrive: detail.writingProfile.storyEngine.primaryDrive,
+          hookIntensity: detail.writingProfile.ending.hookIntensity,
+          source: detail.writingProfileSource === 'recommended' ? 'recommended' : 'user',
+        });
+      }
       // 模型产出不合格时保留的半成品：失败态据此提供「手动补齐人物」
       setSalvage(detail.canonDraft ?? null);
 
@@ -227,6 +289,12 @@ export default function NewBook() {
 
   const update = (patch: Partial<BookForm>) => {
     setForm((previous) => ({ ...previous, ...patch }));
+    if (patch.genre !== undefined && profile.source === 'recommended') {
+      const mapped = guessPrimaryGenre(patch.genre);
+      if (profileOptions?.genres.some((item) => item.id === mapped)) {
+        changeProfilePrimary(mapped, 'recommended');
+      }
+    }
   };
 
   const clampField = (key: 'totalChapters' | 'volumeSize' | 'wordsPerChapter') => {
@@ -283,11 +351,18 @@ export default function NewBook() {
     setPhase('creating');
     setStep(2);
 
+    const profileForSubmit: WritingProfileSelection = profile.source === 'recommended' && form.genre
+      ? { ...profile, primary: guessPrimaryGenre(form.genre) }
+      : profile;
     let id = bookId;
+    let createdNow = false;
     try {
       let reused = false;
       if (!id) {
-        const createBook = (token: string) => api.createBook({ ...form, volumeSize, clientToken: token });
+        const createBook = (token: string) => api.createBook({
+          ...form, volumeSize, clientToken: token,
+          ...(profileForSubmit.primary ? { writingProfile: profileForSubmit } : {}),
+        });
         let created: Awaited<ReturnType<typeof api.createBook>>;
         try {
           created = await createBook(clientToken);
@@ -303,6 +378,7 @@ export default function NewBook() {
         }
         id = created.id;
         reused = created.reused;
+        createdNow = !created.reused;
         setBookId(id);
         // 同步 bookCount：书架与下一次建书的上限判断都依赖它
         await refresh();
@@ -311,6 +387,10 @@ export default function NewBook() {
       // 返回修改后重新生成：先把改动持久化，服务端才会用新设定生成
       if (!reused && !canon) {
         await api.updateBook(id, { ...form, volumeSize });
+      }
+      // 已有草稿 / 旧书返回修改：画像走独立接口，新书已在 createBook 时落库
+      if (!createdNow && !canon && profileForSubmit.primary) {
+        await api.updateBookProfile(id, profileForSubmit);
       }
 
       const planned = await api.planBook(id);
@@ -780,6 +860,95 @@ export default function NewBook() {
                     {errors.wordsPerChapter ? <span id="words-error" className="mt-1 block text-brick">{errors.wordsPerChapter}</span> : null}
                   </label>
                 </div>
+              </div>
+
+              <div className="rounded-xl border border-ink/8 bg-paper/50 p-4">
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <p className="text-[13px] font-medium">创作画像</p>
+                  <span className="text-[11.5px] text-ink-faint">决定题材写法、叙事视角、文风、节奏与故事驱动力；修改只影响后续章节</span>
+                </div>
+                {profileOptions ? (
+                  <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                    <label className="text-[11.5px] text-ink-faint">
+                      一级题材
+                      <select
+                        className="field mt-1"
+                        value={profile.primary}
+                        disabled={hasCanon || phase === 'creating'}
+                        onChange={(event) => changeProfilePrimary(event.target.value)}
+                      >
+                        {profileOptions.genres.map((genre) => (
+                          <option key={genre.id} value={genre.id}>{genre.label}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="text-[11.5px] text-ink-faint">
+                      细分题材
+                      <select
+                        className="field mt-1"
+                        value={profile.subgenre ?? 'general'}
+                        disabled={hasCanon || phase === 'creating'}
+                        onChange={(event) => setProfile((prev) => ({ ...prev, subgenre: event.target.value, source: 'user' }))}
+                      >
+                        {(selectedGenreOption?.subgenres.length ? selectedGenreOption.subgenres : [{ id: 'general', label: '通用' }])
+                          .map((subgenre) => (
+                            <option key={subgenre.id} value={subgenre.id}>{subgenre.label}</option>
+                          ))}
+                      </select>
+                    </label>
+                    <label className="text-[11.5px] text-ink-faint">
+                      叙事视角
+                      <select
+                        className="field mt-1"
+                        value={profile.pov ?? 'third_person_limited'}
+                        disabled={hasCanon || phase === 'creating'}
+                        onChange={(event) => setProfile((prev) => ({ ...prev, pov: event.target.value, source: 'user' }))}
+                      >
+                        {profileOptions.povs.map((pov) => <option key={pov.id} value={pov.id}>{pov.label}</option>)}
+                      </select>
+                    </label>
+                    <label className="text-[11.5px] text-ink-faint">
+                      语言风格
+                      <select
+                        className="field mt-1"
+                        value={profile.voice ?? 'conversational'}
+                        disabled={hasCanon || phase === 'creating'}
+                        onChange={(event) => setProfile((prev) => ({ ...prev, voice: event.target.value, source: 'user' }))}
+                      >
+                        {profileOptions.voices.map((voice) => <option key={voice.id} value={voice.id}>{voice.label}</option>)}
+                      </select>
+                    </label>
+                    <label className="text-[11.5px] text-ink-faint">
+                      叙事节奏
+                      <select
+                        className="field mt-1"
+                        value={profile.pacing ?? 'fast'}
+                        disabled={hasCanon || phase === 'creating'}
+                        onChange={(event) => setProfile((prev) => ({ ...prev, pacing: event.target.value, source: 'user' }))}
+                      >
+                        {profileOptions.pacings.map((pacing) => <option key={pacing.id} value={pacing.id}>{pacing.label}</option>)}
+                      </select>
+                    </label>
+                    <label className="text-[11.5px] text-ink-faint">
+                      故事驱动力
+                      <select
+                        className="field mt-1"
+                        value={profile.storyDrive ?? 'career'}
+                        disabled={hasCanon || phase === 'creating'}
+                        onChange={(event) => setProfile((prev) => ({ ...prev, storyDrive: event.target.value, source: 'user' }))}
+                      >
+                        {profileOptions.storyDrives.map((drive) => <option key={drive.id} value={drive.id}>{drive.label}</option>)}
+                      </select>
+                    </label>
+                  </div>
+                ) : (
+                  <p className="mt-2 text-[11.5px] text-ink-faint">正在加载创作画像选项…</p>
+                )}
+                <p className="mt-2 text-[11px] leading-relaxed text-ink-faint">
+                  {selectedGenreOption
+                    ? `当前画像：${selectedGenreOption.label} · ${selectedGenreOption.description}；支持随时在书籍详情页调整。`
+                    : '未选择时按传统创作模式运行。'}
+                </p>
               </div>
 
               <div className="flex items-center justify-between border-t border-ink/8 pt-5">

@@ -109,6 +109,7 @@ export function buildReviewPrompt(input: ReviewPromptInput): string {
     input.beat
       ? '【结尾验收】核对本章关系变化是否真的发生、结尾是否符合节拍中的方式与落点、无钩子章是否用疑问/短信/新人物硬造悬念、有钩子章是否只有一个钩子且绑定本章变化。'
       : '',
+    input.writingProfileBlock ?? '',
     input.structText,
   ].filter(Boolean).join('\n\n');
 }
@@ -127,6 +128,7 @@ export function buildRewritePrompt(args: {
   beat?: ChapterBeat | null;
   recentEndings?: string[];
   volumeHandoff?: string;
+  writingProfileBlock?: string;
 }): string {
   const { chapterIndex, previousText, qcBlock, p0Block, reviewIssues, outlineText, redlineText, targetWords, endingGuidance, beat, recentEndings, volumeHandoff } = args;
   return [
@@ -134,6 +136,7 @@ export function buildRewritePrompt(args: {
     qcBlock,
     p0Block,
     `【审稿意见】${reviewIssues}`,
+    args.writingProfileBlock ?? '',
     beat ? beatPromptBlock(beat) : '',
     endingGuidance ? `【本章结尾口径】${endingGuidance}` : '',
     recentEndings?.length

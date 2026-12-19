@@ -27,6 +27,7 @@ import {
   type EndingIssue,
   type QcReport,
   type ReviewReport,
+  type WritingProfile,
 } from '@novel/engine';
 import { exec, many, now, one, parseJson, uid } from './db';
 import { apiKeyFor } from './api-key';
@@ -48,6 +49,10 @@ import { isCancelled, markCancelled, clearJob } from './job-cancel';
 import {
   platformBlockFor, promptOverrides, reviewRoleText, reviewStructText, segmentSnapshot, styleBlockFor,
 } from './prompt-store';
+import {
+  endingOptionsFor, povConstraintFor, profileBlockFor, profileFromRow, profileSnapshotForBook,
+  profileTracking, qcOptionsFor,
+} from './writing-profile';
 
 // 保持既有 import 路径可用（chapters.ts 等仍从 generation 取 apiKeyFor）
 export { apiKeyFor } from './api-key';
@@ -75,6 +80,7 @@ interface BookRow {
   core_setting: string; total_chapters: number; volume_size: number; words_per_chapter: number;
   canon_json: string | null; volumes_json: string | null; style_preset: string | null;
   policies_json: string | null;
+  writing_profile_json?: string | null;
 }
 interface VolumeRow {
   id: string; book_id: string; volume_index: number; title: string; theme: string;
@@ -95,12 +101,25 @@ export function canonSlim(canon: Record<string, unknown>, profile: { hasPowerSys
   return JSON.stringify(slim);
 }
 
-function castFor(canon: Record<string, unknown>, chapterIndex: number, castPolicy?: unknown): string {
+function castFor(
+  canon: Record<string, unknown>, chapterIndex: number, castPolicy?: unknown, profile?: WritingProfile | null,
+): string {
   const heroes = (canon.protagonist_team as Array<Record<string, unknown>> | undefined) ?? [];
   const villains = (canon.antagonist_profiles as Array<Record<string, unknown>> | undefined) ?? [];
+  // 画像只做“软校准”：群像节奏至少固定 3 人；言情/现实向不强行每 3 章塞反派。
+  // 未配置画像的书直接走原策略，行为与改造前逐字一致。
+  let effective = castPolicy as Record<string, unknown> | undefined;
+  if (profile) {
+    effective = { ...(effective ?? {}) };
+    if (profile.narrative.pacing === 'ensemble') {
+      effective.always = Math.max(3, Number(effective.always) || 2);
+    }
+    if (profile.genre.primary === 'romance' || profile.genre.primary === 'real_life') {
+      effective.rotateVillainEvery = 0;
+    }
+  }
   // 注入前按定位排序（主角 → 配角 → 反派 → 路人），避免路人/反派占据每章必注入的席位；
-  // 配比（固定几人 / 轮换几人 / 几章换一次反派）由书级策略决定，默认值与历史硬编码一致
-  return JSON.stringify(pickCast(heroes, villains, chapterIndex, castPolicy as never));
+  return JSON.stringify(pickCast(heroes, villains, chapterIndex, effective as never));
 }
 
 function redlineFor(canon: Record<string, unknown>): string {
@@ -238,12 +257,14 @@ function stageTextForVolume(stages: unknown, volumeIndex: number): string {
 }
 
 /** 取卷定义；并发任务共享同一次蓝图生成，避免同卷双写。 */
-export function ensureVolume(userId: string, book: BookRow, volumeIndex: number, jobId?: string): Promise<VolumeRow> {
-  const key = `${book.id}:${volumeIndex}`;
+export function ensureVolume(
+  userId: string, book: BookRow, volumeIndex: number, jobId?: string, profile?: WritingProfile | null,
+): Promise<VolumeRow> {
+  const key = `${book.id}:${volumeIndex}-${profile?.profileVersion ?? 'legacy'}`;
   const inflight = volumeInflight.get(key);
   if (inflight) return inflight;
 
-  const pending = buildVolume(userId, book, volumeIndex, { jobId }).finally(() => {
+  const pending = buildVolume(userId, book, volumeIndex, { jobId, profile }).finally(() => {
     if (volumeInflight.get(key) === pending) volumeInflight.delete(key);
   });
   volumeInflight.set(key, pending);
@@ -260,7 +281,7 @@ async function buildVolume(
   userId: string,
   book: BookRow,
   volumeIndex: number,
-  options: { jobId?: string; force?: boolean } = {},
+  options: { jobId?: string; force?: boolean; profile?: WritingProfile | null } = {},
 ): Promise<VolumeRow> {
   const existing = one<VolumeRow>('SELECT * FROM volumes WHERE book_id = ? AND volume_index = ?', book.id, volumeIndex);
   // 已有卷计划优先：volume 行自己的 chapter_plan 才是权威；不能依赖 volumes_json 的旧 meta，
@@ -270,9 +291,10 @@ async function buildVolume(
 
   const start = (volumeIndex - 1) * book.volume_size + 1;
   const count = Math.min(book.volume_size, book.total_chapters - start + 1);
-  const profile = genreProfileFor(book.genre, book.topic);
+  const genre = genreProfileFor(book.genre, book.topic);
+  const writingProfile = options.profile !== undefined ? options.profile : profileFromRow(book);
   const canon = parseJson<Record<string, unknown>>(book.canon_json, {});
-  const promptCanon = projectCanonForPrompt(canon, profile);
+  const promptCanon = projectCanonForPrompt(canon, genre);
   const mainLine = (promptCanon.main_line ?? {}) as Record<string, unknown>;
 
   const prompt = buildBlueprintPrompt({
@@ -284,7 +306,8 @@ async function buildVolume(
     mainLineGoal: String(mainLine.overall_goal ?? book.topic),
     stageText: stageTextForVolume(mainLine.stages, volumeIndex),
     previousVolumeText: previousVolumeHandoff(book.id, volumeIndex),
-    ledgerText: ledgerFor(promptCanon, profile),
+    ledgerText: ledgerFor(promptCanon, genre),
+    writingProfileBlock: profileBlockFor(writingProfile),
     overrides: promptOverrides(),
   });
 
@@ -413,7 +436,7 @@ export async function regenerateVolumeBlueprint(
   const inflight = blueprintForceInflight.get(key);
   let pending = inflight;
   if (!pending) {
-    pending = buildVolume(userId, book, volumeIndex, { force: true }).finally(() => {
+    pending = buildVolume(userId, book, volumeIndex, { force: true, profile: profileFromRow(book) }).finally(() => {
       if (blueprintForceInflight.get(key) === pending) blueprintForceInflight.delete(key);
     });
     blueprintForceInflight.set(key, pending);
@@ -443,11 +466,14 @@ export function enqueueVolume(
   if (active) return active.id;
 
   const id = uid();
+  const snapshot = profileSnapshotForBook(bookId);
   try {
     exec(
-      `INSERT INTO jobs (id, user_id, book_id, type, volume_index, status, total, completed, failed, stage, message, created_at, updated_at)
-       VALUES (?, ?, ?, 'volume', ?, 'queued', ?, 0, 0, '排队中', '', ?, ?)`,
-      id, userId, bookId, volumeIndex, chapterIndexes.length, now(), now(),
+      `INSERT INTO jobs (id, user_id, book_id, type, volume_index, status, total, completed, failed, stage, message,
+        writing_profile_json, writing_profile_hash, created_at, updated_at)
+       VALUES (?, ?, ?, 'volume', ?, 'queued', ?, 0, 0, '排队中', '', ?, ?, ?, ?)`,
+      id, userId, bookId, volumeIndex, chapterIndexes.length,
+      snapshot?.json ?? null, snapshot?.hash ?? null, now(), now(),
     );
   } catch (error) {
     if (!String((error as Error).message).includes('UNIQUE constraint failed: jobs')) throw error;
@@ -484,11 +510,14 @@ export function enqueueChapter(
   if (active) return active.id;
 
   const id = uid();
+  const snapshot = profileSnapshotForBook(bookId);
   try {
     exec(
-      `INSERT INTO jobs (id, user_id, book_id, type, volume_index, chapter_index, status, total, completed, failed, stage, message, created_at, updated_at)
-       VALUES (?, ?, ?, 'chapter', ?, ?, 'queued', 1, 0, 0, '排队中', '', ?, ?)`,
-      id, userId, bookId, volumeIndex, chapterIndex, now(), now(),
+      `INSERT INTO jobs (id, user_id, book_id, type, volume_index, chapter_index, status, total, completed, failed, stage, message,
+        writing_profile_json, writing_profile_hash, created_at, updated_at)
+       VALUES (?, ?, ?, 'chapter', ?, ?, 'queued', 1, 0, 0, '排队中', '', ?, ?, ?, ?)`,
+      id, userId, bookId, volumeIndex, chapterIndex,
+      snapshot?.json ?? null, snapshot?.hash ?? null, now(), now(),
     );
   } catch (error) {
     if (!String((error as Error).message).includes('UNIQUE constraint failed: jobs')) throw error;
@@ -628,10 +657,11 @@ async function runJobSafely(
 }
 
 async function runVolumeJob(jobId: string, chapterIndexes: number[]): Promise<void> {
-  const job = one<{ id: string; user_id: string; book_id: string; volume_index: number }>(
-    'SELECT id, user_id, book_id, volume_index FROM jobs WHERE id = ?', jobId,
+  const job = one<{ id: string; user_id: string; book_id: string; volume_index: number; writing_profile_json: string | null }>(
+    'SELECT id, user_id, book_id, volume_index, writing_profile_json FROM jobs WHERE id = ?', jobId,
   );
   if (!job) return;
+  const profile = profileFromRow(job);
 
   const book = one<BookRow>('SELECT * FROM books WHERE id = ? AND user_id = ?', job.book_id, job.user_id);
   if (!book) {
@@ -640,7 +670,7 @@ async function runVolumeJob(jobId: string, chapterIndexes: number[]): Promise<vo
   }
 
   updateJob(jobId, { status: 'running', total: chapterIndexes.length, stage: '准备卷蓝图' });
-  const volume = await ensureVolume(job.user_id, book, job.volume_index, jobId);
+  const volume = await ensureVolume(job.user_id, book, job.volume_index, jobId, profile);
   if (isCancelled(jobId)) return;
   const plan = parseJson<Record<string, string>>(volume.chapter_plan, {});
 
@@ -663,7 +693,7 @@ async function runVolumeJob(jobId: string, chapterIndexes: number[]): Promise<vo
     let failure = '';
     let failureCode: string | null = null;
     try {
-      saved = await generateChapter(job.user_id, book, volume, chapterIndex, plan[String(chapterIndex)] ?? '', jobId);
+      saved = await generateChapter(job.user_id, book, volume, chapterIndex, plan[String(chapterIndex)] ?? '', jobId, profile);
     } catch (error) {
       // 取消导致的中断不是章节失败
       if (isCancelled(jobId)) return;
@@ -726,10 +756,14 @@ async function runVolumeJob(jobId: string, chapterIndexes: number[]): Promise<vo
 }
 
 async function runChapterJob(jobId: string, kind: 'new' | 'regen'): Promise<void> {
-  const job = one<{ id: string; user_id: string; book_id: string; volume_index: number; chapter_index: number | null }>(
-    'SELECT id, user_id, book_id, volume_index, chapter_index FROM jobs WHERE id = ?', jobId,
+  const job = one<{
+    id: string; user_id: string; book_id: string; volume_index: number; chapter_index: number | null;
+    writing_profile_json: string | null;
+  }>(
+    'SELECT id, user_id, book_id, volume_index, chapter_index, writing_profile_json FROM jobs WHERE id = ?', jobId,
   );
   if (!job || job.chapter_index === null) return;
+  const profile = profileFromRow(job);
 
   const book = one<BookRow>('SELECT * FROM books WHERE id = ? AND user_id = ?', job.book_id, job.user_id);
   if (!book) {
@@ -742,16 +776,16 @@ async function runChapterJob(jobId: string, kind: 'new' | 'regen'): Promise<void
     stage: `第 ${job.chapter_index} 章 · ${kind === 'new' ? '生成正文' : '准备重生成'}`,
   });
   if (isCancelled(jobId)) return;
-  const volume = await ensureVolume(job.user_id, book, job.volume_index, jobId);
+  const volume = await ensureVolume(job.user_id, book, job.volume_index, jobId, profile);
   if (isCancelled(jobId)) return;
   const plan = parseJson<Record<string, string>>(volume.chapter_plan, {});
   const chapterTask = plan[String(job.chapter_index)] ?? '';
 
   if (kind === 'new') {
-    const saved = await generateChapter(job.user_id, book, volume, job.chapter_index, chapterTask, jobId);
+    const saved = await generateChapter(job.user_id, book, volume, job.chapter_index, chapterTask, jobId, profile);
     if (!saved) throw new Error('章节已存在，无法重复生成');
   } else {
-    await regenerateChapter(job.user_id, book, volume, job.chapter_index, chapterTask, jobId);
+    await regenerateChapter(job.user_id, book, volume, job.chapter_index, chapterTask, jobId, profile);
   }
 
   if (isCancelled(jobId)) return;
@@ -876,6 +910,7 @@ function recentChapterTextsFor(bookId: string, chapterIndex: number): Array<{ ch
 async function repairChapterEnding(args: {
   userId: string; book: BookRow; chapterIndex: number; text: string; jobId: string;
   beat: ChapterBeat | null; recentEndings: string[]; issues: EndingIssue[];
+  writingProfileBlock?: string;
 }): Promise<string> {
   const { userId, book, chapterIndex, text, jobId, beat, recentEndings, issues } = args;
   const trimmed = text.trimEnd();
@@ -895,6 +930,7 @@ async function repairChapterEnding(args: {
       beat,
       recentEndings,
       issues,
+      writingProfileBlock: args.writingProfileBlock,
     }),
     temperature: 0.5,
     maxTokens: LLM_BUDGETS.endingRepair,
@@ -914,8 +950,12 @@ async function repairChapterEnding(args: {
  */
 async function produceChapter(
   userId: string, book: BookRow, volume: VolumeRow, chapterIndex: number, chapterTask: string, jobId: string,
+  profile?: WritingProfile | null,
 ): Promise<ChapterDraft> {
   const canon = parseJson<Record<string, unknown>>(book.canon_json, {});
+  const writingProfileBlock = profileBlockFor(profile);
+  const qcOptions = qcOptionsFor(profile);
+  const endingOptions = endingOptionsFor(profile);
   // 书级策略：未配置时全部取默认值，与改造前行为一致
   const policies = normalizeBookPolicies(parseJson(book.policies_json, null));
   const targetWords = chapterTargetWords(book.words_per_chapter);
@@ -939,8 +979,8 @@ async function produceChapter(
     : '无';
 
   const outlineText = `本卷主题：${volume.theme}\n本章任务：${chapterTask || '按主线推进，制造新的阻力'}`;
-  const profile = genreProfileFor(book.genre, book.topic);
-  const promptCanon = projectCanonForPrompt(canon, profile);
+  const genreProfile = genreProfileFor(book.genre, book.topic);
+  const promptCanon = projectCanonForPrompt(canon, genreProfile);
   const beat = chapterBeatFor(volume, chapterIndex);
   const recentEndings = recentEndingsFor(book.id, chapterIndex);
   const recentChapterTexts = recentChapterTextsFor(book.id, chapterIndex);
@@ -953,8 +993,8 @@ async function produceChapter(
     : outlineText;
   const firstChapterOfVolume = chapterIndex === (volume.volume_index - 1) * book.volume_size + 1;
   const volumeHandoff = firstChapterOfVolume ? previousVolumeHandoff(book.id, volume.volume_index) : '';
-  const canonText = canonSlim(promptCanon, profile);
-  const castText = castFor(promptCanon, chapterIndex, policies.cast);
+  const canonText = canonSlim(promptCanon, genreProfile);
+  const castText = castFor(promptCanon, chapterIndex, policies.cast, profile);
   const redlineText = redlineFor(promptCanon);
   // 跨卷长程记忆只注入「当前卷之前」的卷：重生成本卷章节时不能提前看到本卷结局（R7）
   const volumeText = volumeSummariesText(book.id, volume.volume_index);
@@ -980,7 +1020,7 @@ async function produceChapter(
     prevSummaries,
     outlineText: chapterOutlineText,
     redlineText,
-    ledgerText: ledgerFor(promptCanon, profile),
+    ledgerText: ledgerFor(promptCanon, genreProfile),
     platformBlock: platformBlockFor(book.platform),
     // 文风预设：未知/为空时回落到默认块；有覆盖时优先用覆盖文本（历史书行为不变）
     styleBlock: styleBlockFor(book.style_preset),
@@ -988,6 +1028,7 @@ async function produceChapter(
     volumeSummaries: volumeText,
     // 人物当前状态只列差异；没有状态记录时同样不产生该段
     characterStates: statesText,
+    writingProfileBlock,
     targetWords,
   });
 
@@ -1002,7 +1043,7 @@ async function produceChapter(
 
   let text = mainResult.content;
   if (!mainResult.mock) {
-    const endingIssues = inspectEnding(text, beat, recentEndings);
+    const endingIssues = inspectEnding(text, beat, recentEndings, endingOptions);
     let duplicateIssues = inspectDuplicateText(text, recentChapterTexts);
     const repairIssues = [...endingIssues, ...duplicateIssues];
     if (repairIssues.some((issue) => issue.severity === 'hard')) {
@@ -1010,6 +1051,7 @@ async function produceChapter(
       try {
         const repaired = await repairChapterEnding({
           userId, book, chapterIndex, text, jobId, beat, recentEndings, issues: repairIssues,
+          writingProfileBlock,
         });
         if (repaired !== text) {
           logger.info('chapter_ending_repaired', {
@@ -1030,7 +1072,7 @@ async function produceChapter(
       }
     }
   }
-  let qc: QcReport = runQc(text);
+  let qc: QcReport = runQc(text, qcOptions);
   let report: ReviewReport | null = null;
   let rounds = 0;
   let pass = false;
@@ -1051,6 +1093,7 @@ async function produceChapter(
         recentEndings,
         volumeHandoff: volumeHandoff || undefined,
         endingGuidance,
+        writingProfileBlock,
       }),
       mock: () => JSON.stringify(mockReview()),
     });
@@ -1070,6 +1113,7 @@ async function produceChapter(
         recentEndings,
         volumeHandoff: volumeHandoff || undefined,
         endingGuidance,
+        writingProfileBlock,
       }),
       mock: () => composeChapter(chapterIndex, demoCast, book.genre),
     });
@@ -1078,7 +1122,7 @@ async function produceChapter(
     if (rewriteDuplicate.length) {
       throw new Error('重写后仍大段复写最近章节，已阻止落库，请重试');
     }
-    qc = runQc(text);
+    qc = runQc(text, qcOptions);
   }
 
   // 最终正文落库前过审：阻断时抛 ModerationBlockedError，由任务层映射为 moderation_blocked
@@ -1086,7 +1130,7 @@ async function produceChapter(
 
   const summaryResult = await callLlm({
     userId, apiKey: key, temperature: 0.3, maxTokens: LLM_BUDGETS.summary, jobId, chapterIndex,
-    prompt: buildSummaryPrompt(text, promptOverrides()),
+    prompt: buildSummaryPrompt(text, promptOverrides(), writingProfileBlock),
     mock: () => mockSummary(text, chapterIndex, demoCast),
   });
 
@@ -1111,19 +1155,25 @@ async function produceChapter(
 /** 首次生成：写入章节与 v1 版本；命中唯一约束说明已存在，保持既有版本链不变。 */
 async function generateChapter(
   userId: string, book: BookRow, volume: VolumeRow, chapterIndex: number, chapterTask: string, jobId: string,
+  profile?: WritingProfile | null,
 ): Promise<boolean> {
-  const draft = await produceChapter(userId, book, volume, chapterIndex, chapterTask, jobId);
+  const draft = await produceChapter(userId, book, volume, chapterIndex, chapterTask, jobId, profile);
   const aiModel = draft.mock ? 'demo' : draft.model;
+  const tracking = profileTracking(profile);
   exec(
     `INSERT INTO chapters (id, book_id, volume_index, chapter_index, title, content, word_count, summary, status,
       qc_json, review_json, metrics_json, rounds, human_edited, ai_generated, ai_label_version, ai_model,
-      prompt_hash, prompt_versions_json, memory_json, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1, ?, ?, ?, ?, ?, ?, ?)
+      prompt_hash, prompt_versions_json, memory_json,
+      writing_profile_json, writing_profile_hash, genre_profile_version, style_profile_version,
+      pacing_profile_version, assembler_version, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (book_id, chapter_index) DO NOTHING`,
     uid(), book.id, volume.volume_index, chapterIndex,
     draft.title, draft.text, draft.qc.wordCount, draft.summary, draft.status,
     JSON.stringify(draft.qc), JSON.stringify(draft.review ?? {}), JSON.stringify(draft.metrics),
-    draft.rounds, AI_LABEL_VERSION, aiModel, draft.promptHash, draft.promptVersions, draft.memoryTrace, now(), now(),
+    draft.rounds, AI_LABEL_VERSION, aiModel, draft.promptHash, draft.promptVersions, draft.memoryTrace,
+    tracking.json, tracking.hash, tracking.genreVersion, tracking.styleVersion,
+    tracking.pacingVersion, tracking.assemblerVersion, now(), now(),
   );
 
   const saved = one<{ id: string }>('SELECT id FROM chapters WHERE book_id = ? AND chapter_index = ?', book.id, chapterIndex);
@@ -1147,24 +1197,30 @@ async function generateChapter(
  */
 export async function regenerateChapter(
   userId: string, book: BookRow, volume: VolumeRow, chapterIndex: number, chapterTask: string, jobId: string,
+  profile?: WritingProfile | null,
 ): Promise<void> {
   const existing = one<{ id: string }>(
     'SELECT id FROM chapters WHERE book_id = ? AND chapter_index = ?', book.id, chapterIndex,
   );
   if (!existing) throw new Error('章节不存在，无法重新生成');
 
-  const draft = await produceChapter(userId, book, volume, chapterIndex, chapterTask, jobId);
+  const draft = await produceChapter(userId, book, volume, chapterIndex, chapterTask, jobId, profile);
   const aiModel = draft.mock ? 'demo' : draft.model;
+  const tracking = profileTracking(profile);
   exec(
     `UPDATE chapters SET title = ?, content = ?, word_count = ?, summary = ?, status = ?,
       qc_json = ?, review_json = ?, metrics_json = ?, rounds = ?, human_edited = 0,
       ai_generated = 1, ai_label_version = ?, ai_model = ?,
       prompt_hash = ?, prompt_versions_json = ?, memory_json = ?,
+      writing_profile_json = ?, writing_profile_hash = ?, genre_profile_version = ?,
+      style_profile_version = ?, pacing_profile_version = ?, assembler_version = ?,
       summary_stale = 0, updated_at = ?
      WHERE id = ?`,
     draft.title, draft.text, draft.qc.wordCount, draft.summary, draft.status,
     JSON.stringify(draft.qc), JSON.stringify(draft.review ?? {}), JSON.stringify(draft.metrics),
-    draft.rounds, AI_LABEL_VERSION, aiModel, draft.promptHash, draft.promptVersions, draft.memoryTrace, now(), existing.id,
+    draft.rounds, AI_LABEL_VERSION, aiModel, draft.promptHash, draft.promptVersions, draft.memoryTrace,
+    tracking.json, tracking.hash, tracking.genreVersion, tracking.styleVersion,
+    tracking.pacingVersion, tracking.assemblerVersion, now(), existing.id,
   );
   markChapterAi(jobId, chapterIndex, aiModel);
 

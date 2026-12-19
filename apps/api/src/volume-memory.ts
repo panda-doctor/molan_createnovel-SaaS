@@ -18,6 +18,7 @@ import { apiKeyFor } from './api-key';
 import { config } from './config';
 import { LLM_BUDGETS } from './llm-budgets';
 import { exec, logEvent, many, now, one, transaction, uid } from './db';
+import { profileBlockFor, profileFromRow } from './writing-profile';
 import { callLlm, extractJson } from './llm';
 import { logger } from './logger';
 import { mockVolumeSummary } from './mock';
@@ -204,14 +205,20 @@ export async function compressVolume(
 
   const joined = chapters.map((row) => `ch${row.chapter_index}：${row.summary}`).join('\n');
   // 演示模式需要人名来造人物状态；真实模型从摘要里自己读，不依赖这个
-  const canon = one<{ canon_json: string | null }>('SELECT canon_json FROM books WHERE id = ?', bookId);
+  const canon = one<{ canon_json: string | null; writing_profile_json: string | null }>(
+    'SELECT canon_json, writing_profile_json FROM books WHERE id = ?', bookId,
+  );
+  const profile = profileFromRow(canon);
   const heroNames = ((JSON.parse(canon?.canon_json ?? '{}') as { protagonist_team?: Array<{ name?: string }> })
     .protagonist_team ?? []).map((item) => String(item.name ?? '')).filter(Boolean);
   try {
     const result = await callLlm({
       userId,
       apiKey: apiKeyFor(userId),
-      prompt: buildVolumeSummaryPrompt({ bookTitle, volumeIndex, chapterSummaries: joined }),
+      prompt: buildVolumeSummaryPrompt({
+        bookTitle, volumeIndex, chapterSummaries: joined,
+        writingProfileBlock: profileBlockFor(profile),
+      }),
       temperature: 0.3,
       maxTokens: LLM_BUDGETS.memorySummary,
       json: true,

@@ -744,6 +744,77 @@ try {
   /* 列已存在 */
 }
 
+// Writing Profile Engine V1.0：全部为加法迁移；老书保持 NULL = legacy，不自动套用新画像。
+for (const sql of [
+  'ALTER TABLE books ADD COLUMN writing_profile_json TEXT',
+  'ALTER TABLE books ADD COLUMN writing_profile_version TEXT',
+  'ALTER TABLE books ADD COLUMN writing_profile_hash TEXT',
+  'ALTER TABLE books ADD COLUMN writing_profile_source TEXT',
+  'ALTER TABLE chapters ADD COLUMN writing_profile_json TEXT',
+  'ALTER TABLE chapters ADD COLUMN writing_profile_hash TEXT',
+  'ALTER TABLE chapters ADD COLUMN genre_profile_version TEXT',
+  'ALTER TABLE chapters ADD COLUMN style_profile_version TEXT',
+  "ALTER TABLE chapters ADD COLUMN pacing_profile_version TEXT",
+  'ALTER TABLE chapters ADD COLUMN assembler_version TEXT',
+  'ALTER TABLE jobs ADD COLUMN writing_profile_json TEXT',
+  'ALTER TABLE jobs ADD COLUMN writing_profile_hash TEXT',
+]) {
+  try {
+    db.exec(sql);
+  } catch {
+    /* 列已存在 */
+  }
+}
+
+// 商业质量评价 / 投稿反馈 / 画像变更日志（P3 预留，只增不改）
+db.exec(`
+CREATE TABLE IF NOT EXISTS commercial_reviews (
+  id TEXT PRIMARY KEY,
+  book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+  review_type TEXT NOT NULL DEFAULT 'ai',
+  review_scope TEXT NOT NULL DEFAULT 'opening',
+  rubric_version TEXT NOT NULL DEFAULT 'v1',
+  score_json TEXT NOT NULL DEFAULT '{}',
+  issues_json TEXT NOT NULL DEFAULT '[]',
+  model TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_commercial_reviews_book
+  ON commercial_reviews(book_id, created_at);
+
+CREATE TABLE IF NOT EXISTS submission_records (
+  id TEXT PRIMARY KEY,
+  book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+  platform TEXT NOT NULL DEFAULT '',
+  submitted_at TEXT,
+  review_status TEXT NOT NULL DEFAULT 'pending',
+  editor_score REAL,
+  reject_reason TEXT,
+  signed_at TEXT,
+  contract_status TEXT NOT NULL DEFAULT 'none',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_submission_records_book
+  ON submission_records(book_id, created_at);
+
+CREATE TABLE IF NOT EXISTS profile_change_logs (
+  id TEXT PRIMARY KEY,
+  book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+  action TEXT NOT NULL DEFAULT 'update',
+  before_json TEXT,
+  after_json TEXT,
+  actor TEXT NOT NULL DEFAULT '',
+  note TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_profile_change_logs_book
+  ON profile_change_logs(book_id, created_at);
+`);
+
 // 轻量迁移：保留结构不合格的设定卡半成品，供人工补齐人物后走 PATCH /books/:id/canon
 try {
   db.exec('ALTER TABLE books ADD COLUMN canon_draft_json TEXT');

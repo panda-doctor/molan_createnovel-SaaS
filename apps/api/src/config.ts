@@ -20,6 +20,16 @@ export const config = {
   /** canon 默认走异步任务；设为 0 可回退到同步生成 */
   canonAsync: process.env.CANON_ASYNC !== '0',
   /**
+   * Writing Profile Engine 灰度开关：
+   *   off = 所有书回退 legacy（旧 Prompt 逐字不变）；
+   *   new_books = 新书/主动切换的书使用画像（默认）；
+   *   all = 读取所有已存画像（与 new_books 行为接近，保留给后续迁移）。
+   */
+  writingProfileEngine: (() => {
+    const raw = (process.env.WRITING_PROFILE_ENGINE ?? 'new_books').trim().toLowerCase();
+    return raw === 'off' || raw === 'all' ? raw : 'new_books';
+  })() as 'off' | 'new_books' | 'all',
+  /**
    * 同时运行的任务数上限（1-8，默认 2）。
    * 改造前是「入队即执行、无上限」，工作室档 6 本书会同时跑 6 个卷任务，
    * 共用同一把 DeepSeek Key 很容易撞上自己的限流。

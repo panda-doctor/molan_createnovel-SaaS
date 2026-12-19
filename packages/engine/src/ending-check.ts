@@ -52,25 +52,32 @@ function normalizeTail(text: string): string {
   return text.replace(/[\s\p{P}\p{S}]/gu, '').slice(-12);
 }
 
+export interface EndingCheckOptions {
+  allowQuestionEnding?: boolean;
+  allowEllipsisEnding?: boolean;
+  allowNewDeviceHook?: boolean;
+}
+
 export function inspectEnding(
   text: string,
   beat: ChapterBeat | null | undefined,
   recentEndings: string[] = [],
+  options: EndingCheckOptions = {},
 ): EndingIssue[] {
   const issues: EndingIssue[] = [];
   const trimmed = text.trimEnd();
   if (!trimmed) return [{ code: 'question', severity: 'hard', message: '正文为空，无法判断结尾' }];
 
-  // 问句结尾不论有没有钩子都不允许；允许问号后跟引号/括号收尾
-  if (/[?？][”"'』」）)】]*\s*$/.test(trimmed)) {
+  // 问句结尾是否允许由画像决定；默认沿用旧硬门。
+  if (!options.allowQuestionEnding && /[?？][”"'』」）)】]*\s*$/.test(trimmed)) {
     issues.push({ code: 'question', severity: 'hard', message: '结尾是疑问句' });
   }
 
   const hasHook = Boolean(beat?.hook);
-  if (!hasHook && /(…|\.{3,})\s*$/.test(trimmed)) {
+  if (!options.allowEllipsisEnding && !hasHook && /(…|\.{3,})\s*$/.test(trimmed)) {
     issues.push({ code: 'ellipsis', severity: 'hard', message: '无钩子章用省略号吊胃口' });
   }
-  if (!hasHook && NEW_DEVICE.test(trimmed.slice(-120))) {
+  if (!options.allowNewDeviceHook && !hasHook && NEW_DEVICE.test(trimmed.slice(-120))) {
     issues.push({ code: 'new_device', severity: 'hard', message: '无钩子章用短信/电话/新人物硬造悬念' });
   }
 
@@ -89,11 +96,13 @@ export function buildEndingRepairPrompt(args: {
   beat: ChapterBeat | null | undefined;
   recentEndings: string[];
   issues: EndingIssue[];
+  writingProfileBlock?: string;
 }): string {
   const { bookTitle, chapterIndex, selection, beat, recentEndings, issues } = args;
   return [
     `你是签约级网文作者。下面是《${bookTitle}》第${chapterIndex}章正文的最后段落（最多三段）。`,
     '只重写给出的最后段落，让本章自然收住；保留前文全部内容与剧情，不要新增人物、线索或新冲突，不要解释、不要标题、不要 Markdown。',
+    ...(args.writingProfileBlock ? [args.writingProfileBlock] : []),
     beat ? beatPromptBlock(beat) : '【本章结尾】用具体动作、物件或日常决定收住；禁止疑问句和省略号。',
     `【必须修复】${issues.map((issue) => issue.message).join('；')}`,
     recentEndings.length

@@ -10,6 +10,7 @@ import { quotaFor, regenUsed } from '../quotas';
 import { callLlm } from '../llm';
 import { assertContentAllowed, isModerationBlocked } from '../moderation';
 import { asyncHandler } from '../http';
+import { povConstraintFor, profileBlockFor, profileFromRow, qcOptionsFor } from '../writing-profile';
 
 export const chaptersRouter = Router();
 chaptersRouter.use(requireAuth);
@@ -35,6 +36,13 @@ function ownChapter(userId: string, chapterId: string): ChapterRow | undefined {
 function nextVersionNo(chapterId: string): number {
   const row = one<{ maxNo: number }>('SELECT COALESCE(MAX(version_no), 0) AS maxNo FROM chapter_versions WHERE chapter_id = ?', chapterId);
   return (row?.maxNo ?? 0) + 1;
+}
+
+function chapterProfile(chapter: ChapterRow) {
+  const row = one<{ writing_profile_json: string | null }>(
+    'SELECT writing_profile_json FROM books WHERE id = ?', chapter.book_id,
+  );
+  return profileFromRow(row);
 }
 
 function addVersion(chapterId: string, source: string, content: string, note: string): void {
@@ -109,7 +117,8 @@ chaptersRouter.patch('/:id', asyncHandler(async (req, res) => {
     }
     throw error;
   }
-  const qc = runQc(content);
+  const profile = chapterProfile(chapter);
+  const qc = runQc(content, qcOptionsFor(profile));
   const metrics = analyzeProse(content);
   const nextUpdatedAt = now();
   const changes = parsed.data.updatedAt
@@ -342,7 +351,7 @@ chaptersRouter.post('/:id/rollback', (req, res) => {
     res.status(404).json({ error: 'version_not_found' });
     return;
   }
-  const qc = runQc(version.content);
+  const qc = runQc(version.content, qcOptionsFor(chapterProfile(chapter)));
   const nextUpdatedAt = now();
   exec(
     `UPDATE chapters SET content = ?, word_count = ?, qc_json = ?, metrics_json = ?, human_edited = 1,
@@ -388,13 +397,18 @@ chaptersRouter.post('/:id/rewrite', asyncHandler(async (req, res) => {
   const after = chapter.content.slice(position + selection.length, position + selection.length + 400);
   const target = { min: Math.max(60, Math.round(selection.length * 0.8)), max: Math.round(selection.length * 1.2) };
 
+  const profile = chapterProfile(chapter);
+  const profileBlock = profileBlockFor(profile);
+  const chapterRow = one<{ title: string }>('SELECT title FROM books WHERE id = ?', chapter.book_id);
   const result = await callLlm({
     userId: req.user!.id,
     apiKey: apiKeyFor(req.user!.id),
     temperature: 0.7,
     maxTokens: 2048,
     prompt: buildLocalRewritePrompt({
-      bookTitle: '本书', chapterIndex: chapter.chapter_index, before, selection, after, instruction, targetWords: target,
+      bookTitle: chapterRow?.title ?? '本书', chapterIndex: chapter.chapter_index, before, selection, after, instruction, targetWords: target,
+      writingProfileBlock: profileBlock,
+      povConstraint: povConstraintFor(profile),
     }),
     mock: () => selection,
   });

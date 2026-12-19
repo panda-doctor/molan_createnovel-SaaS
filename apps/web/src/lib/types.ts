@@ -386,6 +386,11 @@ export interface BookDetail {
   wordsPerChapter: number;
   /** 文风预设 id（见 lib/stylePresets.ts） */
   stylePreset: string;
+  /** Writing Profile Engine 画像；null 表示旧书 legacy */
+  writingProfile?: WritingProfile | null;
+  writingProfileVersion?: string | null;
+  writingProfileHash?: string | null;
+  writingProfileSource?: string | null;
   /** 书级策略：记忆窗口 / 群像配比 / 审稿尺度（服务端始终返回补齐后的完整对象） */
   policies: BookPolicies;
   canon: Canon | null;
@@ -595,4 +600,75 @@ export interface BookMemory {
   volumeSize: number;
   totals: { chapters: number; stale: number; empty: number };
   chapters: BookMemoryChapter[];
+}
+
+/** Writing Profile Engine 前端镜像类型（与 packages/engine/src/writing-profile.ts 对齐）。 */
+export interface WritingProfile {
+  schemaVersion: number;
+  genre: { primary: string; subgenre: string };
+  worldMechanism: 'realistic' | 'speculative' | 'system';
+  market: {
+    platform: string;
+    targetAudience: string;
+    coreSellingPoints: string[];
+    readerExpectations: string[];
+  };
+  narrative: {
+    pov: string;
+    focalization: string;
+    voice: string;
+    tone: string;
+    pacing: string;
+    dialogueDensity: string;
+    descriptionDensity: string;
+  };
+  storyEngine: {
+    primaryDrive: string;
+    conflictSources: string[];
+    rewardMechanisms: string[];
+    progressionRules: string[];
+  };
+  ending: {
+    preferredTypes: string[];
+    hookIntensity: string;
+    allowNaturalEnding: boolean;
+    allowQuestionEnding: boolean;
+    allowEllipsisEnding: boolean;
+    allowNewDeviceHook: boolean;
+  };
+  profileVersion: string;
+}
+
+export interface WritingProfileSelection {
+  primary: string;
+  subgenre?: string;
+  platform?: string;
+  pov?: string;
+  voice?: string;
+  pacing?: string;
+  storyDrive?: string;
+  hookIntensity?: string;
+  targetAudience?: string;
+  coreSellingPoints?: string[];
+  source?: 'user' | 'recommended';
+}
+
+export interface WritingProfileOptions {
+  schemaVersion: number;
+  profileVersion: string;
+  genres: Array<{
+    id: string;
+    label: string;
+    description: string;
+    defaultVoice: string;
+    defaultPacing: string;
+    defaultDrive: string;
+    defaultHookIntensity: string;
+    worldMechanism: string;
+    subgenres: Array<{ id: string; label: string; description: string }>;
+  }>;
+  povs: Array<{ id: string; label: string; hint: string }>;
+  voices: Array<{ id: string; label: string; hint: string }>;
+  pacings: Array<{ id: string; label: string; hint: string }>;
+  storyDrives: Array<{ id: string; label: string; hint: string }>;
 }

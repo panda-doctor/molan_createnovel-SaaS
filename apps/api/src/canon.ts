@@ -13,6 +13,7 @@ import { assertContentAllowed, isModerationBlocked } from './moderation';
 import { logger } from './logger';
 import { promptOverrides } from './prompt-store';
 import { mockCanon } from './mock';
+import { profileBlockFor, profileFromRow, profileSnapshotForBook } from './writing-profile';
 
 /**
  * 设定卡（canon）异步任务。
@@ -185,11 +186,13 @@ export function enqueueCanon(userId: string, bookId: string): CanonEnqueueResult
   if (active) return { jobId: active.id, reused: true };
 
   const id = uid();
+  const snapshot = profileSnapshotForBook(bookId);
   try {
     exec(
-      `INSERT INTO jobs (id, user_id, book_id, type, volume_index, status, total, completed, failed, stage, message, created_at, updated_at)
-       VALUES (?, ?, ?, 'canon', 0, 'queued', 1, 0, 0, '排队中', '', ?, ?)`,
-      id, userId, bookId, now(), now(),
+      `INSERT INTO jobs (id, user_id, book_id, type, volume_index, status, total, completed, failed, stage, message,
+        writing_profile_json, writing_profile_hash, created_at, updated_at)
+       VALUES (?, ?, ?, 'canon', 0, 'queued', 1, 0, 0, '排队中', '', ?, ?, ?, ?)`,
+      id, userId, bookId, snapshot?.json ?? null, snapshot?.hash ?? null, now(), now(),
     );
   } catch (error) {
     // 并发点击时唯一索引兜底：返回已经入队的那一个任务
@@ -207,10 +210,11 @@ export function enqueueCanon(userId: string, bookId: string): CanonEnqueueResult
 
 /** 执行 canon 任务：阶段推进 → 调模型 → 校验 → 落库；失败保留草稿并写失败码。 */
 export async function runCanonJob(jobId: string): Promise<void> {
-  const job = one<{ id: string; user_id: string; book_id: string }>(
-    'SELECT id, user_id, book_id FROM jobs WHERE id = ?', jobId,
+  const job = one<{ id: string; user_id: string; book_id: string; writing_profile_json: string | null }>(
+    'SELECT id, user_id, book_id, writing_profile_json FROM jobs WHERE id = ?', jobId,
   );
   if (!job) return;
+  const writingProfile = profileFromRow(job);
 
   const book = one<BookRow>('SELECT * FROM books WHERE id = ? AND user_id = ?', job.book_id, job.user_id);
   if (!book) {
@@ -237,6 +241,7 @@ export async function runCanonJob(jobId: string): Promise<void> {
       volumeSize: book.volume_size,
       wordsPerChapter: book.words_per_chapter,
       orientation,
+      writingProfileBlock: profileBlockFor(writingProfile),
       overrides: promptOverrides(),
     });
 
