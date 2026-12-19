@@ -84,6 +84,21 @@ export function genreProfileFor(genre: string | null | undefined, topic?: string
   return profileFor(engineOf(String(topic ?? '')) ?? 'realistic');
 }
 
+/**
+ * Writing Profile 存在时，以画像的 worldMechanism 为准（同一份 GUIDANCE，与 legacy 完全同型）；
+ * 否则沿用按题材文本判定的 genreProfileFor。
+ *
+ * 作用：让"投影 canon / 金手指账本 / canon 骨架 / 章节题材边界"与画像说同一件事，
+ * 不会出现「画像写 speculative、legacy 文本写 realistic」两套判断并存。
+ */
+export function effectiveGenreProfile(
+  genre: string | null | undefined,
+  topic: string | null | undefined,
+  profile: { worldMechanism: StoryEngine } | null | undefined,
+): GenreProfile {
+  return profile ? profileFor(profile.worldMechanism) : genreProfileFor(genre, topic);
+}
+
 /** 该题材是否允许把 power_system 注入章节/账本。 */
 export function hasPowerSystem(profile: GenreProfile): boolean {
   return profile.hasPowerSystem;

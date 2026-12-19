@@ -24,12 +24,15 @@ interface ChapterRow {
   review_note: string | null;
   /** 生成追溯（见 generation.ts 的 promptSnapshot / memoryTrace） */
   prompt_hash: string | null; prompt_versions_json: string | null; memory_json: string | null;
+  /** 生成这一章时的画像快照（c.writing_profile_json） */
   writing_profile_json?: string | null;
+  /** 书当前的画像（b.writing_profile_json 的别名；生成后改过画像时与上面不同） */
+  book_writing_profile_json?: string | null;
 }
 
 function ownChapter(userId: string, chapterId: string): ChapterRow | undefined {
   return one<ChapterRow>(
-    `SELECT c.*, b.writing_profile_json FROM chapters c JOIN books b ON b.id = c.book_id
+    `SELECT c.*, b.writing_profile_json AS book_writing_profile_json FROM chapters c JOIN books b ON b.id = c.book_id
      WHERE c.id = ? AND b.user_id = ?`, chapterId, userId,
   );
 }
@@ -40,10 +43,7 @@ function nextVersionNo(chapterId: string): number {
 }
 
 function chapterProfile(chapter: ChapterRow) {
-  const row = one<{ writing_profile_json: string | null }>(
-    'SELECT writing_profile_json FROM books WHERE id = ?', chapter.book_id,
-  );
-  return profileFromRow(row);
+  return profileFromRow({ writing_profile_json: chapter.book_writing_profile_json ?? null });
 }
 
 function addVersion(chapterId: string, source: string, content: string, note: string): void {

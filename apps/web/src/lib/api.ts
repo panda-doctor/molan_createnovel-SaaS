@@ -140,10 +140,12 @@ export const api = {
     request<{ items: ProfileHistoryItem[] }>(`/books/${id}/profile-history`),
   commercialReviews: (id: string) =>
     request<{ items: CommercialReview[] }>(`/books/${id}/commercial-reviews`),
-  createCommercialReview: (id: string, reviewScope: 'opening' | 'volume' | 'book' = 'opening') =>
+  createCommercialReview: (id: string, reviewScope: 'opening' = 'opening') =>
     request<CommercialReview & { ok?: boolean }>(`/books/${id}/commercial-reviews`, {
       method: 'POST',
       body: JSON.stringify({ reviewScope }),
+      // 后端 callLlm 的 timeoutMs 是 120s，前端用默认 20s 会先超时；给足余量。
+      timeoutMs: 180_000,
     }),
   submissions: (id: string) =>
     request<{ items: SubmissionRecord[] }>(`/books/${id}/submissions`),

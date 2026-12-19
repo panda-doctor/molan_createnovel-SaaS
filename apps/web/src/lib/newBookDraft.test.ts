@@ -94,6 +94,34 @@ describe('newBookDraft', () => {
     expect(DEFAULT_BOOK_FORM.genre).toBe('');
   });
 
+  it('创作画像选择随草稿一起保存并按原样读回', () => {
+    withStorage();
+    saveDraft('user-1', {
+      ...draft,
+      profile: { primary: 'fantasy', subgenre: 'xianxia', pov: 'third_person_limited', source: 'user' },
+    });
+    const loaded = loadDraft('user-1');
+    expect(loaded?.profile).toMatchObject({
+      primary: 'fantasy',
+      subgenre: 'xianxia',
+      pov: 'third_person_limited',
+      source: 'user',
+    });
+  });
+
+  it('损坏或缺失 primary 的画像在读取时丢弃，不影响其余草稿字段', () => {
+    const store = withStorage();
+    store.setItem('molan:new-book:user-1', JSON.stringify({
+      ...draft,
+      version: DRAFT_VERSION,
+      savedAt: Date.now(),
+      profile: { pov: 'first_person' },
+    }));
+    const loaded = loadDraft('user-1');
+    expect(loaded?.profile).toBeUndefined();
+    expect(loaded?.form.title).toBe('草稿书');
+  });
+
   it('clearDraft 后不再恢复', () => {
     withStorage();
     saveDraft('user-1', draft);

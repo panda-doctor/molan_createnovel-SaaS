@@ -171,6 +171,17 @@ describe('Writing Profile Engine 集成', () => {
     const updatedDetail = await call(`/books/${bookId}`);
     expect(updatedDetail.body.writingProfile.genre.primary).toBe('mystery');
     expect(updatedDetail.body.writingProfileHash).not.toBe(detail.body.writingProfileHash);
+
+    // 章节画像快照不被书当前画像覆盖：GET /chapters/:id 必须返回生成时的 romance/first_person
+    const chapterId = one<{ id: string }>(
+      'SELECT id FROM chapters WHERE book_id = ? ORDER BY chapter_index LIMIT 1', bookId,
+    )?.id;
+    expect(chapterId).toBeTruthy();
+    const chapterAfter = await call(`/chapters/${chapterId}`);
+    expect(chapterAfter.status).toBe(200);
+    expect(chapterAfter.body.writingProfile.genre.primary).toBe('romance');
+    expect(chapterAfter.body.writingProfile.narrative.pov).toBe('first_person');
+    expect(chapterAfter.body.qc.allowFirstPerson).toBe(true);
   });
 
   it('旧书不传画像时保持 legacy，不自动套用新默认', async () => {
@@ -197,6 +208,11 @@ describe('Writing Profile Engine 集成', () => {
     expect(detail.body.writingProfile).toBeNull();
     expect(detail.body.writingProfileSource).toBe('legacy');
     expect(detail.body.writingProfileHash).toBeNull();
+    // 老书由服务端给一份"与 resolver 默认一致"的推荐画像，前端用它预填所有维度
+    expect(detail.body.writingProfileRecommendation).toBeTruthy();
+    expect(detail.body.writingProfileRecommendation.genre.primary).toBe('urban');
+    expect(detail.body.writingProfileRecommendation.narrative.voice).toBeTruthy();
+    expect(detail.body.writingProfileRecommendation.ending.hookIntensity).toBeTruthy();
   });
 
   it('画像选项接口返回分类、风格、节奏、视角与故事驱动力', async () => {
@@ -244,6 +260,11 @@ describe('Writing Profile Engine 集成', () => {
     expect(typeof review.body.score).toBe('number');
     const list = await call(`/books/${bookId}/commercial-reviews`);
     expect(list.body.items.length).toBe(1);
+    // reviewScope 只有 opening 是真实现；volume/book 明确拒绝（不再静默只评前 5 章）
+    const badScope = await call(`/books/${bookId}/commercial-reviews`, {
+      method: 'POST', body: JSON.stringify({ reviewScope: 'book' }),
+    });
+    expect(badScope.status).toBe(400);
 
     const submission = await call(`/books/${bookId}/submissions`, {
       method: 'POST',

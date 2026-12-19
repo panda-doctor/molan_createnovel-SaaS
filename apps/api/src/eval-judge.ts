@@ -43,18 +43,32 @@ export function parseBlindJudge(raw: string): BlindJudgeResult | null {
   if (start < 0 || end <= start) return null;
   try {
     const obj = JSON.parse(raw.slice(start, end + 1)) as Record<string, unknown>;
-    const scores = (obj.scores ?? {}) as Record<string, Record<string, unknown>>;
-    const side = (value: Record<string, unknown> | undefined) => ({
-      styleConsistency: clampScore(value?.styleConsistency),
-      genreFit: clampScore(value?.genreFit),
-      naturalness: clampScore(value?.naturalness),
-      engagement: clampScore(value?.engagement),
-    });
-    const winner = obj.winner === 'X' || obj.winner === 'Y' ? obj.winner : 'tie';
+    // 缺字段 / 空对象不再给默认 60 分或默认 tie：直接判无效，调用方不会把它计为一次有效裁判
+    if (obj.winner !== 'X' && obj.winner !== 'Y' && obj.winner !== 'tie') return null;
+    if (typeof obj.confidence !== 'number' || !Number.isFinite(obj.confidence)) return null;
+    if (!obj.scores || typeof obj.scores !== 'object' || Array.isArray(obj.scores)) return null;
+    const rawScores = obj.scores as Record<string, unknown>;
+    const readSide = (key: 'X' | 'Y') => {
+      const side = rawScores[key];
+      if (!side || typeof side !== 'object' || Array.isArray(side)) return null;
+      const record = side as Record<string, unknown>;
+      for (const field of ['styleConsistency', 'genreFit', 'naturalness', 'engagement'] as const) {
+        if (typeof record[field] !== 'number' || !Number.isFinite(record[field] as number)) return null;
+      }
+      return {
+        styleConsistency: clampScore(record.styleConsistency),
+        genreFit: clampScore(record.genreFit),
+        naturalness: clampScore(record.naturalness),
+        engagement: clampScore(record.engagement),
+      };
+    };
+    const x = readSide('X');
+    const y = readSide('Y');
+    if (!x || !y) return null;
     return {
-      winner,
+      winner: obj.winner,
       confidence: clampScore(obj.confidence, 50),
-      scores: { X: side(scores.X), Y: side(scores.Y) },
+      scores: { X: x, Y: y },
       rationale: typeof obj.rationale === 'string' ? obj.rationale.slice(0, 200) : '',
     };
   } catch {

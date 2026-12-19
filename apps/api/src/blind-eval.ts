@@ -205,10 +205,10 @@ export async function runBlindEvaluation(args: {
   };
 
   exec(
-    `INSERT INTO prompt_eval_runs (id, user_id, book_id, segment_key, target, baseline_json, candidate_json,
-      variables_json, metrics_json, samples_json, samples_kept, actor, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, ?, ?)`,
-    uid(), args.userId, testCase.datasetId, testCase.id, `blind-${args.target}`,
+    `INSERT INTO prompt_eval_runs (id, user_id, book_id, segment_key, target, case_id, dataset_id,
+      baseline_json, candidate_json, variables_json, metrics_json, samples_json, samples_kept, actor, created_at)
+     VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, ?, ?)`,
+    uid(), args.userId, testCase.id, `blind-${args.target}`, testCase.id, testCase.datasetId,
     JSON.stringify({ variant: 'legacy', promptHash: baselinePromptHash }),
     JSON.stringify({ variant: 'profile', promptHash: candidatePromptHash, profileHash: sha256(JSON.stringify(testCase.writingProfile)) }),
     JSON.stringify(variables), JSON.stringify(metrics), args.actor ?? '', now(),

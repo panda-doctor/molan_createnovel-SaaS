@@ -5,7 +5,8 @@ import { findPacingProfile } from './profiles/pacing';
 import { findPovProfile } from './profiles/pov';
 import { findNarrativeEngine } from './profiles/narrative-engines';
 import {
-  POV_IDS, STORY_DRIVE_IDS, VOICE_IDS, PACING_IDS, WORLD_MECHANISMS,
+  HOOK_INTENSITIES, POV_IDS, STORY_DRIVE_IDS, VOICE_IDS, PACING_IDS, WORLD_MECHANISMS,
+  WRITING_PROFILE_SCHEMA_VERSION,
   type WritingProfile,
 } from './writing-profile';
 
@@ -49,7 +50,58 @@ export function validateWritingProfile(profile: unknown): ProfileValidationResul
   if (p.storyEngine?.primaryDrive && findNarrativeEngine(p.storyEngine.primaryDrive) == null) {
     issues.push('未知故事引擎配置');
   }
+  // —— 以下为结构完整性检查：漏掉它们时，一个看似"合法"的画像能在 assembler 里崩（如 .join undefined）——
+  if (!p.ending?.hookIntensity || !HOOK_INTENSITIES.includes(p.ending.hookIntensity)) {
+    issues.push('结尾钩子强度非法');
+  }
+  if (p.ending) {
+    for (const key of ['allowNaturalEnding', 'allowQuestionEnding', 'allowEllipsisEnding', 'allowNewDeviceHook'] as const) {
+      if (typeof p.ending[key] !== 'boolean') issues.push(`ending.${key} 必须是布尔值`);
+    }
+    if (Array.isArray(p.ending.preferredTypes) && p.ending.preferredTypes.some((item) => typeof item !== 'string' || !item.trim())) {
+      issues.push('ending.preferredTypes 必须是非空字符串数组');
+    }
+  }
+  if (p.narrative) {
+    for (const key of ['tone', 'focalization', 'dialogueDensity', 'descriptionDensity'] as const) {
+      if (typeof p.narrative[key] !== 'string' || !p.narrative[key]!.trim()) issues.push(`narrative.${key} 必须是非空字符串`);
+    }
+  }
+  if (p.market) {
+    if (typeof p.market.platform !== 'string') issues.push('market.platform 必须是字符串');
+    if (typeof p.market.targetAudience !== 'string') issues.push('market.targetAudience 必须是字符串');
+    if (!Array.isArray(p.market.coreSellingPoints) || p.market.coreSellingPoints.some((item) => typeof item !== 'string')) {
+      issues.push('market.coreSellingPoints 必须是字符串数组');
+    }
+    if (Array.isArray(p.market.readerExpectations) && p.market.readerExpectations.some((item) => typeof item !== 'string')) {
+      issues.push('market.readerExpectations 必须是字符串数组');
+    }
+  }
+  if (p.storyEngine) {
+    for (const key of ['conflictSources', 'rewardMechanisms', 'progressionRules'] as const) {
+      if (!Array.isArray(p.storyEngine[key]) || p.storyEngine[key]!.some((item) => typeof item !== 'string')) {
+        issues.push(`storyEngine.${key} 必须是字符串数组`);
+      }
+    }
+  }
+  if (typeof p.profileVersion !== 'string' || !p.profileVersion.trim()) issues.push('profileVersion 不能为空');
   return { ok: issues.length === 0, issues };
+}
+
+/** 读取数据库/JSON 里的已存画像：结构不完整或非法一律按 legacy（null）处理，避免 assembler 崩。 */
+export function parseStoredWritingProfile(raw: unknown): WritingProfile | null {
+  if (!raw) return null;
+  let value: unknown = raw;
+  if (typeof raw === 'string') {
+    try {
+      value = JSON.parse(raw);
+    } catch {
+      return null;
+    }
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  if ((value as Partial<WritingProfile>).schemaVersion !== WRITING_PROFILE_SCHEMA_VERSION) return null;
+  return validateWritingProfile(value).ok ? (value as WritingProfile) : null;
 }
 
 export function availableWritingProfileOptions() {

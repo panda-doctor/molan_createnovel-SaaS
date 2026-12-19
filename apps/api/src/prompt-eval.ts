@@ -50,7 +50,7 @@ export interface EvalMetrics {
   fieldFillRate: number;
   /** 角色取值落在词表内的比例 */
   roleVocabRate: number;
-  /** 跨样本姓名重复率：N 个样本的全部人名里，重复出现的名字占比（越低越不同质） */
+  /** 跨样本同名率：同一名字在 ≥2 个独立样本里出现 → 占全部不同姓名的比例（越低越不同质） */
   nameRepeatRate: number;
   /** 出现过的不同姓名总数 */
   distinctNames: number;
@@ -146,8 +146,7 @@ export function buildCanonEvalPrompt(
   });
 }
 
-function metricOf(samples: Array<Record<string, unknown>>, latencies: number[]): EvalMetrics {
-  const allNames: string[] = [];
+export function metricOf(samples: Array<Record<string, unknown>>, latencies: number[], attempted = samples.length): EvalMetrics {
   let valid = 0;
   let castTotal = 0;
   let fieldFilled = 0;
@@ -156,6 +155,7 @@ function metricOf(samples: Array<Record<string, unknown>>, latencies: number[]):
   let roleSeen = 0;
   let chars = 0;
   const failures: string[] = [];
+  const sampleNameSets: Array<Set<string>> = [];
 
   const FIELDS = ['personality', 'speech_style', 'deep_motivation', 'appearance_signature', 'growth_arc'];
 
@@ -166,9 +166,10 @@ function metricOf(samples: Array<Record<string, unknown>>, latencies: number[]):
 
     const team = (canon.protagonist_team as Array<Record<string, unknown>> | undefined) ?? [];
     castTotal += team.length;
+    const sampleNames = new Set<string>();
     for (const member of team) {
       const name = String(member.name ?? '').trim();
-      if (name) allNames.push(name);
+      if (name) sampleNames.add(name);
       for (const field of FIELDS) {
         fieldTotal += 1;
         const value = member[field];
@@ -178,21 +179,32 @@ function metricOf(samples: Array<Record<string, unknown>>, latencies: number[]):
       roleSeen += 1;
       if ((CHARACTER_ROLES as readonly string[]).includes(String(member.role ?? '').trim())) roleOk += 1;
     }
+    sampleNameSets.push(sampleNames);
     chars += JSON.stringify(canon).length;
   }
 
-  const unique = new Set(allNames);
-  const samplesCount = Math.max(1, samples.length);
+  // 跨样本同名率：同一个名字在 ≥2 个独立样本里都出现 = 同质化信号。
+  // （旧口径"全部人名里重复出现的占比"会把同一本书内正常的多次出场也算进去。）
+  const allDistinct = new Set<string>();
+  for (const set of sampleNameSets) for (const name of set) allDistinct.add(name);
+  let repeatedAcrossSamples = 0;
+  for (const name of allDistinct) {
+    if (sampleNameSets.filter((set) => set.has(name)).length >= 2) repeatedAcrossSamples += 1;
+  }
+
+  // samples = 请求的样本数；validRate 的分母必须是它。解析失败/空输出的样本不能被踢出分母，
+  // 否则 5 个坏 JSON 也能报 100% 合规。
+  const attemptedCount = Math.max(0, attempted);
+  const parsedCount = samples.length;
   return {
-    samples: samples.length,
-    validRate: valid / samplesCount,
-    avgCastSize: castTotal / samplesCount,
+    samples: attemptedCount,
+    validRate: attemptedCount ? valid / attemptedCount : 0,
+    avgCastSize: parsedCount ? castTotal / parsedCount : 0,
     fieldFillRate: fieldTotal ? fieldFilled / fieldTotal : 0,
     roleVocabRate: roleSeen ? roleOk / roleSeen : 0,
-    // 跨样本重复率：重复出现的名字占比。同一名字在多本书里反复出现 = 同质化信号
-    nameRepeatRate: allNames.length ? 1 - unique.size / allNames.length : 0,
-    distinctNames: unique.size,
-    avgChars: chars / samplesCount,
+    nameRepeatRate: allDistinct.size ? repeatedAcrossSamples / allDistinct.size : 0,
+    distinctNames: allDistinct.size,
+    avgChars: parsedCount ? chars / parsedCount : 0,
     avgLatencyMs: latencies.length ? latencies.reduce((sum, item) => sum + item, 0) / latencies.length : 0,
     failures,
   };
@@ -227,7 +239,7 @@ async function sampleSide(
     if (parsed && typeof parsed === 'object') collected.push(parsed);
   }
 
-  return { metrics: metricOf(collected, latencies), bodies };
+  return { metrics: metricOf(collected, latencies, samples), bodies };
 }
 
 /**
@@ -330,6 +342,35 @@ export function listEvalRuns(bookId: string, limit = 20): EvalRunRow[] {
     `SELECT id, segment_key, baseline_json, candidate_json, metrics_json, samples_kept, actor, created_at
      FROM prompt_eval_runs WHERE book_id = ? ORDER BY created_at DESC LIMIT ?`,
     bookId, limit,
+  );
+}
+
+export interface EvalRunFilter {
+  bookId?: string;
+  caseId?: string;
+  datasetId?: string;
+  target?: string;
+  limit?: number;
+}
+
+/** 按 case / dataset / target 查评测记录（target/blind 评测没有 book_id，旧 listEvalRuns(bookId) 查不到它们）。 */
+export function listEvalRunsBy(filter: EvalRunFilter): Array<EvalRunRow & {
+  book_id: string | null; target: string; case_id: string | null; dataset_id: string | null;
+}> {
+  const where: string[] = [];
+  const params: unknown[] = [];
+  if (filter.bookId) { where.push('book_id = ?'); params.push(filter.bookId); }
+  if (filter.caseId) { where.push('case_id = ?'); params.push(filter.caseId); }
+  if (filter.datasetId) { where.push('dataset_id = ?'); params.push(filter.datasetId); }
+  if (filter.target) { where.push('target = ?'); params.push(filter.target); }
+  const rawLimit = filter.limit ?? 20;
+  const limit = Math.max(1, Math.min(200, Number.isFinite(rawLimit) ? Math.trunc(rawLimit) : 20));
+  const clause = where.length ? `WHERE ${where.join(' AND ')}` : '';
+  return many(
+    `SELECT id, book_id, segment_key, target, case_id, dataset_id, baseline_json, candidate_json, metrics_json,
+            samples_kept, actor, created_at
+       FROM prompt_eval_runs ${clause} ORDER BY created_at DESC LIMIT ?`,
+    ...params, limit,
   );
 }
 
@@ -493,32 +534,9 @@ function textMetrics(testCase: GoldenCase, variant: PromptEvalVariant, samples: 
   };
 }
 
-function jsonMetrics(testCase: GoldenCase, variant: PromptEvalVariant, samples: string[], latencies: number[], failures: string[]): PromptEvalTargetMetrics {
-  let valid = 0;
-  let validStructure = 0;
-  for (const text of samples) {
-    const parsed = extractJson<Record<string, unknown>>(text);
-    if (!parsed || typeof parsed !== 'object') continue;
-    valid += 1;
-    if (Array.isArray(parsed.chapters) || parsed.worldview || parsed.verdict !== undefined) validStructure += 1;
-  }
-  const avgChars = samples.length ? samples.reduce((sum, text) => sum + text.length, 0) / samples.length : 0;
-  return {
-    samples: samples.length,
-    successRate: samples.length ? valid / samples.length : 0,
-    avgChars,
-    avgLatencyMs: latencies.length ? latencies.reduce((sum, value) => sum + value, 0) / latencies.length : 0,
-    metrics: {
-      validJsonRate: samples.length ? valid / samples.length : 0,
-      validStructureRate: samples.length ? validStructure / samples.length : 0,
-    },
-    failures,
-  };
-}
-
 function canonMetrics(testCase: GoldenCase, variant: PromptEvalVariant, samples: string[], latencies: number[], failures: string[]): PromptEvalTargetMetrics {
   const parsed = samples.map((text) => extractJson<Record<string, unknown>>(text)).filter((item): item is Record<string, unknown> => Boolean(item));
-  const base = metricOf(parsed, latencies);
+  const base = metricOf(parsed, latencies, samples.length);
   return {
     samples: samples.length,
     successRate: samples.length ? parsed.length / samples.length : 0,
@@ -536,26 +554,34 @@ function canonMetrics(testCase: GoldenCase, variant: PromptEvalVariant, samples:
   };
 }
 
-function blueprintMetrics(testCase: GoldenCase, variant: PromptEvalVariant, samples: string[], latencies: number[], failures: string[]): PromptEvalTargetMetrics {
+export function blueprintMetrics(testCase: GoldenCase, variant: PromptEvalVariant, samples: string[], latencies: number[], failures: string[]): PromptEvalTargetMetrics {
   let covered = 0;
-  let totalChapters = 0;
+  let entriesTotal = 0;
   let conflicts = 0;
   let hooks = 0;
   let parsedCount = 0;
   const expectedChapters = Math.min(testCase.bookInput.volumeSize, 5);
+  const expectedKeys = Array.from({ length: expectedChapters }, (_, index) => String(index + 1));
   for (const text of samples) {
     const parsed = extractJson<Record<string, unknown>>(text);
     if (!parsed || typeof parsed !== 'object') continue;
     parsedCount += 1;
     const chapters = (parsed.chapters && typeof parsed.chapters === 'object' ? parsed.chapters : {}) as Record<string, Record<string, unknown>>;
-    const entries = Object.keys(chapters)
+    // 只统计"本卷应有的章号"；模型多返回的章不参与（否则 coverage 可 > 100%）
+    const entries = expectedKeys
       .map((key) => chapters[key])
       .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object');
-    covered += entries.filter((item) => typeof item.task === 'string' && Boolean(item.relationship_change)).length;
-    totalChapters += expectedChapters;
-    conflicts += entries.reduce((sum, item) => sum + Number(item.conflict_level ?? 0), 0);
+    const filled = entries.filter((item) => typeof item.task === 'string' && Boolean(item.relationship_change));
+    covered += Math.min(filled.length, expectedChapters);
+    entriesTotal += entries.length;
+    conflicts += entries.reduce((sum, item) => {
+      const level = Number(item.conflict_level ?? 0);
+      return sum + (Number.isFinite(level) ? Math.min(4, Math.max(0, level)) : 0);
+    }, 0);
     hooks += entries.filter((item) => item.hook != null).length;
   }
+  // 分母是"请求的样本数 × 应有章数"：解析失败的样本计 0 覆盖。
+  const totalChapters = samples.length * expectedChapters;
   return {
     samples: samples.length,
     successRate: samples.length ? parsedCount / samples.length : 0,
@@ -564,8 +590,8 @@ function blueprintMetrics(testCase: GoldenCase, variant: PromptEvalVariant, samp
     metrics: {
       validJsonRate: samples.length ? parsedCount / samples.length : 0,
       chapterCoverageRate: totalChapters ? covered / totalChapters : 0,
-      avgConflictLevel: covered ? conflicts / covered : 0,
-      hookRate: covered ? hooks / covered : 0,
+      avgConflictLevel: entriesTotal ? conflicts / entriesTotal : 0,
+      hookRate: entriesTotal ? hooks / entriesTotal : 0,
     },
     failures,
   };
@@ -715,6 +741,7 @@ function buildTargetPrompt(target: PromptEvalTargetId, testCase: GoldenCase, var
         volumeSummaries: testCase.memory.volumeSummaries,
         characterStates: testCase.memory.characterStates,
         writingProfileBlock: block,
+        pov: profile?.narrative.pov,
         targetWords: words,
       });
   }
@@ -807,6 +834,17 @@ export async function runTargetEval(args: {
   const candidate: PromptEvalVariant = args.candidate ?? { id: 'profile', label: 'WritingProfile', profile: testCase.writingProfile };
   const samples = Math.min(MAX_EVAL_SAMPLES, Math.max(1, Math.trunc(args.samples)));
 
+  // promptOverride 只有 canon/blueprint 的构建器真正消费；其他 target 静默忽略会让人以为改了 prompt
+  for (const variant of [baseline, candidate]) {
+    if (variant.promptOverride && args.target !== 'canon' && args.target !== 'blueprint') {
+      throw new Error(`评测目标 ${args.target} 不支持 promptOverride`);
+    }
+  }
+  // 同 prompt 的 A/B 没有意义：防止（例如）style/pacing 的画像覆盖没生效时仍然照跑并产出"无差异"结论
+  if (definition.buildPrompt(testCase, baseline) === definition.buildPrompt(testCase, candidate)) {
+    throw new Error('两侧提示词完全相同，评测无意义（请检查 candidate 的 profile 与目标）');
+  }
+
   const runSide = async (variant: PromptEvalVariant): Promise<{ outputs: string[]; latencies: number[]; failures: string[]; promptHash: string }> => {
     const prompt = definition.buildPrompt(testCase, variant);
     const promptHash = sha256(prompt);
@@ -865,10 +903,10 @@ export async function runTargetEval(args: {
     : undefined;
 
   exec(
-    `INSERT INTO prompt_eval_runs (id, user_id, book_id, segment_key, target, baseline_json, candidate_json,
-      variables_json, metrics_json, samples_json, samples_kept, actor, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    uid(), args.userId, testCase.datasetId, testCase.id, args.target,
+    `INSERT INTO prompt_eval_runs (id, user_id, book_id, segment_key, target, case_id, dataset_id,
+      baseline_json, candidate_json, variables_json, metrics_json, samples_json, samples_kept, actor, created_at)
+     VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    uid(), args.userId, testCase.id, args.target, testCase.id, testCase.datasetId,
     JSON.stringify({ variant: baseline.id, promptHash: baselineSide.promptHash, profileHash: sha256(JSON.stringify(variantProfile(testCase, baseline))) }),
     JSON.stringify({ variant: candidate.id, promptHash: candidateSide.promptHash, profileHash: sha256(JSON.stringify(variantProfile(testCase, candidate))) }),
     JSON.stringify(variables),

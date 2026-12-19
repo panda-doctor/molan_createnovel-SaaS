@@ -6,9 +6,7 @@
  *   - 段落按优先级排序，做空段过滤、去重、字符预算与最终哈希；
  *   - 旧书没有画像时完全不调用本模块，保持原有 Prompt 逐字不变。
  */
-import { createHash } from 'node:crypto';
 import type { WritingProfile } from './writing-profile';
-import { PROMPT_ASSEMBLER_VERSION } from './writing-profile';
 import { findPrimaryGenre } from './profiles/genres';
 import { findSubgenre } from './profiles/subgenres';
 import { findStyleProfile } from './profiles/styles';
@@ -102,7 +100,7 @@ export function assembleWritingProfileSections(profile: WritingProfile): Assembl
     ]),
     section('ending', '结尾策略', 70, [
       `【结尾策略】优先：${profile.ending.preferredTypes.join('、')}；钩子强度：${profile.ending.hookIntensity}`,
-      `- 自然收束：${profile.ending.allowNaturalEnding ? '允许' : '不强制'}；疑问句结尾：${profile.ending.allowQuestionEnding ? '允许' : '禁止'}；省略号结尾：${profile.ending.allowEllipsisEnding ? '允许' : '谨慎/禁止'}；外部设备钩子：${profile.ending.allowNewDeviceHook ? '允许' : '禁止'}`,
+      `- 自然收束：${profile.ending.allowNaturalEnding ? '允许' : '禁止（必须按结尾策略收束）'}；疑问句结尾：${profile.ending.allowQuestionEnding ? '允许' : '禁止'}；省略号结尾：${profile.ending.allowEllipsisEnding ? '允许' : '谨慎/禁止'}；外部设备钩子：${profile.ending.allowNewDeviceHook ? '允许' : '禁止'}`,
       engine ? `- 驱动力结尾提示：${engine.endingHint}` : '',
     ]),
     section('market', '商业定位', 60, [
@@ -150,11 +148,4 @@ export function assembleWritingProfileBlock(
     used += text.length + 2;
   }
   return kept.join('\n\n');
-}
-
-export function promptWithProfileHash(basePrompt: string, profile: WritingProfile | null | undefined): string {
-  const payload = profile
-    ? `${PROMPT_ASSEMBLER_VERSION}\n${basePrompt}\n${assembleWritingProfileBlock(profile)}`
-    : `${PROMPT_ASSEMBLER_VERSION}\n${basePrompt}`;
-  return createHash('sha256').update(payload, 'utf8').digest('hex');
 }

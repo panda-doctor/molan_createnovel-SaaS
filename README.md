@@ -129,6 +129,19 @@ novel-saas/
 
 ---
 
+## Writing Profile Engine（创作画像）
+
+建书时可选择一份**结构化创作画像**（六维：题材、叙事、故事引擎、结尾、市场、世界观机制），
+随后注入 canon / 卷蓝图 / 章节 / 审稿 / 重写 / 摘要；任务与章节各留一份画像快照用于追溯。
+
+- 10 个一级题材 · 21 个二级细分 · 8 种文风 · 6 种节奏 · 4 种视角 · 7 种故事驱动力 · 3 档钩子强度；
+- 开关 `WRITING_PROFILE_ENGINE=off | new_books（默认） | all`：`off` 时全部回退旧提示词；
+- 旧书（`writing_profile_json IS NULL`）保持 legacy，提示词**逐字不变**；
+- 新接口：`GET /api/profiles/options`、`PATCH /api/books/:id/profile`、`GET /api/books/:id/profile-history`、
+  `GET/POST /api/books/:id/commercial-reviews`（仅 opening：前 5 章）、`GET/POST /api/books/:id/submissions`；
+- 新表：`commercial_reviews`、`submission_records`、`profile_change_logs`（+12 个可空列）；
+- 评测 CLI（默认 dry-run）：`npm run eval:target`、`npm run eval:blind`、`npm run eval:report`。
+
 ## 验收对照
 
 - 新用户 30 分钟内完成：注册 → 绑定 Key → 建书 → 生成一卷 → 编辑 → 导出。

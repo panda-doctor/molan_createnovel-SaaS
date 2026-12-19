@@ -5,7 +5,6 @@ import { findStyleProfile } from './profiles/styles';
 import { findPacingProfile } from './profiles/pacing';
 import { findPovProfile } from './profiles/pov';
 import { findNarrativeEngine } from './profiles/narrative-engines';
-import { composeWritingProfile, type WritingProfilePatch } from './profile-composer';
 import { validateWritingProfile } from './profile-validator';
 import {
   normalizeProfileSelection, PROFILE_RESOLVER_VERSION, WRITING_PROFILE_SCHEMA_VERSION, WRITING_PROFILE_VERSION,
@@ -23,15 +22,21 @@ export interface ResolveWritingProfileInput {
 
 export const RESOLVER_VERSION = PROFILE_RESOLVER_VERSION;
 
-function mapLegacyGenre(genre: string | null | undefined): string {
+/**
+ * 旧题材文本（books.genre）→ 一级题材 id。
+ * 前端 `guessPrimaryGenre` 直接调用本函数（唯一事实源），不要另写一份正则。
+ * 顺序敏感：更具体的词先判（系统→科幻→幻想→悬疑→古言→历史→言情→游戏→现实）。
+ */
+export function mapLegacyGenre(genre: string | null | undefined): string {
   const text = String(genre ?? '').trim();
   if (!text) return 'urban';
   if (/系统流|签到|任务面板|金手指/.test(text)) return 'system';
-  if (/玄幻|奇幻|仙侠|修真|修仙|武侠|异能|魔法|末世|星际|科幻/.test(text)) return 'fantasy';
-  if (/悬疑|推理|刑侦|探案|惊悚|诡秘/.test(text)) return 'mystery';
-  if (/古代|古言|宫斗|宅斗|权谋/.test(text)) return 'ancient_romance';
-  if (/言情|甜宠|暗恋|追妻|虐恋|婚恋/.test(text)) return 'romance';
-  if (/历史|军事|战争/.test(text)) return 'historical';
+  if (/科幻|星际|末世|赛博|机甲/.test(text)) return 'sci_fi';
+  if (/玄幻|奇幻|仙侠|修真|修仙|武侠|异能|魔法|无限流|副本/.test(text)) return 'fantasy';
+  if (/悬疑|推理|刑侦|探案|惊悚|诡秘|克苏鲁/.test(text)) return 'mystery';
+  if (/古代|古言|宫斗|宅斗/.test(text)) return 'ancient_romance';
+  if (/历史|军事|战争|权谋/.test(text)) return 'historical';
+  if (/言情|女频|甜宠|暗恋|追妻|虐恋|婚恋/.test(text)) return 'romance';
   if (/游戏|电竞|竞技/.test(text)) return 'game';
   if (/现实|家庭|生活|成长/.test(text)) return 'real_life';
   return 'urban';
@@ -39,19 +44,14 @@ function mapLegacyGenre(genre: string | null | undefined): string {
 
 function worldMechanismFor(primaryId: string, legacyGenre: string | null | undefined, topic: string | null | undefined): WorldMechanism {
   const genreDef = findPrimaryGenre(primaryId);
-  if (genreDef?.worldMechanism === 'system') return 'system';
+  const defMechanism = genreDef?.worldMechanism ?? 'realistic';
   const signal = genreProfileFor(legacyGenre ?? primaryId, topic ?? '').engine;
-  if (signal === 'system') return 'system';
-  if (genreDef) return genreDef.worldMechanism;
-  return signal;
-}
-
-function fallbackChar(primaryId: string, legacyGenre: string | null | undefined): string {
-  if (primaryId === 'ancient_romance' || primaryId === 'fantasy') return '古风';
-  if (legacyGenre && /女频|言情|甜宠|古言/.test(legacyGenre)) return '女频';
-  if (primaryId === 'mystery') return '悬疑';
-  if (primaryId === 'fantasy' || primaryId === 'system') return '升级';
-  return '都市';
+  // 取"更宽"的并集：任一为 system 则 system；任一为 speculative 则 speculative。
+  // 原来一级题材默认值（game/mystery 等=realistic）会压过 legacy 文本的 speculative 信号
+  // （游戏·竞技 / 克苏鲁·诡秘 / 无限流·副本），造成画像与 genreProfileFor 互相矛盾。
+  if (defMechanism === 'system' || signal === 'system') return 'system';
+  if (defMechanism === 'speculative' || signal === 'speculative') return 'speculative';
+  return 'realistic';
 }
 
 /**
@@ -142,24 +142,57 @@ export function recommendWritingProfile(input: { genre?: string | null; topic?: 
   return resolveWritingProfile({ ...input, selection: { primary, platform: input.platform ?? undefined, source: 'recommended' } });
 }
 
-/** 合并已有画像与选择项，用于 `PATCH /books/:id/profile`。 */
-export function updateWritingProfile(base: WritingProfile, selection: WritingProfileSelection): WritingProfile {
-  const patch: WritingProfilePatch = {
+export interface UpdateWritingProfileContext {
+  /** 书的原始题材文本（legacy），用于 worldMechanism 的题材信号判定 */
+  genre?: string | null;
+  topic?: string | null;
+}
+
+/**
+ * 更新已有画像，用于 `PATCH /books/:id/profile`。
+ *
+ * 关键：**不是**在旧画像上浅合并。用户改了 primary/subgenre 后，worldMechanism、tone、
+ * 书名后的结尾策略、冲突来源、读者期待等都是「按题材派生」的字段，必须重新解析，
+ * 否则会出现「题材=玄幻·仙侠 / 世界观机制=realistic / 语气=现代都市」的自相矛盾。
+ *
+ * 合并规则：
+ *   - 本次显式给出的选择（primary/subgenre/pov/voice/pacing/storyDrive/hookIntensity/platform）优先；
+ *   - 没给出的选择项沿用当前画像的值（用户没改就不该被重置）；
+ *   - targetAudience / coreSellingPoints 这类来自题材默认值的字段：primary 未变才沿用，
+ *     primary 变了就交给 resolver 按新题材重算；
+ *   - 其余派生字段一律由 resolver 重算。
+ */
+export function updateWritingProfile(
+  base: WritingProfile,
+  selection: WritingProfileSelection,
+  context: UpdateWritingProfileContext = {},
+): WritingProfile {
+  const primaryChanged = selection.primary !== base.genre.primary;
+  const merged: WritingProfileSelection = {
     primary: selection.primary,
-    subgenre: selection.subgenre,
-    platform: selection.platform,
-    pov: selection.pov,
-    voice: selection.voice,
-    pacing: selection.pacing,
-    storyDrive: selection.storyDrive,
-    hookIntensity: selection.hookIntensity,
-    targetAudience: selection.targetAudience,
-    coreSellingPoints: selection.coreSellingPoints,
+    subgenre: selection.subgenre ?? base.genre.subgenre,
+    platform: selection.platform ?? base.market.platform,
+    pov: selection.pov ?? base.narrative.pov,
+    voice: selection.voice ?? base.narrative.voice,
+    pacing: selection.pacing ?? base.narrative.pacing,
+    storyDrive: selection.storyDrive ?? base.storyEngine.primaryDrive,
+    hookIntensity: selection.hookIntensity ?? base.ending.hookIntensity,
+    ...(selection.targetAudience !== undefined
+      ? { targetAudience: selection.targetAudience }
+      : primaryChanged ? {} : { targetAudience: base.market.targetAudience }),
+    ...(selection.coreSellingPoints !== undefined
+      ? { coreSellingPoints: selection.coreSellingPoints }
+      : primaryChanged ? {} : { coreSellingPoints: base.market.coreSellingPoints }),
+    ...(selection.source ? { source: selection.source } : {}),
   };
-  const composed = composeWritingProfile(base, patch);
-  const check = validateWritingProfile(composed);
+  const profile = resolveWritingProfile({
+    genre: context.genre ?? base.genre.primary,
+    topic: context.topic ?? null,
+    selection: merged,
+  });
+  const check = validateWritingProfile(profile);
   if (!check.ok) throw new Error(`创作画像不合法：${check.issues.join('；')}`);
-  return composed;
+  return profile;
 }
 
 /** 便捷入口：仅接收未知 JSON，归一化后解析；无效选择返回 null。 */

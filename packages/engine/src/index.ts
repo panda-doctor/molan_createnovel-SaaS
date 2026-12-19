@@ -11,7 +11,6 @@ export * from './orientation';
 export * from './style';
 export * from './writing-profile';
 export * from './profile-validator';
-export * from './profile-composer';
 export * from './profile-resolver';
 export * from './prompt-assembler';
 export * from './review-tone';

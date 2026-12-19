@@ -59,6 +59,14 @@ const TARGETS: BlindEvalTarget[] = ['chapter', 'style', 'pacing'];
 
 async function main(): Promise<number> {
   const args = parseArgs(process.argv.slice(2));
+  if (!Number.isFinite(args.pairs)) {
+    line('错误：--pairs 必须是数字（8-12）');
+    return 1;
+  }
+  if (args.seed !== undefined && !Number.isFinite(args.seed)) {
+    line('错误：--seed 必须是数字');
+    return 1;
+  }
   const summary = goldenDatasetSummary();
   line(`数据库：${config.dbPath}`);
   line(`黄金测试集：${summary.version}，${summary.datasets.length} 个题材 / ${summary.totalCases} 个案例`);
@@ -75,7 +83,7 @@ async function main(): Promise<number> {
   const pairs = Math.min(MAX_BLIND_PAIRS, Math.max(1, Math.trunc(args.pairs)));
   const hasKey = Boolean(args.user && apiKeyFor(args.user));
   line(`案例：${testCase.id}｜题材：${testCase.genreLabel}｜目标：${args.target}`);
-  line(`配对：${pairs} 对（每对 legacy + WritingProfile 各生成 1 次，共 ${pairs * 2} 次调用）`);
+  line(`配对：${pairs} 对（每对 legacy + WritingProfile 各生成 1 次，共 ${pairs * 2 + (args.judge ? pairs : 0)} 次调用${args.judge ? `，其中 AI 裁判 ${pairs} 次` : ''}）`);
   line(`模式：${hasKey ? '真实模型' : args.allowMock ? 'mock 冒烟（结果不能作为效果结论）' : '未绑定 Key，拒绝执行'}`);
   line(`匿名输出目录：${resolve(args.outDir)}`);
   if (pairs < MIN_BLIND_PAIRS) line(`⚠ 配对数 ${pairs} < ${MIN_BLIND_PAIRS}：仅适合冒烟`);

@@ -63,4 +63,16 @@ describe('Genre Review 结构化评分', () => {
     const legacy = parseReview('{"verdict":"rewrite","issues":[]}');
     expect(legacy?.genreReview).toBeUndefined();
   });
+
+  it('传入 rubric 时用代码权重覆盖模型回传的 weight', () => {
+    const profile = resolveWritingProfile({
+      genre: '现代言情', topic: '甜宠', selection: { primary: 'romance', subgenre: 'sweet_romance' },
+    });
+    const rubric = genreReviewRubricFor(profile);
+    const parsed = parseGenreReview({
+      genreMatchScore: 80, styleConsistencyScore: 80, narrativeScore: 80, readerEngagementScore: 80,
+      dimensions: [{ key: 'genre_fit', score: 5, weight: 1, reason: 'x' }], genreIssues: [],
+    }, rubric);
+    expect(parsed?.dimensions[0].weight).toBe(rubric.dimensions.find((item) => item.key === 'genre_fit')?.weight);
+  });
 });

@@ -1,34 +1,46 @@
 import { CHARACTER_ROLES } from './cast';
 import { beatPromptBlock } from './beat';
 import { DEFAULT_STYLE_BLOCK, PLATFORM_BLOCKS } from './constants';
-import { genreProfileFor } from './genre-profile';
+import { genreProfileFor, type GenreProfile } from './genre-profile';
 import {
   DEFAULT_BLUEPRINT_REQUIREMENTS, DEFAULT_SUMMARY_SPEC,
   canonRequirementsFor, canonSkeletonFor, renderSegment, type PromptOverrides,
 } from './segments';
 import type { ChapterPromptInput } from './types';
 
+/** 画像 POV → 提示词头部的人称文案（与 profiles/pov.ts 的 label 对齐） */
+const POV_VIEW_LABEL: Record<string, string> = {
+  first_person: '第一人称',
+  third_person_limited: '第三人称限制视角',
+  third_person_omniscient: '第三人称全知视角',
+  multiple_pov: '多人物视角',
+};
+
 /** 单章正文提示词。等价于 novel-volume-prod.js:394-403，但书名/账本/平台块全部参数化。 */
 export function buildChapterPrompt(input: ChapterPromptInput): string {
   const platform = input.platformBlock ?? PLATFORM_BLOCKS.generic;
-  const style = input.styleBlock ?? DEFAULT_STYLE_BLOCK;
+  // 有创作画像时，语言风格/节奏/视角已由画像块承载，旧「文风预设」块不再注入：
+  // 避免同一章收到两份文风指令，也消除「引号外禁止我」与第一人称画像的冲突。
+  // 硬质量门（字数/AI 套话/禁意象/引号外我）仍由 qc.ts 在生成后精确扫描，不受影响。
+  const style = input.writingProfileBlock ? '' : (input.styleBlock ?? DEFAULT_STYLE_BLOCK);
   const ledger = input.ledgerText
     ? `\n【金手指账本（严格一致，不得虚构结算）】${input.ledgerText}`
     : '';
   // genre 只有调用方显式传入时才加边界；不传时输出与旧版逐字一致（snapshot 兼容）
-  const profile = input.genre ? genreProfileFor(input.genre, input.topic) : null;
+  const profile = input.genreProfile ?? (input.genre ? genreProfileFor(input.genre, input.topic) : null);
   const beatBlock = input.beat ? beatPromptBlock(input.beat) : '';
   const recentBlock = input.recentEndings?.length
     ? `【最近章节结尾（不得复用相同句式/意象/收束方式；禁止连续复写 40 字以上原文，禁止整段复制收尾场景）】\n${input.recentEndings.map((item, index) => `最近${index + 1}章尾：${item}`).join('\n')}`
     : '';
   return [
-    `你是签约级网文作者，正在写《${input.bookTitle}》第${input.chapterIndex}章正文（第三人称有限视角，只输出正文，不要标题/编号/解释）。`,
+    `你是签约级网文作者，正在写《${input.bookTitle}》第${input.chapterIndex}章正文（${input.pov ? POV_VIEW_LABEL[input.pov] : '第三人称有限视角'}，只输出正文，不要标题/编号/解释）。`,
     input.chapterIndex <= 3
       ? '【黄金三章·硬性】前 100 字必须出现冲突、异常或强动作；禁止环境铺陈开场；本章必须让读者明确主角想要什么、阻力是什么。'
       : '',
     style,
     platform,
-    profile ? `【题材边界】${profile.chapterGuidance}` : '',
+    // 有画像时题材边界已由画像块（题材策略/世界机制/冲突来源）承载，不再重复注入旧题材边界
+    profile && !input.writingProfileBlock ? `【题材边界】${profile.chapterGuidance}` : '',
     input.writingProfileBlock ?? '',
     `【全书设定（精简，必须遵守）】${input.canonText}`,
     `【本章出场人物·完整档案（性格/说话方式/关系/背景必须严格贴合，不得写成类型模板）】${input.castText}`,
@@ -107,9 +119,11 @@ export function buildCanonPrompt(args: {
   overrides?: PromptOverrides;
   /** Writing Profile Engine 组装出的创作画像块；旧路径不传时提示词逐字不变 */
   writingProfileBlock?: string;
+  /** 已按 Writing Profile 计算过的题材画像；不传时按 genre/topic 走 legacy 判定 */
+  genreProfile?: GenreProfile;
 }): string {
   const { topic, genre, platform, coreSetting, totalChapters, volumeSize, wordsPerChapter, cast, orientation } = args;
-  const profile = genreProfileFor(genre, topic);
+  const profile = args.genreProfile ?? genreProfileFor(genre, topic);
   // 段文本可被覆盖；占位符由代码渲染，保证动态值不会因覆盖而丢失
   const skeleton = renderSegment(args.overrides?.canonSkeleton ?? canonSkeletonFor(profile));
   const requirements = renderSegment(args.overrides?.canonRequirements ?? canonRequirementsFor(profile), {

@@ -69,6 +69,12 @@ export function CommercialReviewPanel({ bookId }: { bookId: string }) {
 
   const addSubmission = async (): Promise<void> => {
     if (!platform.trim()) { setError('请填写投稿平台'); return; }
+    const scoreText = editorScore.trim();
+    const score = scoreText ? Number(scoreText) : undefined;
+    if (score !== undefined && (!Number.isFinite(score) || score < 0 || score > 100)) {
+      setError('编辑评分需为 0–100 的数字');
+      return;
+    }
     setSavingSubmission(true);
     setError('');
     try {
@@ -76,7 +82,7 @@ export function CommercialReviewPanel({ bookId }: { bookId: string }) {
         platform: platform.trim(),
         reviewStatus,
         contractStatus,
-        ...(editorScore.trim() ? { editorScore: Number(editorScore) } : {}),
+        ...(score !== undefined ? { editorScore: score } : {}),
         ...(rejectReason.trim() ? { rejectReason: rejectReason.trim() } : {}),
       });
       setPlatform('');

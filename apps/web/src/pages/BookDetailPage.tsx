@@ -487,7 +487,9 @@ export default function BookDetailPage() {
             <div className="mt-2 flex flex-wrap items-center gap-2 text-[12px] text-ink-faint">
               <span className="chip border-ink/10 bg-white/70">{book.genre}</span>
               <span className="chip border-ink/10 bg-white/70">{PLATFORM_LABEL[book.platform]}</span>
-              <span className="chip border-ink/10 bg-white/70">文风 · {stylePresetLabel(book.stylePreset)}</span>
+              {book.writingProfile ? null : (
+                <span className="chip border-ink/10 bg-white/70">文风 · {stylePresetLabel(book.stylePreset)}</span>
+              )}
               <span className="chip border-teal-600/25 bg-teal-600/[0.06] text-teal-700">AI 辅助生成</span>
               <span>{book.totalChapters} 章计划 · {totalVolumes} 卷 · 每章约 {book.wordsPerChapter} 字</span>
               <span>· {timeAgo(book.updatedAt)}更新</span>

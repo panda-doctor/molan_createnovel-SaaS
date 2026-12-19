@@ -1,4 +1,4 @@
-{
+﻿{
   "name": "novel-saas",
   "private": true,
   "type": "module",
@@ -35,6 +35,7 @@
     "prompt:eval": "tsx scripts/prompt-eval.ts",
     "eval:target": "tsx scripts/eval-target.ts",
     "eval:blind": "tsx scripts/blind-eval.ts",
+    "eval:report": "tsx scripts/eval-report.ts",
     "seed": "npm run seed -w @novel/api",
     "seed:admin": "npm run seed:admin -w @novel/api",
     "memory:backfill": "tsx scripts/backfill-volume-memory.ts",

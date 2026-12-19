@@ -109,15 +109,16 @@ function parseIssues(raw: unknown): GenreReviewIssueResult[] {
   })).filter((item) => item.description);
 }
 
-/** 解析模型输出中的 genre_review；字段缺失/格式错误返回 null，不影响旧审稿报告。 */
-export function parseGenreReview(raw: unknown): GenreReviewResult | null {
+/** 解析模型输出中的 genre_review；字段缺失/格式错误返回 null，不影响旧审稿报告。
+ *  传入 rubric 时用**代码里的权重**覆盖模型回传的 weight（模型不该决定自己的评分权重）。 */
+export function parseGenreReview(raw: unknown, rubric?: GenreReviewRubric): GenreReviewResult | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const record = raw as Record<string, unknown>;
   const hasKnown = ['genreMatchScore', 'styleConsistencyScore', 'narrativeScore', 'readerEngagementScore', 'dimensions', 'genreIssues']
     .some((key) => key in record);
   if (!hasKnown) return null;
   const dimensions = parseDimensions(record.dimensions);
-  return {
+  const result: GenreReviewResult = {
     genreMatchScore: clamp(record.genreMatchScore, 0, 100, 0),
     styleConsistencyScore: clamp(record.styleConsistencyScore, 0, 100, 0),
     narrativeScore: clamp(record.narrativeScore, 0, 100, 0),
@@ -125,6 +126,9 @@ export function parseGenreReview(raw: unknown): GenreReviewResult | null {
     dimensions,
     genreIssues: parseIssues(record.genreIssues),
   };
+  if (!rubric) return result;
+  const weights = new Map(rubric.dimensions.map((item) => [item.key, item.weight]));
+  return { ...result, dimensions: dimensions.map((item) => ({ ...item, weight: weights.get(item.key) ?? 0 })) };
 }
 
 /** 加权总分（0–100），供 UI/评测展示；不参与自动判定。 */

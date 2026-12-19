@@ -83,7 +83,8 @@ export function ReviewPanel({
     }
   };
 
-  const firstPerson = chapter.writingProfile?.narrative?.pov === 'first_person';
+  // 以本章 QC 报告记录的规则为准（生成时可能用第一人称画像；后来改画像再编辑时 QC 用书当前画像）
+  const firstPerson = chapter.qc?.allowFirstPerson === true;
   const checks = useMemo(() => [
     { label: '字数', value: `${qc?.wordCount ?? chapter.wordCount}`, pass: (qc?.wordCount ?? 0) >= 1800 && (qc?.wordCount ?? 0) <= 2800, rule: '1800–2800' },
     { label: 'AI 套话', value: String(qc?.aiCount ?? 0), pass: (qc?.aiCount ?? 0) <= 3, rule: '≤ 3' },

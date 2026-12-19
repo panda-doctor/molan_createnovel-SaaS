@@ -9,6 +9,8 @@ coverage/
 apps/web/.vite/
 shots/
 *.out.log
+# 盲评产物：含全文盲表与 reveal key，绝不能进版本库
+eval-results/
 
 # 升级前锁文件备份：仅本地回滚用，不入库
 package-lock.before-upgrade.json

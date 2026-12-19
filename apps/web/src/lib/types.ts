@@ -388,6 +388,8 @@ export interface BookDetail {
   stylePreset: string;
   /** Writing Profile Engine 画像；null 表示旧书 legacy */
   writingProfile?: WritingProfile | null;
+  /** 无画像的老书由服务端给出的推荐画像（与 resolver 默认一致），用于编辑弹窗预填 */
+  writingProfileRecommendation?: WritingProfile | null;
   writingProfileVersion?: string | null;
   writingProfileHash?: string | null;
   writingProfileSource?: string | null;
@@ -441,6 +443,8 @@ export interface QcReport {
   aiCount: number;
   imageCount: number;
   outsideQuoteCount: number;
+  /** 本次 QC 是否按第一人称画像放宽了「引号外我」硬门 */
+  allowFirstPerson?: boolean;
 }
 
 export interface ReviewIssue {

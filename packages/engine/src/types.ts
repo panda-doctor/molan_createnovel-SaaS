@@ -1,5 +1,7 @@
 /** 生成与审稿链路共享的类型定义。字段语义对齐旧流水线 novel-volume-prod.js:612-617。 */
 import type { ChapterBeat } from './beat';
+import type { PovId } from './profiles/types';
+import type { GenreProfile } from './genre-profile';
 
 export type Severity = 'P0' | 'P1' | 'P2';
 
@@ -60,6 +62,8 @@ export interface QcReport {
   aiCount: number;
   imageCount: number;
   outsideQuoteCount: number;
+  /** 本次 QC 是否按第一人称画像放宽了「引号外我」硬门（报告即所用量表的记录） */
+  allowFirstPerson?: boolean;
 }
 
 /** 单章生成所需的全部上下文，对应旧流水线 组装-材料 节点（:384-408）。 */
@@ -70,6 +74,10 @@ export interface ChapterPromptInput {
   /** 题材/主题：用于注入题材边界（现实向不出现系统/金手指） */
   genre?: string;
   topic?: string;
+  /** 已按 Writing Profile 计算过的题材画像；不传时按 genre/topic 走 legacy 判定 */
+  genreProfile?: GenreProfile;
+  /** 叙事视角（来自写作画像）。不传时提示词沿用旧文案「第三人称有限视角」，保证 legacy 逐字不变 */
+  pov?: PovId;
   /** 卷蓝图里本章的任务分工 */
   chapterTask?: string;
   volumeTheme?: string;

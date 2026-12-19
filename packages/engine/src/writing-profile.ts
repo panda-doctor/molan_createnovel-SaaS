@@ -18,6 +18,11 @@ export const WRITING_PROFILE_SCHEMA_VERSION = 1;
 export const WRITING_PROFILE_VERSION = '1.0.0';
 export const PROFILE_RESOLVER_VERSION = 'resolver-v1';
 export const PROMPT_ASSEMBLER_VERSION = 'assembler-v1';
+/** 各维度字典的版本：写入快照并参与画像 hash；改字典内容时同步 bump。 */
+export const GENRE_DICTIONARY_VERSION = '1.0.0';
+export const SUBGENRE_DICTIONARY_VERSION = '1.0.0';
+export const STYLE_DICTIONARY_VERSION = '1.0.0';
+export const PACING_DICTIONARY_VERSION = '1.0.0';
 
 export const POV_IDS: readonly PovId[] = [
   'first_person', 'third_person_limited', 'third_person_omniscient', 'multiple_pov',
@@ -43,7 +48,20 @@ export function stableStringify(value: unknown): string {
 }
 
 export function hashWritingProfile(profile: WritingProfile): string {
-  return createHash('sha256').update(stableStringify(profile), 'utf8').digest('hex');
+  // hash 带上字典/解析器/组装器的版本：只改字典不改 profile 内容时，hash 也必须变。
+  return createHash('sha256').update(stableStringify({
+    profile,
+    versions: {
+      schema: WRITING_PROFILE_SCHEMA_VERSION,
+      profile: WRITING_PROFILE_VERSION,
+      genre: GENRE_DICTIONARY_VERSION,
+      subgenre: SUBGENRE_DICTIONARY_VERSION,
+      style: STYLE_DICTIONARY_VERSION,
+      pacing: PACING_DICTIONARY_VERSION,
+      resolver: PROFILE_RESOLVER_VERSION,
+      assembler: PROMPT_ASSEMBLER_VERSION,
+    },
+  }), 'utf8').digest('hex');
 }
 
 export function profileVersionSnapshot(profile: WritingProfile): WritingProfileVersionSnapshot {
@@ -51,10 +69,10 @@ export function profileVersionSnapshot(profile: WritingProfile): WritingProfileV
     schemaVersion: profile.schemaVersion,
     profileVersion: profile.profileVersion,
     profileHash: hashWritingProfile(profile),
-    genreVersion: profile.profileVersion,
-    subgenreVersion: profile.profileVersion,
-    styleVersion: profile.profileVersion,
-    pacingVersion: profile.profileVersion,
+    genreVersion: GENRE_DICTIONARY_VERSION,
+    subgenreVersion: SUBGENRE_DICTIONARY_VERSION,
+    styleVersion: STYLE_DICTIONARY_VERSION,
+    pacingVersion: PACING_DICTIONARY_VERSION,
     resolverVersion: PROFILE_RESOLVER_VERSION,
     assemblerVersion: PROMPT_ASSEMBLER_VERSION,
   };
@@ -85,25 +103,8 @@ export function normalizeProfileSelection(input: unknown): WritingProfileSelecti
   };
 }
 
-/** 供 API 层安全解析数据库 JSON：结构不完整时按 legacy 处理。 */
-export function parseStoredWritingProfile(raw: unknown): WritingProfile | null {
-  if (!raw) return null;
-  let value: unknown = raw;
-  if (typeof raw === 'string') {
-    try {
-      value = JSON.parse(raw);
-    } catch {
-      return null;
-    }
-  }
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-  const profile = value as Partial<WritingProfile>;
-  if (profile.schemaVersion !== WRITING_PROFILE_SCHEMA_VERSION) return null;
-  if (!profile.genre || typeof profile.genre.primary !== 'string') return null;
-  if (!profile.narrative || !Array.isArray(profile.market?.readerExpectations)) return null;
-  if (!profile.storyEngine || !profile.ending) return null;
-  return profile as WritingProfile;
-}
+// parseStoredWritingProfile 已移到 profile-validator.ts（它要调用 validateWritingProfile，
+// 放在这里会形成 writing-profile ↔ profile-validator 的循环导入）。index 仍然导出它。
 
 export function qcOptionsForWritingProfile(profile: WritingProfile | null | undefined): {
   allowFirstPerson: boolean;

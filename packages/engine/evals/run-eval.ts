@@ -21,6 +21,17 @@ interface Expectation {
 const expectedPath = join(fixtureDir, 'expected.json');
 const expected: Record<string, Expectation> = JSON.parse(readFileSync(expectedPath, 'utf8'));
 
+// 空夹具必须判失败：没有 .txt 时循环 0 次会"自然通过"，让 CI 变成假绿。
+if (files.length === 0) {
+  console.error('回归失败：fixtures 目录没有任何 .txt 夹具，空跑不算通过。');
+  process.exit(1);
+}
+const missingFixtures = Object.keys(expected).filter((name) => !files.includes(name));
+if (missingFixtures.length > 0) {
+  console.error(`回归失败：expected.json 里的夹具缺失：${missingFixtures.join(', ')}`);
+  process.exit(1);
+}
+
 const writeMode = process.argv.includes('--write');
 const rows: Record<string, Expectation> = {};
 let failed = 0;

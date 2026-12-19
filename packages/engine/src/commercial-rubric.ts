@@ -47,6 +47,7 @@ export function buildCommercialReviewPrompt(args: {
     ...(args.profileBlock ? [args.profileBlock] : []),
     `【设定卡】${args.canonText.slice(0, 4000)}`,
     excerpts,
+    `评分维度与权重：${COMMERCIAL_DIMENSIONS.map((item) => `${item.label} ${item.id} ${item.weight}%`).join('；')}。score 必须是按此权重的加权总分（0–100）。`,
     `严格只输出 JSON：{"score":0-100,"summary":"一句话总评","scores":{${COMMERCIAL_DIMENSIONS.map((item) => `"${item.id}":0-100`).join(',')}},"issues":[{"dimension":"${COMMERCIAL_DIMENSIONS.map((item) => item.id).join('|')}","severity":"P0|P1|P2","problem":"具体问题","suggestion":"具体改法"}]}。最多 10 条问题。`,
   ].join('\n\n');
 }
@@ -57,12 +58,18 @@ export function parseCommercialReview(raw: string): CommercialReviewResult | nul
   if (start < 0 || end <= start) return null;
   try {
     const obj = JSON.parse(raw.slice(start, end + 1)) as Record<string, unknown>;
+    if (typeof obj.score !== 'number' || !Number.isFinite(obj.score)) return null;
     const clamp = (value: unknown, fallback = 0): number => (
       typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.min(100, Math.round(value))) : fallback
     );
-    const rawScores = (obj.scores && typeof obj.scores === 'object' ? obj.scores : {}) as Record<string, unknown>;
+    if (!obj.scores || typeof obj.scores !== 'object' || Array.isArray(obj.scores)) return null;
+    const rawScores = obj.scores as Record<string, unknown>;
     const scores: Record<string, number> = {};
-    for (const dim of COMMERCIAL_DIMENSIONS) scores[dim.id] = clamp(rawScores[dim.id], 60);
+    for (const dim of COMMERCIAL_DIMENSIONS) {
+      // 缺维度不再默认 60 分：模型漏填就是无效输出，拒绝而不是伪造一个及格的分数
+      if (typeof rawScores[dim.id] !== 'number' || !Number.isFinite(rawScores[dim.id] as number)) return null;
+      scores[dim.id] = clamp(rawScores[dim.id]);
+    }
     const issues: CommercialIssue[] = Array.isArray(obj.issues)
       ? obj.issues.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object').slice(0, 10).map((item) => ({
         dimension: typeof item.dimension === 'string' ? item.dimension.slice(0, 40) : 'narrative_quality',
@@ -71,7 +78,9 @@ export function parseCommercialReview(raw: string): CommercialReviewResult | nul
         suggestion: typeof item.suggestion === 'string' ? item.suggestion.slice(0, 300) : '',
       })).filter((item) => item.problem)
       : [];
-    const score = clamp(obj.score, Object.values(scores).reduce((sum, value) => sum + value, 0) / COMMERCIAL_DIMENSIONS.length);
+    // 总分由代码按 rubric 权重计算，不信任模型自己报的 score
+    const weighted = COMMERCIAL_DIMENSIONS.reduce((sum, dim) => sum + scores[dim.id] * dim.weight, 0) / 100;
+    const score = clamp(weighted);
     return {
       score,
       summary: typeof obj.summary === 'string' ? obj.summary.slice(0, 300) : '',

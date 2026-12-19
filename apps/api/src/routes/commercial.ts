@@ -9,6 +9,7 @@ import { callLlm } from '../llm';
 import { LLM_BUDGETS } from '../llm-budgets';
 import { assertContentAllowed, isModerationBlocked } from '../moderation';
 import { profileBlockFor, profileFromRow } from '../writing-profile';
+import { rateLimit } from '../rate-limit';
 
 export const commercialRouter = Router();
 commercialRouter.use(requireAuth);
@@ -27,11 +28,11 @@ function ownBook(userId: string, bookId: string): BookRow | undefined {
 
 const submissionCreateSchema = z.object({
   platform: z.string().trim().max(60).default(''),
-  submittedAt: z.string().trim().max(40).optional(),
+  submittedAt: z.string().datetime().optional(),
   reviewStatus: z.enum(['pending', 'reviewing', 'rejected', 'signed']).default('pending'),
   editorScore: z.number().min(0).max(100).nullable().optional(),
   rejectReason: z.string().trim().max(500).optional(),
-  signedAt: z.string().trim().max(40).optional(),
+  signedAt: z.string().datetime().optional(),
   contractStatus: z.enum(['none', 'reviewing', 'signed']).default('none'),
 }).strict();
 
@@ -39,7 +40,7 @@ const submissionUpdateSchema = z.object({
   reviewStatus: z.enum(['pending', 'reviewing', 'rejected', 'signed']).optional(),
   editorScore: z.number().min(0).max(100).nullable().optional(),
   rejectReason: z.string().trim().max(500).optional(),
-  signedAt: z.string().trim().max(40).optional(),
+  signedAt: z.string().datetime().optional(),
   contractStatus: z.enum(['none', 'reviewing', 'signed']).optional(),
   platform: z.string().trim().max(60).optional(),
 }).strict();
@@ -113,7 +114,7 @@ commercialRouter.get('/:id/commercial-reviews', (req, res) => {
 });
 
 /** 前 3–5 章商业质量评价：按需触发，失败不影响章节正文。 */
-commercialRouter.post('/:id/commercial-reviews', asyncHandler(async (req, res) => {
+commercialRouter.post('/:id/commercial-reviews', rateLimit({ windowMs: 60_000, max: 3 }), asyncHandler(async (req, res) => {
   const book = ownBook(req.user!.id, req.params.id);
   if (!book) {
     res.status(404).json({ error: 'not_found', message: '书籍不存在' });
@@ -128,7 +129,9 @@ commercialRouter.post('/:id/commercial-reviews', asyncHandler(async (req, res) =
     res.status(409).json({ error: 'no_chapters', message: '至少生成一章后再做商业质量评价' });
     return;
   }
-  const parsedInput = z.object({ reviewScope: z.enum(['opening', 'volume', 'book']).default('opening') }).safeParse(req.body ?? {});
+  // 目前只有「开篇前 5 章」这一种范围是真正按 scope 取数的；volume/book 曾经被接受但忽略，
+  // 属于假选项 —— 先收窄为 opening，等有明确的产品定义与预算控制后再放开。
+  const parsedInput = z.object({ reviewScope: z.enum(['opening']).default('opening') }).strict().safeParse(req.body ?? {});
   if (!parsedInput.success) {
     res.status(400).json({ error: 'invalid_input', message: parsedInput.error.issues[0].message });
     return;

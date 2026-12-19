@@ -2,44 +2,10 @@ import { useEffect, useMemo, useState } from 'react';
 import { SlidersHorizontal } from 'lucide-react';
 import { api, ApiError } from '../../lib/api';
 import type { BookDetail, ProfileHistoryItem, WritingProfile, WritingProfileOptions, WritingProfileSelection } from '../../lib/types';
+import { applyPrimary, profileSelectionFromBook } from '../../lib/writingProfile';
 import { Modal } from '../ui/Modal';
 
 const selectClass = 'h-9 w-full rounded-xl border border-ink/12 bg-white px-2.5 text-[13px] text-ink disabled:opacity-60';
-
-function guessPrimary(genre: string): string {
-  if (/系统流|签到|任务面板|金手指/.test(genre)) return 'system';
-  if (/玄幻|奇幻|仙侠|修真|修仙|武侠|异能|魔法|末世|星际|科幻/.test(genre)) return 'fantasy';
-  if (/悬疑|推理|刑侦|探案|惊悚|诡秘/.test(genre)) return 'mystery';
-  if (/古代|古言|宫斗|宅斗|权谋/.test(genre)) return 'ancient_romance';
-  if (/言情|甜宠|暗恋|追妻|虐恋|婚恋/.test(genre)) return 'romance';
-  if (/历史|军事|战争/.test(genre)) return 'historical';
-  if (/游戏|电竞|竞技/.test(genre)) return 'game';
-  if (/现实|家庭|生活|成长/.test(genre)) return 'real_life';
-  return 'urban';
-}
-
-function selectionFromBook(book: BookDetail): WritingProfileSelection {
-  const p = book.writingProfile;
-  if (p) {
-    return {
-      primary: p.genre.primary,
-      subgenre: p.genre.subgenre,
-      platform: book.platform,
-      pov: p.narrative.pov,
-      voice: p.narrative.voice,
-      pacing: p.narrative.pacing,
-      storyDrive: p.storyEngine.primaryDrive,
-      hookIntensity: p.ending.hookIntensity,
-      source: book.writingProfileSource === 'recommended' ? 'recommended' : 'user',
-    };
-  }
-  return {
-    primary: guessPrimary(book.genre),
-    platform: book.platform,
-    pov: 'third_person_limited',
-    source: 'recommended',
-  };
-}
 
 function Field({ label, hint, children }: { label: string; hint: string; children: React.ReactNode }) {
   return (
@@ -62,12 +28,12 @@ export function WritingProfilePanel({
   const [open, setOpen] = useState(false);
   const [options, setOptions] = useState<WritingProfileOptions | null>(null);
   const [history, setHistory] = useState<ProfileHistoryItem[]>([]);
-  const [selection, setSelection] = useState<WritingProfileSelection>(() => selectionFromBook(book));
+  const [selection, setSelection] = useState<WritingProfileSelection>(() => profileSelectionFromBook(book));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
   useEffect(() => {
-    setSelection(selectionFromBook(book));
+    setSelection(profileSelectionFromBook(book));
   }, [book]);
 
   useEffect(() => {
@@ -91,17 +57,8 @@ export function WritingProfilePanel({
   );
 
   const changePrimary = (primary: string): void => {
-    const option = options?.genres.find((item) => item.id === primary);
-    setSelection((prev) => ({
-      ...prev,
-      primary,
-      subgenre: option?.subgenres[0]?.id ?? 'general',
-      voice: option?.defaultVoice ?? prev.voice,
-      pacing: option?.defaultPacing ?? prev.pacing,
-      storyDrive: option?.defaultDrive ?? prev.storyDrive,
-      hookIntensity: option?.defaultHookIntensity ?? prev.hookIntensity,
-      source: 'user',
-    }));
+    if (!options) return;
+    setSelection((prev) => applyPrimary(options, prev, primary, 'user'));
   };
 
   const save = async (): Promise<void> => {
@@ -137,7 +94,7 @@ export function WritingProfilePanel({
       onSaved(result.writingProfile, result.writingProfileSource);
       const refreshed = await api.profileHistory(book.id);
       setHistory(refreshed.items);
-      setSelection(selectionFromBook({ ...book, writingProfile: result.writingProfile }));
+      setSelection(profileSelectionFromBook({ ...book, writingProfile: result.writingProfile }));
       setOpen(false);
     } catch (caught) {
       setError(caught instanceof ApiError ? caught.message : '恢复画像失败，请稍后重试');

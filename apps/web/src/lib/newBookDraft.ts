@@ -1,7 +1,8 @@
 import { DEFAULT_BOOK_FORM, type BookForm } from './newBookValidation';
+import type { WritingProfileSelection } from './types';
 
 /**
- * 新建书草稿：把「填了一半的表单 + 已创建的 bookId + clientToken」留在本地。
+ * 新建书草稿：把「填了一半的表单 + 创作画像 + 已创建的 bookId + clientToken」留在本地。
  * 刷新、关闭页面或网络中断后可以回到原状态，重复点击也不会重复建书。
  */
 
@@ -12,6 +13,8 @@ export const DRAFT_VERSION = 2;
 export interface NewBookDraft {
   version: number;
   form: BookForm;
+  /** 创作画像选择；旧草稿没有该字段时按推荐画像回退 */
+  profile?: WritingProfileSelection;
   /** 1=表单 2=设定卡 3=卷结构 */
   step: number;
   bookId: string;
@@ -43,6 +46,29 @@ function normalizeForm(raw: Partial<BookForm> | null | undefined): BookForm {
   };
 }
 
+/** 画像选择允许缺省字段（旧草稿 / 服务端缺失时），只保留字符串字段，避免脏数据进入表单。 */
+function normalizeProfile(raw: unknown): WritingProfileSelection | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const record = raw as Record<string, unknown>;
+  const pick = (key: string): string | undefined => (
+    typeof record[key] === 'string' && String(record[key]).trim() ? String(record[key]).trim() : undefined
+  );
+  const primary = pick('primary');
+  if (!primary) return undefined;
+  return {
+    primary,
+    ...(pick('subgenre') ? { subgenre: pick('subgenre') } : {}),
+    ...(pick('platform') ? { platform: pick('platform') } : {}),
+    ...(pick('pov') ? { pov: pick('pov') } : {}),
+    ...(pick('voice') ? { voice: pick('voice') } : {}),
+    ...(pick('pacing') ? { pacing: pick('pacing') } : {}),
+    ...(pick('storyDrive') ? { storyDrive: pick('storyDrive') } : {}),
+    ...(pick('hookIntensity') ? { hookIntensity: pick('hookIntensity') } : {}),
+    ...(pick('targetAudience') ? { targetAudience: pick('targetAudience') } : {}),
+    ...(record.source === 'recommended' || record.source === 'user' ? { source: record.source as 'recommended' | 'user' } : {}),
+  };
+}
+
 export function loadDraft(userId: string, nowMs: number = Date.now()): NewBookDraft | null {
   const store = storage();
   if (!store) return null;
@@ -58,9 +84,11 @@ export function loadDraft(userId: string, nowMs: number = Date.now()): NewBookDr
       store.removeItem(keyOf(userId));
       return null;
     }
+    const profile = normalizeProfile(parsed.profile);
     return {
       version: DRAFT_VERSION,
       form: normalizeForm(parsed.form),
+      ...(profile ? { profile } : {}),
       step: Number(parsed.step) >= 1 && Number(parsed.step) <= 3 ? Number(parsed.step) : 1,
       bookId: typeof parsed.bookId === 'string' ? parsed.bookId : '',
       jobId: typeof parsed.jobId === 'string' ? parsed.jobId : '',

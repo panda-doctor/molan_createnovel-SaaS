@@ -9,6 +9,7 @@
  * baseline = legacy（无画像），candidate = 黄金测试集默认 WritingProfile。
  */
 import { config } from '../apps/api/src/config';
+import { apiKeyFor } from '../apps/api/src/api-key';
 import {
   EVAL_TARGET_DEFINITIONS, MAX_EVAL_SAMPLES, MIN_TRUSTWORTHY_SAMPLES,
   estimateTargetEvalCost, runTargetEval, type PromptEvalTargetId, type PromptEvalTargetMetrics,
@@ -25,11 +26,12 @@ interface Args {
   keepSamples: boolean;
   actor: string;
   userId: string;
+  allowMock: boolean;
   list: boolean;
 }
 
 function parseArgs(argv: string[]): Args {
-  const args: Args = { samples: MIN_TRUSTWORTHY_SAMPLES, confirmCost: false, keepSamples: false, actor: 'system:ops', userId: '', list: false };
+  const args: Args = { samples: MIN_TRUSTWORTHY_SAMPLES, confirmCost: false, keepSamples: false, actor: 'system:ops', userId: '', allowMock: false, list: false };
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index];
     const next = argv[index + 1];
@@ -41,6 +43,7 @@ function parseArgs(argv: string[]): Args {
       case '--user': args.userId = next; index += 1; break;
       case '--confirm-cost': args.confirmCost = true; break;
       case '--keep-samples': args.keepSamples = true; break;
+      case '--allow-mock': args.allowMock = true; break;
       case '--list': args.list = true; break;
       default: break;
     }
@@ -99,6 +102,15 @@ async function main(): Promise<number> {
   }
 
   const samples = Math.min(MAX_EVAL_SAMPLES, Math.max(1, Math.trunc(args.samples)));
+  if (!Number.isFinite(args.samples)) {
+    line('错误：--samples 必须是数字');
+    return 1;
+  }
+  const hasKey = Boolean(args.userId && apiKeyFor(args.userId));
+  if (!hasKey && !args.allowMock) {
+    line('错误：请用 --user 指定已绑定真实 API Key 的用户，或显式加 --allow-mock 仅验证流水线（结果不能作为效果结论）。');
+    return 1;
+  }
   const cost = estimateTargetEvalCost(testCase.id, target, samples);
   line(`案例：${testCase.id}｜题材：${testCase.genreLabel}｜目标：${EVAL_TARGET_DEFINITIONS[target].label}`);
   line(`  焦点：${testCase.focus}｜章节任务：${testCase.chapterTask}`);

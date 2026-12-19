@@ -11,6 +11,7 @@ process.env.NODE_ENV = 'test';
 const db = await import('./db');
 const dataset = await import('./prompt-eval-dataset');
 const evalModule = await import('./prompt-eval');
+const { mockCanon } = await import('./mock');
 
 const USER_ID = 'u-eval-target';
 const TARGETS = ['canon', 'blueprint', 'chapter', 'review', 'rewrite', 'style', 'pacing'] as const;
@@ -150,5 +151,48 @@ describe('七类目标 A/B 执行与存档', () => {
     await expect(evalModule.runTargetEval({
       userId: USER_ID, caseId: 'no-such/xx', target: 'chapter', samples: 1,
     })).rejects.toThrow(/找不到黄金案例/);
+  });
+});
+
+describe('评测诚信守卫与指标', () => {
+  it('两侧 prompt 完全相同 / 不支持的 promptOverride 都拒绝评测', async () => {
+    await expect(evalModule.runTargetEval({
+      userId: USER_ID, caseId: 'modern-romance-v1/modern-romance-01', target: 'chapter', samples: 1,
+      baseline: { id: 'a', profile: null }, candidate: { id: 'b', profile: null },
+    })).rejects.toThrow(/完全相同/);
+    await expect(evalModule.runTargetEval({
+      userId: USER_ID, caseId: 'modern-romance-v1/modern-romance-01', target: 'chapter', samples: 1,
+      baseline: { id: 'a', profile: null, promptOverride: 'x' },
+    })).rejects.toThrow(/不支持 promptOverride/);
+  });
+
+  it('target 评测写 case_id/dataset_id（book_id 为空），可按 case 查回', async () => {
+    const caseId = 'modern-romance-v1/modern-romance-01';
+    await evalModule.runTargetEval({ userId: USER_ID, caseId, target: 'canon', samples: 1 });
+    const rows = evalModule.listEvalRunsBy({ caseId });
+    expect(rows.length).toBe(1);
+    expect(rows[0].case_id).toBe(caseId);
+    expect(rows[0].dataset_id).toBe('modern-romance-v1');
+    expect(rows[0].book_id).toBeNull();
+  });
+
+  it('validRate 分母是请求样本数；blueprint coverage 有封顶；同名率按跨样本算', () => {
+    const canon = mockCanon('都市职场成长', '都市');
+    expect(evalModule.metricOf([canon as unknown as Record<string, unknown>], [], 5).validRate).toBeCloseTo(0.2);
+    const example = dataset.getGoldenCase('modern-romance-v1/modern-romance-01')!;
+    const chapters: Record<string, unknown> = {};
+    for (let index = 1; index <= 10; index += 1) {
+      chapters[String(index)] = {
+        task: '推进', relationship_change: { characters: ['A', 'B'], from: 'a', to: 'b' }, conflict_level: 4, hook: null,
+      };
+    }
+    const blueprint = evalModule.blueprintMetrics(
+      example, { id: 'x', profile: null }, [JSON.stringify({ chapters })], [1], [],
+    );
+    expect(blueprint.metrics.chapterCoverageRate).toBeLessThanOrEqual(1);
+    const repeated = evalModule.metricOf(
+      [{ protagonist_team: [{ name: '张三' }] }, { protagonist_team: [{ name: '张三' }] }], [], 2,
+    );
+    expect(repeated.nameRepeatRate).toBe(1);
   });
 });

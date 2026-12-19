@@ -240,9 +240,12 @@ CREATE TABLE IF NOT EXISTS character_states (
 CREATE TABLE IF NOT EXISTS prompt_eval_runs (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL,
-  book_id TEXT NOT NULL,
+  -- 旧 prompt-eval（段 A/B）用 book_id；target/blind 评测没有"书"，用 case_id/dataset_id
+  book_id TEXT,
   segment_key TEXT NOT NULL,
   target TEXT NOT NULL DEFAULT 'canon',
+  case_id TEXT,
+  dataset_id TEXT,
   baseline_json TEXT NOT NULL,
   candidate_json TEXT NOT NULL,
   variables_json TEXT NOT NULL,
@@ -960,6 +963,51 @@ SELECT id, email, name, plan, status, phone, trial_ends_at,
   FROM users
  WHERE account_kind = 'customer';
 `);
+
+// 轻量迁移：prompt_eval_runs v2 —— book_id 可空 + case_id/dataset_id。
+// SQLite 不能 ALTER COLUMN 去 NOT NULL，旧库只能重建表（表很小、可丢性低，仍保留全部旧行）。
+{
+  const evalColumns = db.prepare('PRAGMA table_info(prompt_eval_runs)').all() as Array<{ name: string }>;
+  if (!evalColumns.some((column) => column.name === 'case_id')) {
+    try {
+      db.exec(`
+        BEGIN;
+        ALTER TABLE prompt_eval_runs RENAME TO prompt_eval_runs_legacy;
+        CREATE TABLE prompt_eval_runs (
+          id TEXT PRIMARY KEY,
+          user_id TEXT NOT NULL,
+          book_id TEXT,
+          segment_key TEXT NOT NULL,
+          target TEXT NOT NULL DEFAULT 'canon',
+          case_id TEXT,
+          dataset_id TEXT,
+          baseline_json TEXT NOT NULL,
+          candidate_json TEXT NOT NULL,
+          variables_json TEXT NOT NULL,
+          metrics_json TEXT NOT NULL,
+          samples_json TEXT,
+          samples_kept INTEGER NOT NULL DEFAULT 0,
+          actor TEXT NOT NULL DEFAULT '',
+          created_at TEXT NOT NULL
+        );
+        INSERT INTO prompt_eval_runs
+          (id, user_id, book_id, segment_key, target, baseline_json, candidate_json, variables_json,
+           metrics_json, samples_json, samples_kept, actor, created_at)
+        SELECT id, user_id, book_id, segment_key, target, baseline_json, candidate_json, variables_json,
+               metrics_json, samples_json, samples_kept, actor, created_at
+          FROM prompt_eval_runs_legacy;
+        DROP TABLE prompt_eval_runs_legacy;
+        COMMIT;
+      `);
+    } catch {
+      try {
+        db.exec('ROLLBACK');
+      } catch {
+        /* 事务已结束时忽略 */
+      }
+    }
+  }
+}
 
 /**
  * 更新查询计划统计。启动时执行一次，之后由 db-maintenance 每天执行：

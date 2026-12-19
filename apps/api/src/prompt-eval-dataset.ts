@@ -19,7 +19,6 @@ import { logger } from './logger';
 const DATASET_DIR = fileURLToPath(new URL('../../../eval-datasets/writing-profile/', import.meta.url));
 
 export const GOLDEN_DATASET_VERSION = '1.0.0';
-export const GOLDEN_DATASET_GENRES = ['modern-romance', 'mystery', 'eastern-fantasy', 'urban-workplace'] as const;
 export const CASES_PER_GENRE = 10;
 
 export interface GoldenBookInput {

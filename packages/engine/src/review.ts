@@ -7,10 +7,10 @@ import type {
   ReviewPromptInput,
   ReviewReport,
 } from './types';
-import { parseGenreReview } from './genre-review';
+import { parseGenreReview, type GenreReviewRubric } from './genre-review';
 
 /** 从模型输出中截取第一个 JSON 对象；解析失败返回 null，由调用方保守判重写。 */
-export function parseReview(raw: string): ReviewReport | null {
+export function parseReview(raw: string, rubric?: GenreReviewRubric): ReviewReport | null {
   if (!raw) return null;
   const start = raw.indexOf('{');
   const end = raw.lastIndexOf('}');
@@ -18,7 +18,7 @@ export function parseReview(raw: string): ReviewReport | null {
   try {
     const obj = JSON.parse(raw.slice(start, end + 1)) as ReviewReport & { genre_review?: unknown; genreReview?: unknown };
     if (!obj || typeof obj !== 'object' || !obj.verdict) return null;
-    const genreReview = parseGenreReview(obj.genreReview ?? obj.genre_review);
+    const genreReview = parseGenreReview(obj.genreReview ?? obj.genre_review, rubric);
     return genreReview ? { ...obj, genreReview } : obj;
   } catch {
     return null;

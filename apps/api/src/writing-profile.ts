@@ -7,7 +7,7 @@
  *   - 为生成/评测提供稳定的状态映射。
  */
 import {
-  assembleWritingProfileBlock, endingPolicyForWritingProfile, hashWritingProfile,
+  assembleWritingProfileBlock, endingPolicyForWritingProfile, hashWritingProfile, profileVersionSnapshot,
   normalizeProfileSelection, parseStoredWritingProfile, qcOptionsForWritingProfile,
   resolveWritingProfile, type EndingCheckOptions, type QcOptions, type WritingProfile,
   type WritingProfileSelection,
@@ -83,14 +83,15 @@ export function profileTracking(profile: WritingProfile | null | undefined): {
       genreVersion: null, styleVersion: null, pacingVersion: null, assemblerVersion: null,
     };
   }
+  const snapshot = profileVersionSnapshot(profile);
   return {
     json: JSON.stringify(profile),
-    hash: hashWritingProfile(profile),
-    version: profile.profileVersion,
-    genreVersion: profile.profileVersion,
-    styleVersion: profile.profileVersion,
-    pacingVersion: profile.profileVersion,
-    assemblerVersion: 'assembler-v1',
+    hash: snapshot.profileHash,
+    version: snapshot.profileVersion,
+    genreVersion: snapshot.genreVersion,
+    styleVersion: snapshot.styleVersion,
+    pacingVersion: snapshot.pacingVersion,
+    assemblerVersion: snapshot.assemblerVersion,
   };
 }
 

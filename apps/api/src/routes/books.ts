@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import {
   aggregateMetrics, analyzeProse, buildCanonPrompt, genreProfileFor, HOOK_INTENSITIES,
-  normalizeProfileSelection, PACING_IDS, PLATFORM_BLOCKS, POV_IDS, randomOrientation,
+  normalizeProfileSelection, PACING_IDS, PLATFORM_BLOCKS, POV_IDS, randomOrientation, recommendWritingProfile,
   resolveWritingProfile, STORY_DRIVE_IDS, stylePresetIds, updateWritingProfile,
   validateWritingProfile, VOICE_IDS, type WritingProfile, type WritingProfileSelection,
 } from '@novel/engine';
@@ -304,6 +304,7 @@ booksRouter.get('/:id', (req, res) => {
   const limits = limitsForUser(req.user!);
   const quota = quotaFor(req.user!.id, book.id, req.user!.plan, isUnlimited(req.user!));
   const trial = trialState(req.user!);
+  const currentWritingProfile = profileFromRow(book);
   res.json({
     id: book.id,
     title: book.title,
@@ -319,10 +320,15 @@ booksRouter.get('/:id', (req, res) => {
     // 始终返回完整策略（缺失字段用默认值补齐），前端不需要再判空
     policies: normalizeBookPolicies(parseJson(book.policies_json, null)),
     // Writing Profile：老书为 null（legacy），新书返回解析后的画像与版本/哈希
-    writingProfile: profileFromRow(book),
+    writingProfile: currentWritingProfile,
     writingProfileVersion: book.writing_profile_version ?? null,
     writingProfileHash: book.writing_profile_hash ?? null,
     writingProfileSource: book.writing_profile_source ?? (book.writing_profile_json ? 'user' : 'legacy'),
+    // 老书没有画像时给前端一份与后端 resolver 默认完全一致的推荐画像（编辑弹窗预填用，
+    // 避免前端各自回退到 options 首项 → 显示值 ≠ 实际默认）。
+    writingProfileRecommendation: !currentWritingProfile && config.writingProfileEngine !== 'off'
+      ? recommendWritingProfile({ genre: book.genre, topic: book.topic, platform: book.platform })
+      : null,
     canon: parseJson<Record<string, unknown> | null>(book.canon_json, null),
     // 结构不合格但被保留的半成品：仅在设定卡尚未建立时返回，供前端「补齐人物」预填
     canonDraft: book.canon_json
@@ -509,7 +515,7 @@ booksRouter.patch('/:id/profile', asyncHandler(async (req, res) => {
   let next: WritingProfile;
   try {
     next = current
-      ? updateWritingProfile(current, selection)
+      ? updateWritingProfile(current, selection, { genre: book.genre, topic: book.topic })
       : resolveWritingProfile({
         genre: book.genre, topic: book.topic, platform: book.platform, selection,
       });

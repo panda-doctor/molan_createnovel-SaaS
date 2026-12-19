@@ -1,5 +1,5 @@
 import {
-  buildCanonPrompt, findSystemLeak, genreProfileFor, PLATFORM_BLOCKS, powerSystemFilled,
+  buildCanonPrompt, effectiveGenreProfile, findSystemLeak, PLATFORM_BLOCKS, powerSystemFilled,
   randomOrientation, type GenreProfile,
 } from '@novel/engine';
 import { exec, logEvent, many, now, one, uid } from './db';
@@ -231,7 +231,7 @@ export async function runCanonJob(jobId: string): Promise<void> {
     updateJob(jobId, { status: 'running', ...phasePatch('prepared', '准备提示词') });
     // 每次生成随机挑一条人设取向：降低跨书同质化（取向会随 canon 一起落库，便于追溯）
     const orientation = randomOrientation();
-    const profile = genreProfileFor(book.genre, book.topic);
+    const profile = effectiveGenreProfile(book.genre, book.topic, writingProfile);
     const prompt = buildCanonPrompt({
       topic: book.topic,
       genre: book.genre,
@@ -242,6 +242,7 @@ export async function runCanonJob(jobId: string): Promise<void> {
       wordsPerChapter: book.words_per_chapter,
       orientation,
       writingProfileBlock: profileBlockFor(writingProfile),
+      genreProfile: profile,
       overrides: promptOverrides(),
     });
 

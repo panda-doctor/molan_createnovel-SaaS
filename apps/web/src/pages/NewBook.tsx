@@ -9,9 +9,15 @@ import type {
 } from '../lib/types';
 import { cn, formatWords } from '../lib/format';
 import { CUSTOM_GENRE, genreEngineLabel, genreHint, genreOptions } from '../lib/genres';
-import { DEFAULT_STYLE_PRESET, STYLE_PRESET_OPTIONS } from '../lib/stylePresets';
+import { DEFAULT_STYLE_PRESET } from '../lib/stylePresets';
+import {
+  applyPrimary, describeProfileSelection, genreTagForPrimary,
+  profileSelectionFromBook, RECOMMENDED_PROFILE,
+} from '../lib/writingProfile';
 import { CanonPreview } from '../components/book/CanonPreview';
 import { CastEditor } from '../components/book/CastEditor';
+import { WritingProfileFields } from '../components/book/WritingProfileFields';
+import { Button } from '../components/ui/Button';
 import { useAuth } from '../hooks/useAuth';
 import { useJobStream } from '../hooks/useJobStream';
 import {
@@ -53,16 +59,21 @@ const FAILURE_HINT: Record<string, string> = {
 
 type Phase = 'form' | 'creating' | 'canonRunning' | 'canonPreview' | 'canonFailed';
 
-function guessPrimaryGenre(genre: string): string {
-  if (/系统流|签到|任务面板|金手指/.test(genre)) return 'system';
-  if (/玄幻|奇幻|仙侠|修真|修仙|武侠|异能|魔法|末世|星际|科幻/.test(genre)) return 'fantasy';
-  if (/悬疑|推理|刑侦|探案|惊悚|诡秘/.test(genre)) return 'mystery';
-  if (/古代|古言|宫斗|宅斗|权谋/.test(genre)) return 'ancient_romance';
-  if (/言情|甜宠|暗恋|追妻|虐恋|婚恋|女频/.test(genre)) return 'romance';
-  if (/历史|军事|战争/.test(genre)) return 'historical';
-  if (/游戏|电竞|竞技/.test(genre)) return 'game';
-  if (/现实|家庭|生活|成长/.test(genre)) return 'real_life';
-  return 'urban';
+/** 步骤分区标题：数字徽标 + 标题 + 说明，三段复用。 */
+function SectionHeading({ index, title, hint }: { index: number; title: string; hint: string }) {
+  return (
+    <div className="flex items-center gap-2.5">
+      <span className="grid h-6 w-6 place-items-center rounded-lg bg-teal-600/10 text-[12px] font-semibold text-teal-700">{index}</span>
+      <h2 className="text-[14px] font-medium">{title}</h2>
+      <span className="text-[11.5px] text-ink-faint">{hint}</span>
+    </div>
+  );
+}
+
+/** 题材标签模式：auto=跟随画像自动推导；manual=用户自定义（预设下拉或自由输入）。 */
+function genreModeFor(formGenre: string, primary: string): 'auto' | 'manual' {
+  const tag = genreTagForPrimary(primary);
+  return !formGenre || formGenre === tag ? 'auto' : 'manual';
 }
 
 function formOf(book: BookDetail): BookForm {
@@ -100,7 +111,9 @@ export default function NewBook() {
   const [error, setError] = useState('');
   const [deleting, setDeleting] = useState(false);
   const [confirmAction, setConfirmAction] = useState<'leave' | 'delete' | null>(null);
-  /** 题材下拉切到自定义输入 */
+  /** 题材标签：auto=随画像自动；manual=自定义（preset 下拉或自由输入） */
+  const [genreMode, setGenreMode] = useState<'auto' | 'manual'>('auto');
+  /** manual 模式下的子状态：false=预设下拉，true=自由输入 */
   const [customGenre, setCustomGenre] = useState(false);
   /** 设定卡人工编辑：草稿副本 + 展开态 + 保存态（生成成功后与失败修补共用） */
   const [canonDraftOpen, setCanonDraftOpen] = useState(false);
@@ -109,16 +122,10 @@ export default function NewBook() {
   const [canonError, setCanonError] = useState('');
   /** Writing Profile Engine：用户选择的创作画像（未选择时保持默认推荐） */
   const [profileOptions, setProfileOptions] = useState<WritingProfileOptions | null>(null);
-  const [profile, setProfile] = useState<WritingProfileSelection>({
-    primary: 'urban',
-    subgenre: 'workplace',
-    pov: 'third_person_limited',
-    voice: 'conversational',
-    pacing: 'fast',
-    storyDrive: 'career',
-    hookIntensity: 'light',
-    source: 'recommended',
-  });
+  const [profileOptionsError, setProfileOptionsError] = useState(false);
+  const [profileOptionsAttempt, setProfileOptionsAttempt] = useState(0);
+  const [startingVolume, setStartingVolume] = useState(false);
+  const [profile, setProfile] = useState<WritingProfileSelection>(RECOMMENDED_PROFILE);
   /** 模型产出不合格时保留的半成品（服务端 canon_draft_json） */
   const [salvage, setSalvage] = useState<Canon | null>(null);
 
@@ -128,26 +135,35 @@ export default function NewBook() {
 
   useEffect(() => {
     let active = true;
+    setProfileOptionsError(false);
     void api.profileOptions()
       .then((options) => { if (active) setProfileOptions(options); })
-      .catch(() => { /* 选项加载失败不阻断旧版建书：仍可提交后端已支持的选择 */ });
+      .catch(() => { if (active) setProfileOptionsError(true); });
     return () => { active = false; };
-  }, []);
-
-  const selectedGenreOption = profileOptions?.genres.find((item) => item.id === profile.primary);
+  }, [profileOptionsAttempt]);
 
   const changeProfilePrimary = (primary: string, source: 'user' | 'recommended' = 'user'): void => {
-    const option = profileOptions?.genres.find((item) => item.id === primary);
-    setProfile((prev) => ({
-      ...prev,
-      primary,
-      subgenre: option?.subgenres[0]?.id ?? 'general',
-      voice: option?.defaultVoice ?? prev.voice,
-      pacing: option?.defaultPacing ?? prev.pacing,
-      storyDrive: option?.defaultDrive ?? prev.storyDrive,
-      hookIntensity: option?.defaultHookIntensity ?? prev.hookIntensity,
-      source,
-    }));
+    setProfile((prev) => applyPrimary(profileOptions, prev, primary, source));
+  };
+
+  // 题材标签默认随画像：一级题材变化时自动同步 books.genre 标签；用户自定义（manual）后不再覆盖。
+  useEffect(() => {
+    // options 未加载（或加载失败）时不自动写题材：否则会静默把 genre 写成"都市世情"。
+    if (!profileOptions) return;
+    if (genreMode !== 'auto') return;
+    const tag = genreTagForPrimary(profile.primary);
+    if (!tag) return;
+    setForm((prev) => (prev.genre === tag ? prev : { ...prev, genre: tag }));
+  }, [genreMode, profile.primary, profileOptions]);
+
+  /** 写法参数（视角/风格/节奏/驱动力/细分题材/钩子）修改：标记为用户自定义。 */
+  const changeProfilePatch = (patch: Partial<WritingProfileSelection>): void => {
+    setProfile((prev) => ({ ...prev, ...patch, source: 'user' }));
+  };
+
+  /** 恢复按当前题材的推荐画像（source=recommended），保留一级题材不变、丢弃手动的细分/风格/节奏等。 */
+  const resetProfileRecommended = (): void => {
+    changeProfilePrimary(profile.primary, 'recommended');
   };
 
   const formDirty = form.title.trim() !== ''
@@ -157,7 +173,8 @@ export default function NewBook() {
     || form.platform !== DEFAULT_BOOK_FORM.platform
     || form.totalChapters !== DEFAULT_BOOK_FORM.totalChapters
     || form.volumeSize !== DEFAULT_BOOK_FORM.volumeSize
-    || form.wordsPerChapter !== DEFAULT_BOOK_FORM.wordsPerChapter;
+    || form.wordsPerChapter !== DEFAULT_BOOK_FORM.wordsPerChapter
+    || profile.source === 'user';
   const guardEnabled = step > 1 || Boolean(bookId) || formDirty;
   const { pendingHref, cancel: cancelLeave } = useUnsavedGuard(guardEnabled);
 
@@ -174,24 +191,31 @@ export default function NewBook() {
 
   const hasCanon = Boolean(canon);
 
+  // 右侧摘要：把当前画像选择转成可读 chips，跟随表单实时更新
+  const profileSummary = useMemo(() => {
+    if (!profileOptions) return [];
+    const d = describeProfileSelection(profileOptions, profile);
+    return [
+      { label: '题材', value: d.genreLabel },
+      { label: '细分', value: d.subgenreLabel },
+      { label: '视角', value: d.povLabel },
+      { label: '风格', value: d.voiceLabel },
+      { label: '节奏', value: d.pacingLabel },
+      { label: '引擎', value: d.driveLabel },
+    ];
+  }, [profileOptions, profile]);
+
   /** 拉取服务端状态：canon 已存在→预览；任务在跑→继续订阅；失败→可操作失败态。 */
   const syncBook = useCallback(async (id: string): Promise<BookDetail | null> => {
     try {
       const detail = await api.book(id);
-      setForm(formOf(detail));
+      const form = formOf(detail);
+      setForm(form);
       setBookId(detail.id);
-      if (detail.writingProfile) {
-        setProfile({
-          primary: detail.writingProfile.genre.primary,
-          subgenre: detail.writingProfile.genre.subgenre,
-          pov: detail.writingProfile.narrative.pov,
-          voice: detail.writingProfile.narrative.voice,
-          pacing: detail.writingProfile.narrative.pacing,
-          storyDrive: detail.writingProfile.storyEngine.primaryDrive,
-          hookIntensity: detail.writingProfile.ending.hookIntensity,
-          source: detail.writingProfileSource === 'recommended' ? 'recommended' : 'user',
-        });
-      }
+      const selection = profileSelectionFromBook(detail);
+      setProfile(selection);
+      setGenreMode(genreModeFor(form.genre, selection.primary));
+      setCustomGenre(false);
       // 模型产出不合格时保留的半成品：失败态据此提供「手动补齐人物」
       setSalvage(detail.canonDraft ?? null);
 
@@ -227,6 +251,9 @@ export default function NewBook() {
         setBookId('');
         setJobId('');
         setClientToken(newClientToken());
+        setProfile(RECOMMENDED_PROFILE);
+        setGenreMode('auto');
+        setCustomGenre(false);
       }
       return null;
     }
@@ -252,6 +279,8 @@ export default function NewBook() {
     if (draft) {
       setForm(draft.form);
       setStep(draft.step);
+      if (draft.profile) setProfile(draft.profile);
+      setGenreMode(genreModeFor(draft.form.genre, draft.profile?.primary ?? RECOMMENDED_PROFILE.primary));
     }
     setClientToken(draft?.clientToken || newClientToken());
 
@@ -269,10 +298,10 @@ export default function NewBook() {
   useEffect(() => {
     if (!user?.id || !restored.current || phase === 'canonPreview') return;
     const timer = setTimeout(() => {
-      saveDraft(user.id, { form, step, bookId, jobId, clientToken, completed: false });
+      saveDraft(user.id, { form, profile, step, bookId, jobId, clientToken, completed: false });
     }, 500);
     return () => clearTimeout(timer);
-  }, [user?.id, form, step, bookId, jobId, clientToken, phase]);
+  }, [user?.id, form, profile, step, bookId, jobId, clientToken, phase]);
 
   // 任务终态：成功后以服务端书籍为准，失败则进入可重试/可回退/可删除的失败态
   useEffect(() => {
@@ -289,12 +318,6 @@ export default function NewBook() {
 
   const update = (patch: Partial<BookForm>) => {
     setForm((previous) => ({ ...previous, ...patch }));
-    if (patch.genre !== undefined && profile.source === 'recommended') {
-      const mapped = guessPrimaryGenre(patch.genre);
-      if (profileOptions?.genres.some((item) => item.id === mapped)) {
-        changeProfilePrimary(mapped, 'recommended');
-      }
-    }
   };
 
   const clampField = (key: 'totalChapters' | 'volumeSize' | 'wordsPerChapter') => {
@@ -314,6 +337,9 @@ export default function NewBook() {
     setCanon(null);
     setFailure(null);
     setError('');
+    setProfile(RECOMMENDED_PROFILE);
+    setGenreMode('auto');
+    setCustomGenre(false);
   };
 
   const generate = async () => {
@@ -351,9 +377,8 @@ export default function NewBook() {
     setPhase('creating');
     setStep(2);
 
-    const profileForSubmit: WritingProfileSelection = profile.source === 'recommended' && form.genre
-      ? { ...profile, primary: guessPrimaryGenre(form.genre) }
-      : profile;
+    // 画像已是题材的唯一入口（books.genre 标签由画像推导），提交时带上平台即可
+    const profileForSubmit: WritingProfileSelection = { ...profile, platform: form.platform };
     let id = bookId;
     let createdNow = false;
     try {
@@ -526,6 +551,8 @@ export default function NewBook() {
 
   const startFirstVolume = async () => {
     if (!bookId) return;
+    if (startingVolume) return;
+    setStartingVolume(true);
     if (user?.id) clearDraft(user.id);
     setError('');
     try {
@@ -534,11 +561,14 @@ export default function NewBook() {
       navigate(`/app/books/${bookId}?job=1`);
     } catch (caught) {
       setError(messageOf(caught, '启动失败'));
+    } finally {
+      setStartingVolume(false);
     }
   };
 
   const canNext = form.title.trim().length > 0
     && form.topic.trim().length >= BOOK_LIMITS.topic.min
+    && profileOptions !== null
     && !planBlocked;
 
   const currentStage = job?.stage || (phase === 'creating' ? '正在创建书籍' : '排队中');
@@ -620,6 +650,8 @@ export default function NewBook() {
                 </p>
               ) : null}
 
+              <SectionHeading index={1} title="作品定位" hint="书名、题材、平台与核心创意" />
+
               <div className="grid gap-4 sm:grid-cols-2">
                 <div>
                   <label className="mb-1.5 block text-[12.5px] text-ink-soft" htmlFor="title">书名</label>
@@ -636,8 +668,35 @@ export default function NewBook() {
                   {errors.title ? <p id="title-error" className="mt-1 text-[11.5px] text-brick">{errors.title}</p> : null}
                 </div>
                 <div>
-                  <label className="mb-1.5 block text-[12.5px] text-ink-soft" htmlFor="genre">题材</label>
-                  {customGenre ? (
+                  <div className="mb-1.5 flex items-center justify-between gap-2">
+                    <span className="text-[12.5px] text-ink-soft">题材标签</span>
+                    {genreMode === 'auto' ? (
+                      <button
+                        type="button"
+                        disabled={hasCanon}
+                        onClick={() => setGenreMode('manual')}
+                        className="text-[11.5px] text-teal-700 hover:underline disabled:opacity-50"
+                      >
+                        自定义
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={hasCanon}
+                        onClick={() => { setGenreMode('auto'); setCustomGenre(false); }}
+                        className="text-[11.5px] text-teal-700 hover:underline disabled:opacity-50"
+                      >
+                        恢复随画像
+                      </button>
+                    )}
+                  </div>
+
+                  {genreMode === 'auto' ? (
+                    <div className="flex min-h-[46px] items-center gap-2 rounded-xl border border-teal-600/20 bg-teal-600/[0.06] px-3.5 py-2.5">
+                      <span className="text-[13px] font-medium text-teal-800">{form.genre || '—'}</span>
+                      <span className="chip border-teal-600/20 bg-white/70 text-[10px] text-teal-700">随画像</span>
+                    </div>
+                  ) : customGenre ? (
                     <>
                       <input
                         id="genre"
@@ -645,6 +704,7 @@ export default function NewBook() {
                         value={form.genre}
                         maxLength={BOOK_LIMITS.genre.max}
                         disabled={hasCanon}
+                        aria-label="题材标签"
                         aria-invalid={Boolean(errors.genre)}
                         aria-describedby={errors.genre ? 'genre-error' : undefined}
                         onChange={(event) => update({ genre: event.target.value })}
@@ -666,6 +726,7 @@ export default function NewBook() {
                         className="field appearance-none pr-9"
                         value={form.genre}
                         disabled={hasCanon}
+                        aria-label="题材标签"
                         aria-invalid={Boolean(errors.genre)}
                         aria-describedby={errors.genre ? 'genre-error' : undefined}
                         onChange={(event) => {
@@ -685,8 +746,15 @@ export default function NewBook() {
                       <ChevronDown size={15} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-ink-faint" />
                     </div>
                   )}
+
                   <p className="mt-1.5 flex flex-wrap items-center gap-2 text-[11.5px] leading-relaxed text-ink-faint">
-                    <span>{customGenre ? '自定义题材会作为【类型】写进生成提示词。' : genreHint(form.genre)}</span>
+                    <span>
+                      {genreMode === 'auto'
+                        ? '标签随画像自动生成，可点「自定义」改成特定题材口径。'
+                        : customGenre
+                          ? '自定义题材会作为【类型】写进生成提示词。'
+                          : genreHint(form.genre)}
+                    </span>
                     {genreEngineLabel(form.genre) ? (
                       <span className="chip border-ink/10 bg-white/70 text-[10px] text-ink-soft">{genreEngineLabel(form.genre)}</span>
                     ) : null}
@@ -715,31 +783,6 @@ export default function NewBook() {
                     </button>
                   ))}
                 </div>
-              </div>
-
-              <div>
-                <p className="mb-2 text-[12.5px] text-ink-soft">文风预设</p>
-                <div className="grid grid-cols-2 gap-2">
-                  {STYLE_PRESET_OPTIONS.map((item) => (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => update({ stylePreset: item.id })}
-                      className={cn(
-                        'rounded-xl border px-3.5 py-3 text-left transition',
-                        form.stylePreset === item.id
-                          ? 'border-teal-600/40 bg-teal-600/[0.06] shadow-[0_0_0_1px_rgba(42,107,124,0.15)]'
-                          : 'border-ink/10 bg-white/60 hover:border-ink/20',
-                      )}
-                    >
-                      <p className="text-[13px] font-medium">{item.label}</p>
-                      <p className="mt-0.5 text-[11.5px] text-ink-faint">{item.hint}</p>
-                    </button>
-                  ))}
-                </div>
-                <p className="mt-1.5 text-[11.5px] leading-relaxed text-ink-faint">
-                  决定正文的文风取向；AI 套话、字数、引号外第一人称等硬质量门不受预设影响。设定卡生成后仍可调整，只作用于后续章节。
-                </p>
               </div>
 
               <div>
@@ -778,6 +821,8 @@ export default function NewBook() {
                 />
                 {errors.coreSetting ? <p className="mt-1 text-[11.5px] text-brick">{errors.coreSetting}</p> : null}
               </div>
+
+              <SectionHeading index={2} title="篇幅规划" hint="总章数、每卷章数、每章字数" />
 
               <div>
                 <p className="mb-2 text-[12.5px] text-ink-soft">篇幅</p>
@@ -862,107 +907,40 @@ export default function NewBook() {
                 </div>
               </div>
 
+              <SectionHeading index={3} title="创作画像" hint="决定题材写法、叙事视角、文风、节奏与故事驱动力" />
+
               <div className="rounded-xl border border-ink/8 bg-paper/50 p-4">
-                <div className="flex flex-wrap items-baseline justify-between gap-2">
-                  <p className="text-[13px] font-medium">创作画像</p>
-                  <span className="text-[11.5px] text-ink-faint">决定题材写法、叙事视角、文风、节奏与故事驱动力；修改只影响后续章节</span>
-                </div>
                 {profileOptions ? (
-                  <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                    <label className="text-[11.5px] text-ink-faint">
-                      一级题材
-                      <select
-                        className="field mt-1"
-                        value={profile.primary}
-                        disabled={hasCanon || phase === 'creating'}
-                        onChange={(event) => changeProfilePrimary(event.target.value)}
-                      >
-                        {profileOptions.genres.map((genre) => (
-                          <option key={genre.id} value={genre.id}>{genre.label}</option>
-                        ))}
-                      </select>
-                    </label>
-                    <label className="text-[11.5px] text-ink-faint">
-                      细分题材
-                      <select
-                        className="field mt-1"
-                        value={profile.subgenre ?? 'general'}
-                        disabled={hasCanon || phase === 'creating'}
-                        onChange={(event) => setProfile((prev) => ({ ...prev, subgenre: event.target.value, source: 'user' }))}
-                      >
-                        {(selectedGenreOption?.subgenres.length ? selectedGenreOption.subgenres : [{ id: 'general', label: '通用' }])
-                          .map((subgenre) => (
-                            <option key={subgenre.id} value={subgenre.id}>{subgenre.label}</option>
-                          ))}
-                      </select>
-                    </label>
-                    <label className="text-[11.5px] text-ink-faint">
-                      叙事视角
-                      <select
-                        className="field mt-1"
-                        value={profile.pov ?? 'third_person_limited'}
-                        disabled={hasCanon || phase === 'creating'}
-                        onChange={(event) => setProfile((prev) => ({ ...prev, pov: event.target.value, source: 'user' }))}
-                      >
-                        {profileOptions.povs.map((pov) => <option key={pov.id} value={pov.id}>{pov.label}</option>)}
-                      </select>
-                    </label>
-                    <label className="text-[11.5px] text-ink-faint">
-                      语言风格
-                      <select
-                        className="field mt-1"
-                        value={profile.voice ?? 'conversational'}
-                        disabled={hasCanon || phase === 'creating'}
-                        onChange={(event) => setProfile((prev) => ({ ...prev, voice: event.target.value, source: 'user' }))}
-                      >
-                        {profileOptions.voices.map((voice) => <option key={voice.id} value={voice.id}>{voice.label}</option>)}
-                      </select>
-                    </label>
-                    <label className="text-[11.5px] text-ink-faint">
-                      叙事节奏
-                      <select
-                        className="field mt-1"
-                        value={profile.pacing ?? 'fast'}
-                        disabled={hasCanon || phase === 'creating'}
-                        onChange={(event) => setProfile((prev) => ({ ...prev, pacing: event.target.value, source: 'user' }))}
-                      >
-                        {profileOptions.pacings.map((pacing) => <option key={pacing.id} value={pacing.id}>{pacing.label}</option>)}
-                      </select>
-                    </label>
-                    <label className="text-[11.5px] text-ink-faint">
-                      故事驱动力
-                      <select
-                        className="field mt-1"
-                        value={profile.storyDrive ?? 'career'}
-                        disabled={hasCanon || phase === 'creating'}
-                        onChange={(event) => setProfile((prev) => ({ ...prev, storyDrive: event.target.value, source: 'user' }))}
-                      >
-                        {profileOptions.storyDrives.map((drive) => <option key={drive.id} value={drive.id}>{drive.label}</option>)}
-                      </select>
-                    </label>
+                  <WritingProfileFields
+                    options={profileOptions}
+                    selection={profile}
+                    disabled={hasCanon || phase === 'creating'}
+                    onPrimaryChange={(primary) => changeProfilePrimary(primary, 'user')}
+                    onChange={changeProfilePatch}
+                    onResetRecommended={resetProfileRecommended}
+                  />
+                ) : profileOptionsError ? (
+                  <div className="flex flex-wrap items-center justify-between gap-3 text-[12px] text-brick">
+                    <p>创作画像选项加载失败：当前无法选择画像，请重试或刷新页面。</p>
+                    <Button variant="ghost" onClick={() => setProfileOptionsAttempt((count) => count + 1)}>重试</Button>
                   </div>
                 ) : (
-                  <p className="mt-2 text-[11.5px] text-ink-faint">正在加载创作画像选项…</p>
+                  <p className="text-[11.5px] text-ink-faint">正在加载创作画像选项…</p>
                 )}
-                <p className="mt-2 text-[11px] leading-relaxed text-ink-faint">
-                  {selectedGenreOption
-                    ? `当前画像：${selectedGenreOption.label} · ${selectedGenreOption.description}；支持随时在书籍详情页调整。`
-                    : '未选择时按传统创作模式运行。'}
-                </p>
               </div>
 
               <div className="flex items-center justify-between border-t border-ink/8 pt-5">
                 <p className="text-[12px] text-ink-faint">
                   预计 {volumes} 卷 · 每卷 {volumeSize} 章 · 全书约 {formatWords(totalWords)} 字
                 </p>
-                <button
+                <Button
+                  variant="primary"
+                  icon={<Sparkles size={15} />}
                   disabled={!canNext || phase === 'creating'}
                   onClick={() => { void generate(); }}
-                  className="inline-flex h-10 items-center gap-2 rounded-xl bg-teal-600 px-4 text-[13.5px] font-medium text-white transition hover:bg-teal-500 disabled:cursor-not-allowed disabled:opacity-45"
                 >
-                  <Sparkles size={15} />
                   {hasCanon ? '保存书名' : bookId ? '重新生成设定卡' : '生成设定卡'}
-                </button>
+                </Button>
               </div>
             </div>
           ) : null}
@@ -1007,38 +985,26 @@ export default function NewBook() {
                   ) : null}
                   <div className="mt-5 flex flex-wrap gap-2.5 border-t border-ink/8 pt-5">
                     {salvage ? (
-                      <button
-                        onClick={() => openCanonEditor(salvage)}
-                        className="inline-flex h-10 items-center gap-2 rounded-xl bg-teal-600 px-4 text-[13.5px] font-medium text-white hover:bg-teal-500"
-                      >
-                        <Users size={14} /> 手动补齐人物
-                      </button>
+                      <Button variant="primary" icon={<Users size={14} />} onClick={() => openCanonEditor(salvage)}>
+                        手动补齐人物
+                      </Button>
                     ) : null}
-                    <button
+                    <Button
+                      variant={salvage ? 'ghost' : 'primary'}
+                      icon={<RotateCcw size={14} />}
                       onClick={() => { void retry(); }}
-                      className={cn(
-                        'inline-flex h-10 items-center gap-2 rounded-xl px-4 text-[13.5px] font-medium',
-                        salvage
-                          ? 'border border-ink/12 bg-white text-ink hover:border-teal-500/40'
-                          : 'bg-teal-600 text-white hover:bg-teal-500',
-                      )}
                     >
-                      <RotateCcw size={14} /> 重试生成
-                    </button>
-                    <button
-                      onClick={backToEdit}
-                      className="inline-flex h-10 items-center rounded-xl border border-ink/12 bg-white px-4 text-[13.5px] text-ink hover:border-teal-500/40"
-                    >
-                      返回修改
-                    </button>
-                    <button
-                      onClick={requestDelete}
+                      重试生成
+                    </Button>
+                    <Button variant="ghost" onClick={backToEdit}>返回修改</Button>
+                    <Button
+                      variant="danger"
+                      icon={deleting ? <Loader2 size={14} className="animate-spin" /> : <Trash2 size={14} />}
                       disabled={deleting}
-                      className="inline-flex h-10 items-center gap-2 rounded-xl border border-brick/25 bg-white px-4 text-[13.5px] text-brick hover:bg-brick/[0.04] disabled:opacity-50"
+                      onClick={requestDelete}
                     >
-                      {deleting ? <Loader2 size={14} className="animate-spin" /> : <Trash2 size={14} />}
                       删除这本书
-                    </button>
+                    </Button>
                   </div>
                 </div>
               ) : null}
@@ -1086,21 +1052,15 @@ export default function NewBook() {
                         </p>
                       ) : null}
                       <div className="mt-4 flex flex-wrap items-center gap-2.5">
-                        <button
+                        <Button
+                          variant="primary"
+                          icon={canonSaving ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}
+                          disabled={canonSaving}
                           onClick={() => { void saveCanonEdit(); }}
-                          disabled={canonSaving}
-                          className="inline-flex h-10 items-center gap-2 rounded-xl bg-teal-600 px-4 text-[13.5px] font-medium text-white hover:bg-teal-500 disabled:opacity-60"
                         >
-                          {canonSaving ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}
                           {canonSaving ? '保存中' : '保存设定卡'}
-                        </button>
-                        <button
-                          onClick={closeCanonEditor}
-                          disabled={canonSaving}
-                          className="inline-flex h-10 items-center rounded-xl border border-ink/12 bg-white px-4 text-[13.5px] text-ink hover:border-teal-500/40 disabled:opacity-60"
-                        >
-                          取消
-                        </button>
+                        </Button>
+                        <Button variant="ghost" disabled={canonSaving} onClick={closeCanonEditor}>取消</Button>
                         <p className="text-[11px] leading-relaxed text-ink-faint">
                           保存后立即生效；已生成的章节不受影响，只作用于后续章节。
                         </p>
@@ -1114,33 +1074,26 @@ export default function NewBook() {
 
                   <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-ink/8 pt-5">
                     <div className="flex items-center gap-2">
-                      <button
-                        onClick={() => { setStep(1); setPhase('form'); }}
+                      <Button
+                        variant="ghost"
+                        icon={<ArrowLeft size={14} />}
                         disabled={canonDraftOpen}
-                        className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-ink/12 bg-white px-3.5 text-[13px] text-ink-soft hover:border-teal-500/40 disabled:opacity-50"
+                        onClick={() => { setStep(1); setPhase('form'); }}
                       >
-                        <ArrowLeft size={14} /> 上一步
-                      </button>
+                        上一步
+                      </Button>
                       {!canonDraftOpen ? (
-                        <button
-                          onClick={() => openCanonEditor(canon)}
-                          className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-ink/12 bg-white px-3.5 text-[13px] text-ink-soft hover:border-teal-500/40"
-                        >
-                          <Users size={14} /> 编辑人物
-                        </button>
+                        <Button variant="ghost" icon={<Users size={14} />} onClick={() => openCanonEditor(canon)}>
+                          编辑人物
+                        </Button>
                       ) : null}
                       <p className="max-w-[260px] text-[11.5px] leading-relaxed text-ink-faint">
                         设定卡会注入每一章的写作与审稿；人物与铁律可随时修改。
                       </p>
                     </div>
-                    <button
-                      onClick={() => setStep(3)}
-                      disabled={canonDraftOpen}
-                      className="inline-flex h-10 items-center gap-2 rounded-xl bg-teal-600 px-4 text-[13.5px] font-medium text-white hover:bg-teal-500 disabled:opacity-60"
-                    >
-                      下一步
-                      <ArrowRight size={15} />
-                    </button>
+                    <Button variant="primary" disabled={canonDraftOpen} onClick={() => setStep(3)}>
+                      <span className="inline-flex items-center gap-1.5">下一步<ArrowRight size={15} /></span>
+                    </Button>
                   </div>
                 </div>
               ) : null}
@@ -1172,34 +1125,53 @@ export default function NewBook() {
                 {volumes > 6 ? <p className="pl-1 text-[11.5px] text-ink-faint">其余 {volumes - 6} 卷将在触发时展开</p> : null}
               </div>
               <div className="mt-6 flex flex-wrap items-center gap-3 border-t border-ink/8 pt-5">
-                <button
+                <Button
+                  variant="primary"
+                  icon={<Sparkles size={15} />}
+                  disabled={startingVolume}
                   onClick={() => { void startFirstVolume(); }}
-                  className="inline-flex h-10 items-center gap-2 rounded-xl bg-teal-600 px-4 text-[13.5px] font-medium text-white hover:bg-teal-500"
                 >
-                  <Sparkles size={15} />
-                  {user?.plan === 'trial' ? '生成第一章' : '生成第一卷'}
-                </button>
-                <button
+                  {startingVolume ? '正在启动…' : user?.plan === 'trial' ? '生成第一章' : '生成第一卷'}
+                </Button>
+                <Button
+                  variant="ghost"
                   onClick={() => {
                     if (user?.id) clearDraft(user.id);
                     navigate(`/app/books/${bookId}`);
                   }}
-                  className="inline-flex h-10 items-center rounded-xl border border-ink/12 bg-white px-4 text-[13.5px] text-ink hover:border-teal-500/40"
                 >
                   稍后再说
-                </button>
-                <button
-                  onClick={() => setStep(2)}
-                  className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-ink/12 bg-white px-3.5 text-[13px] text-ink-soft hover:border-teal-500/40"
-                >
-                  <ArrowLeft size={14} /> 上一步
-                </button>
+                </Button>
+                <Button variant="ghost" icon={<ArrowLeft size={14} />} onClick={() => setStep(2)}>上一步</Button>
               </div>
             </div>
           ) : null}
         </div>
 
         <aside className="space-y-4">
+          {step === 1 ? (
+            <div className="rounded-2xl border border-ink/8 bg-white/60 p-5">
+              <div className="flex items-center justify-between gap-2">
+                <p className="label">创作画像摘要</p>
+                {profile.source === 'user' ? (
+                  <span className="chip border-clay/25 bg-clay/[0.06] text-clay">已自定义</span>
+                ) : (
+                  <span className="chip border-teal-600/20 bg-teal-600/[0.06] text-teal-700">题材推荐</span>
+                )}
+              </div>
+              <dl className="mt-3 space-y-2">
+                {profileSummary.map((item) => (
+                  <div key={item.label} className="flex items-start justify-between gap-3 text-[12px]">
+                    <dt className="shrink-0 text-ink-faint">{item.label}</dt>
+                    <dd className="text-right text-ink-soft">{item.value}</dd>
+                  </div>
+                ))}
+              </dl>
+              <p className="mt-3 border-t border-ink/8 pt-3 text-[11px] leading-relaxed text-ink-faint">
+                画像决定生成时的题材写法与文风口径，可在书籍详情页随时调整，只影响后续章节。
+              </p>
+            </div>
+          ) : null}
           <div className="surface-muted p-5">
             <p className="label">这一本会得到什么</p>
             <ul className="mt-3 space-y-2.5 text-[12.5px] leading-relaxed text-ink-soft">

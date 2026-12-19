@@ -99,6 +99,7 @@ export function runQc(text: string, options: QcOptions = {}): QcReport {
     aiCount,
     imageCount,
     outsideQuoteCount: outside,
+    allowFirstPerson: Boolean(options.allowFirstPerson),
   };
 }
 

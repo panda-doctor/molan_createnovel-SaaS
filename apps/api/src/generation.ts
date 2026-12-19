@@ -12,9 +12,10 @@ import {
   buildSummaryPrompt,
   chapterPlanFromBeats,
   decide,
+  effectiveGenreProfile,
   endingGuidanceFor,
   formatIssues,
-  genreProfileFor,
+  genreReviewRubricFor,
   inspectDuplicateText,
   inspectEnding,
   parseBeatSheet,
@@ -292,8 +293,8 @@ async function buildVolume(
 
   const start = (volumeIndex - 1) * book.volume_size + 1;
   const count = Math.min(book.volume_size, book.total_chapters - start + 1);
-  const genre = genreProfileFor(book.genre, book.topic);
   const writingProfile = options.profile !== undefined ? options.profile : profileFromRow(book);
+  const genre = effectiveGenreProfile(book.genre, book.topic, writingProfile);
   const canon = parseJson<Record<string, unknown>>(book.canon_json, {});
   const promptCanon = projectCanonForPrompt(canon, genre);
   const mainLine = (promptCanon.main_line ?? {}) as Record<string, unknown>;
@@ -981,7 +982,7 @@ async function produceChapter(
     : '无';
 
   const outlineText = `本卷主题：${volume.theme}\n本章任务：${chapterTask || '按主线推进，制造新的阻力'}`;
-  const genreProfile = genreProfileFor(book.genre, book.topic);
+  const genreProfile = effectiveGenreProfile(book.genre, book.topic, profile);
   const promptCanon = projectCanonForPrompt(canon, genreProfile);
   const beat = chapterBeatFor(volume, chapterIndex);
   const recentEndings = recentEndingsFor(book.id, chapterIndex);
@@ -1013,6 +1014,7 @@ async function produceChapter(
     volumeTheme: volume.theme,
     genre: book.genre,
     topic: book.topic,
+    genreProfile,
     beat,
     recentEndings,
     endingGuidance,
@@ -1031,6 +1033,7 @@ async function produceChapter(
     // 人物当前状态只列差异；没有状态记录时同样不产生该段
     characterStates: statesText,
     writingProfileBlock,
+    pov: profile?.narrative.pov,
     targetWords,
   });
 
@@ -1101,7 +1104,7 @@ async function produceChapter(
       mock: () => JSON.stringify(mockReview()),
     });
 
-    report = parseReview(review.content);
+    report = parseReview(review.content, profile ? genreReviewRubricFor(profile) : undefined);
     const verdict = decide(report, qc);
     pass = verdict.pass;
     if (pass || round === 2) break;
@@ -1297,4 +1300,3 @@ export function recoverStaleJobs(): void {
 
   if (stale.length) logger.warn('stale_jobs_recovered', { total: stale.length, resumed, failed });
 }
-
