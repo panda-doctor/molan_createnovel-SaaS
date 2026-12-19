@@ -3,6 +3,7 @@ import type {
   CreateBookResult, Job, LlmProvider, MeUsage, MetricsResponse, Notification, PaidPlanId, PlanBookResult,
   ProviderModelsResponse, StoryCheckResponse, StoryGraphLayout, StoryGraphResponse, User, VersionItem,
   WritingProfile, WritingProfileOptions, WritingProfileSelection,
+  CommercialReview, SubmissionRecord, ProfileHistoryItem,
 } from './types';
 
 export class ApiError extends Error {
@@ -134,6 +135,33 @@ export const api = {
     }>(`/books/${id}/profile`, {
       method: 'PATCH',
       body: JSON.stringify({ writingProfile }),
+    }),
+  profileHistory: (id: string) =>
+    request<{ items: ProfileHistoryItem[] }>(`/books/${id}/profile-history`),
+  commercialReviews: (id: string) =>
+    request<{ items: CommercialReview[] }>(`/books/${id}/commercial-reviews`),
+  createCommercialReview: (id: string, reviewScope: 'opening' | 'volume' | 'book' = 'opening') =>
+    request<CommercialReview & { ok?: boolean }>(`/books/${id}/commercial-reviews`, {
+      method: 'POST',
+      body: JSON.stringify({ reviewScope }),
+    }),
+  submissions: (id: string) =>
+    request<{ items: SubmissionRecord[] }>(`/books/${id}/submissions`),
+  createSubmission: (id: string, payload: {
+    platform: string; reviewStatus?: string; contractStatus?: string;
+    editorScore?: number | null; rejectReason?: string; submittedAt?: string; signedAt?: string;
+  }) =>
+    request<{ ok: boolean; id: string }>(`/books/${id}/submissions`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateSubmission: (id: string, submissionId: string, payload: {
+    platform?: string; reviewStatus?: string; contractStatus?: string;
+    editorScore?: number | null; rejectReason?: string; submittedAt?: string; signedAt?: string;
+  }) =>
+    request<{ ok: boolean; id: string }>(`/books/${id}/submissions/${submissionId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
     }),
   createBook: (input: Record<string, unknown>) =>
     request<CreateBookResult>('/books', { method: 'POST', body: JSON.stringify(input) }),

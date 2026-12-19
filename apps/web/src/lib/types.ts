@@ -450,12 +450,36 @@ export interface ReviewIssue {
   suggestion?: string;
 }
 
+export interface GenreReviewDimensionResult {
+  key: string;
+  score: number;
+  weight: number;
+  reason: string;
+}
+
+export interface GenreReviewIssueResult {
+  category: string;
+  severity: 'P0' | 'P1' | 'P2';
+  description: string;
+  suggestion: string;
+}
+
+export interface GenreReviewResult {
+  genreMatchScore: number;
+  styleConsistencyScore: number;
+  narrativeScore: number;
+  readerEngagementScore: number;
+  dimensions: GenreReviewDimensionResult[];
+  genreIssues: GenreReviewIssueResult[];
+}
+
 export interface ReviewReport {
   verdict?: string;
   dimensions?: Record<string, number>;
   issues?: ReviewIssue[];
   overall?: string;
   rounds?: number;
+  genreReview?: GenreReviewResult | null;
 }
 
 export interface ProseMetrics {
@@ -492,6 +516,8 @@ export interface ChapterDetail {
   aiModel?: string | null;
   qc: QcReport | null;
   review: ReviewReport | null;
+  /** 本章生成时固定的创作画像快照；旧书/legacy 为 null */
+  writingProfile?: WritingProfile | null;
   metrics: ProseMetrics | null;
   /** 人工打回原因；空字符串表示没有待处理意见 */
   reviewNote: string;
@@ -671,4 +697,41 @@ export interface WritingProfileOptions {
   voices: Array<{ id: string; label: string; hint: string }>;
   pacings: Array<{ id: string; label: string; hint: string }>;
   storyDrives: Array<{ id: string; label: string; hint: string }>;
+}
+
+export interface CommercialReview {
+  id: string;
+  reviewType: string;
+  reviewScope: string;
+  rubricVersion: string;
+  score: number;
+  summary?: string;
+  scores: Record<string, number>;
+  issues: Array<{ dimension?: string; severity: string; problem?: string; suggestion?: string }>;
+  model?: string | null;
+  createdAt: string;
+}
+
+export interface SubmissionRecord {
+  id: string;
+  bookId: string;
+  platform: string;
+  submittedAt: string | null;
+  reviewStatus: 'pending' | 'reviewing' | 'rejected' | 'signed';
+  editorScore: number | null;
+  rejectReason: string | null;
+  signedAt: string | null;
+  contractStatus: 'none' | 'reviewing' | 'signed';
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ProfileHistoryItem {
+  id: string;
+  action: string;
+  before: WritingProfile | null;
+  after: WritingProfile | null;
+  actor: string;
+  note: string;
+  createdAt: string;
 }

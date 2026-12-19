@@ -1,0 +1,640 @@
+{
+  "datasetId": "mystery-v1",
+  "version": "1.0.0",
+  "genre": {
+    "primary": "mystery",
+    "subgenre": "detective",
+    "label": "悬疑推理·侦探推理"
+  },
+  "base": {
+    "bookInput": {
+      "title": "雾港第七码头",
+      "genre": "悬疑推理·侦探推理",
+      "platform": "qidian",
+      "topic": "旧港区连续出现无人认领的漂流箱，年轻侦探在调查中发现所有线索都指向十年前的失踪案",
+      "coreSetting": "现代沿海港城，无超自然力量；所有推理必须基于可回溯线索。",
+      "totalChapters": 45,
+      "volumeSize": 8,
+      "wordsPerChapter": 2300
+    },
+    "writingProfile": {
+      "primary": "mystery",
+      "subgenre": "detective",
+      "platform": "qidian",
+      "pov": "third_person_limited",
+      "voice": "restrained",
+      "pacing": "suspense_driven",
+      "storyDrive": "mystery"
+    },
+    "canon": {
+      "worldview": {
+        "era_and_region": {
+          "era": "当代",
+          "region": "雾港",
+          "society": "旧港区与航运公司",
+          "atmosphere": "潮湿、压抑"
+        },
+        "core_rules": [
+          {
+            "rule": "推理必须基于已出现或本章发现的线索",
+            "applicable_to": "全书",
+            "irreversible": true
+          }
+        ]
+      },
+      "protagonist_team": [
+        {
+          "id": "C01",
+          "role": "主角",
+          "name": "沈砚",
+          "personality": "谨慎、记忆好、习惯先记录再判断",
+          "speech_style": "问题多，回答短",
+          "deep_motivation": "查清十年前兄长失踪真相",
+          "appearance_signature": "随身带一本卷边的旧笔记本",
+          "growth_arc": [
+            "回避",
+            "追查",
+            "承担真相"
+          ]
+        },
+        {
+          "id": "C02",
+          "role": "配角",
+          "name": "陆青",
+          "personality": "直觉敏锐，行动力强",
+          "speech_style": "语速快，爱打断",
+          "deep_motivation": "证明自己不是靠关系进队",
+          "appearance_signature": "袖口总沾着码头灰",
+          "growth_arc": [
+            "冲动",
+            "怀疑",
+            "合作"
+          ]
+        }
+      ],
+      "antagonist_profiles": [
+        {
+          "id": "C90",
+          "role": "反派",
+          "name": "老周",
+          "motivation_table": {
+            "想要": "掩盖旧案",
+            "害怕": "失去航运公司",
+            "软肋": "对旧友的愧疚"
+          }
+        }
+      ],
+      "main_line": {
+        "overall_goal": "查清漂流箱与十年前的失踪案的因果链",
+        "stages": [
+          {
+            "volume_range": [
+              1,
+              6
+            ],
+            "stage_goal": "从第一只漂流箱追到旧港仓库"
+          }
+        ]
+      },
+      "invariant_rules": [
+        "每条关键线索必须有来源",
+        "不隐瞒角色理应知道的信息",
+        "反转前必须存在可回溯依据"
+      ],
+      "behavior_principles": [
+        "先验证再下结论",
+        "不替证人说证词"
+      ]
+    },
+    "sampleChapter": "沈砚把编号抄进笔记本，又退到仓库门口看了一遍地面。拖拽痕迹从第三根柱子开始，方向却和潮水相反。",
+    "memory": {
+      "prevSummaries": "ch2：主角接下了一个看似普通、实际牵动主线的任务。",
+      "volumeSummaries": "",
+      "characterStates": "",
+      "recentEndings": [
+        "主角把关键物件放回桌上，没有立刻给出答案。"
+      ]
+    }
+  },
+  "cases": [
+    {
+      "id": "mystery-01",
+      "focus": "普通题材生成",
+      "chapterTask": "在日常互动中推进一次关系或认知变化",
+      "profileOverrides": {},
+      "memoryOverrides": {},
+      "beat": {
+        "task": "在日常互动中推进一次关系或认知变化",
+        "relationship_change": {
+          "characters": [
+            "沈砚",
+            "陆青"
+          ],
+          "from": "彼此保留判断",
+          "to": "愿意在关键问题上交换真实立场"
+        },
+        "characters": [
+          "沈砚",
+          "陆青"
+        ],
+        "clues": [
+          "一件与本章任务相关的关键物件"
+        ],
+        "scenes": [
+          "主场景",
+          "对照场景"
+        ],
+        "conflict_level": 2,
+        "ending": {
+          "mode": "action",
+          "note": "用具体动作或决定收住本章，不强行抛疑问"
+        },
+        "hook": null
+      },
+      "expected": {
+        "rubricVersion": "v1",
+        "minScore": 60,
+        "weights": {
+          "genre_match": 20,
+          "style_consistency": 20,
+          "narrative_quality": 20,
+          "character_voice": 15,
+          "pacing_fit": 15,
+          "reader_engagement": 10
+        },
+        "required": [
+          "普通题材生成"
+        ]
+      }
+    },
+    {
+      "id": "mystery-02",
+      "focus": "不同语言风格组合",
+      "chapterTask": "用更鲜明的语言风格重写一次关键互动",
+      "profileOverrides": {
+        "voice": "restrained"
+      },
+      "memoryOverrides": {},
+      "beat": {
+        "task": "用更鲜明的语言风格重写一次关键互动",
+        "relationship_change": {
+          "characters": [
+            "沈砚",
+            "陆青"
+          ],
+          "from": "彼此保留判断",
+          "to": "愿意在关键问题上交换真实立场"
+        },
+        "characters": [
+          "沈砚",
+          "陆青"
+        ],
+        "clues": [
+          "一件与本章任务相关的关键物件"
+        ],
+        "scenes": [
+          "主场景",
+          "对照场景"
+        ],
+        "conflict_level": 2,
+        "ending": {
+          "mode": "object",
+          "note": "用具体动作或决定收住本章，不强行抛疑问"
+        },
+        "hook": null
+      },
+      "expected": {
+        "rubricVersion": "v1",
+        "minScore": 60,
+        "weights": {
+          "genre_match": 20,
+          "style_consistency": 20,
+          "narrative_quality": 20,
+          "character_voice": 15,
+          "pacing_fit": 15,
+          "reader_engagement": 10
+        },
+        "required": [
+          "不同语言风格组合"
+        ]
+      }
+    },
+    {
+      "id": "mystery-03",
+      "focus": "不同叙事视角",
+      "chapterTask": "从第一人称视角进入同一场景",
+      "profileOverrides": {
+        "pov": "first_person"
+      },
+      "memoryOverrides": {},
+      "beat": {
+        "task": "从第一人称视角进入同一场景",
+        "relationship_change": {
+          "characters": [
+            "沈砚",
+            "陆青"
+          ],
+          "from": "彼此保留判断",
+          "to": "愿意在关键问题上交换真实立场"
+        },
+        "characters": [
+          "沈砚",
+          "陆青"
+        ],
+        "clues": [
+          "一件与本章任务相关的关键物件"
+        ],
+        "scenes": [
+          "主场景",
+          "对照场景"
+        ],
+        "conflict_level": 2,
+        "ending": {
+          "mode": "decision",
+          "note": "用具体动作或决定收住本章，不强行抛疑问"
+        },
+        "hook": null
+      },
+      "expected": {
+        "rubricVersion": "v1",
+        "minScore": 60,
+        "weights": {
+          "genre_match": 20,
+          "style_consistency": 20,
+          "narrative_quality": 20,
+          "character_voice": 15,
+          "pacing_fit": 15,
+          "reader_engagement": 10
+        },
+        "required": [
+          "不同叙事视角"
+        ]
+      }
+    },
+    {
+      "id": "mystery-04",
+      "focus": "不同人物关系",
+      "chapterTask": "让两位核心人物的关系发生一次明确位移",
+      "profileOverrides": {},
+      "memoryOverrides": {},
+      "beat": {
+        "task": "让两位核心人物的关系发生一次明确位移",
+        "relationship_change": {
+          "characters": [
+            "沈砚",
+            "陆青"
+          ],
+          "from": "彼此保留判断",
+          "to": "愿意在关键问题上交换真实立场"
+        },
+        "characters": [
+          "沈砚",
+          "陆青"
+        ],
+        "clues": [
+          "一件与本章任务相关的关键物件"
+        ],
+        "scenes": [
+          "主场景",
+          "对照场景"
+        ],
+        "conflict_level": 2,
+        "ending": {
+          "mode": "emotion",
+          "note": "用具体动作或决定收住本章，不强行抛疑问"
+        },
+        "hook": null
+      },
+      "expected": {
+        "rubricVersion": "v1",
+        "minScore": 60,
+        "weights": {
+          "genre_match": 20,
+          "style_consistency": 20,
+          "narrative_quality": 20,
+          "character_voice": 15,
+          "pacing_fit": 15,
+          "reader_engagement": 10
+        },
+        "required": [
+          "不同人物关系"
+        ]
+      }
+    },
+    {
+      "id": "mystery-05",
+      "focus": "复杂情节冲突",
+      "chapterTask": "让外部压力与人物内部选择同时升级",
+      "profileOverrides": {},
+      "memoryOverrides": {},
+      "beat": {
+        "task": "让外部压力与人物内部选择同时升级",
+        "relationship_change": {
+          "characters": [
+            "沈砚",
+            "陆青"
+          ],
+          "from": "彼此保留判断",
+          "to": "愿意在关键问题上交换真实立场"
+        },
+        "characters": [
+          "沈砚",
+          "陆青"
+        ],
+        "clues": [
+          "一件与本章任务相关的关键物件"
+        ],
+        "scenes": [
+          "主场景",
+          "对照场景"
+        ],
+        "conflict_level": 4,
+        "ending": {
+          "mode": "reveal",
+          "note": "用具体动作或决定收住本章，不强行抛疑问"
+        },
+        "hook": {
+          "intensity": 1,
+          "kind": "threat",
+          "note": "外部压力被迫浮上台面",
+          "tied_to": "沈砚"
+        }
+      },
+      "expected": {
+        "rubricVersion": "v1",
+        "minScore": 60,
+        "weights": {
+          "genre_match": 20,
+          "style_consistency": 20,
+          "narrative_quality": 20,
+          "character_voice": 15,
+          "pacing_fit": 15,
+          "reader_engagement": 10
+        },
+        "required": [
+          "复杂情节冲突"
+        ]
+      }
+    },
+    {
+      "id": "mystery-06",
+      "focus": "多人物出场",
+      "chapterTask": "让至少三位人物带着各自目标进入场景",
+      "profileOverrides": {
+        "pacing": "ensemble"
+      },
+      "memoryOverrides": {},
+      "beat": {
+        "task": "让至少三位人物带着各自目标进入场景",
+        "relationship_change": {
+          "characters": [
+            "沈砚",
+            "陆青"
+          ],
+          "from": "彼此保留判断",
+          "to": "愿意在关键问题上交换真实立场"
+        },
+        "characters": [
+          "沈砚",
+          "陆青",
+          "老周"
+        ],
+        "clues": [
+          "一件与本章任务相关的关键物件"
+        ],
+        "scenes": [
+          "主场景",
+          "对照场景"
+        ],
+        "conflict_level": 2,
+        "ending": {
+          "mode": "quiet",
+          "note": "用具体动作或决定收住本章，不强行抛疑问"
+        },
+        "hook": null
+      },
+      "expected": {
+        "rubricVersion": "v1",
+        "minScore": 60,
+        "weights": {
+          "genre_match": 20,
+          "style_consistency": 20,
+          "narrative_quality": 20,
+          "character_voice": 15,
+          "pacing_fit": 15,
+          "reader_engagement": 10
+        },
+        "required": [
+          "多人物出场"
+        ]
+      }
+    },
+    {
+      "id": "mystery-07",
+      "focus": "连续章节记忆",
+      "chapterTask": "承接前文线索并修正一次误判",
+      "profileOverrides": {},
+      "memoryOverrides": {
+        "prevSummaries": "ch3：主角发现关键线索被人提前改动，开始怀疑最信任的人。"
+      },
+      "beat": {
+        "task": "承接前文线索并修正一次误判",
+        "relationship_change": {
+          "characters": [
+            "沈砚",
+            "陆青"
+          ],
+          "from": "彼此保留判断",
+          "to": "愿意在关键问题上交换真实立场"
+        },
+        "characters": [
+          "沈砚",
+          "陆青"
+        ],
+        "clues": [
+          "被提前改动的时间记录"
+        ],
+        "scenes": [
+          "主场景",
+          "对照场景"
+        ],
+        "conflict_level": 2,
+        "ending": {
+          "mode": "action",
+          "note": "用具体动作或决定收住本章，不强行抛疑问"
+        },
+        "hook": null
+      },
+      "expected": {
+        "rubricVersion": "v1",
+        "minScore": 60,
+        "weights": {
+          "genre_match": 20,
+          "style_consistency": 20,
+          "narrative_quality": 20,
+          "character_voice": 15,
+          "pacing_fit": 15,
+          "reader_engagement": 10
+        },
+        "required": [
+          "连续章节记忆"
+        ]
+      }
+    },
+    {
+      "id": "mystery-08",
+      "focus": "卷末衔接",
+      "chapterTask": "在卷末完成本卷小闭环并留下可承接的下一步",
+      "profileOverrides": {},
+      "memoryOverrides": {},
+      "beat": {
+        "task": "在卷末完成本卷小闭环并留下可承接的下一步",
+        "relationship_change": {
+          "characters": [
+            "沈砚",
+            "陆青"
+          ],
+          "from": "彼此保留判断",
+          "to": "愿意在关键问题上交换真实立场"
+        },
+        "characters": [
+          "沈砚",
+          "陆青"
+        ],
+        "clues": [
+          "一件与本章任务相关的关键物件"
+        ],
+        "scenes": [
+          "主场景",
+          "对照场景"
+        ],
+        "conflict_level": 3,
+        "ending": {
+          "mode": "object",
+          "note": "用具体动作或决定收住本章，不强行抛疑问"
+        },
+        "hook": {
+          "intensity": 2,
+          "kind": "reversal",
+          "note": "卷末出现与既有判断相反的线索",
+          "tied_to": "陆青"
+        }
+      },
+      "expected": {
+        "rubricVersion": "v1",
+        "minScore": 60,
+        "weights": {
+          "genre_match": 20,
+          "style_consistency": 20,
+          "narrative_quality": 20,
+          "character_voice": 15,
+          "pacing_fit": 15,
+          "reader_engagement": 10
+        },
+        "required": [
+          "卷末衔接"
+        ]
+      }
+    },
+    {
+      "id": "mystery-09",
+      "focus": "特殊结尾处理",
+      "chapterTask": "用自然动作或情绪停顿收束，不强行制造悬念",
+      "profileOverrides": {},
+      "memoryOverrides": {},
+      "beat": {
+        "task": "用自然动作或情绪停顿收束，不强行制造悬念",
+        "relationship_change": {
+          "characters": [
+            "沈砚",
+            "陆青"
+          ],
+          "from": "彼此保留判断",
+          "to": "愿意在关键问题上交换真实立场"
+        },
+        "characters": [
+          "沈砚",
+          "陆青"
+        ],
+        "clues": [
+          "一件与本章任务相关的关键物件"
+        ],
+        "scenes": [
+          "主场景",
+          "对照场景"
+        ],
+        "conflict_level": 2,
+        "ending": {
+          "mode": "quiet",
+          "note": "人物把关键物件放回原处，做出一个不再解释的决定"
+        },
+        "hook": null
+      },
+      "expected": {
+        "rubricVersion": "v1",
+        "minScore": 60,
+        "weights": {
+          "genre_match": 20,
+          "style_consistency": 20,
+          "narrative_quality": 20,
+          "character_voice": 15,
+          "pacing_fit": 15,
+          "reader_engagement": 10
+        },
+        "required": [
+          "特殊结尾处理"
+        ]
+      }
+    },
+    {
+      "id": "mystery-10",
+      "focus": "复杂人物与设定约束",
+      "chapterTask": "在不违反铁律与人物动机的前提下解决一次两难",
+      "profileOverrides": {},
+      "memoryOverrides": {},
+      "beat": {
+        "task": "在不违反铁律与人物动机的前提下解决一次两难",
+        "relationship_change": {
+          "characters": [
+            "沈砚",
+            "陆青"
+          ],
+          "from": "彼此保留判断",
+          "to": "愿意在关键问题上交换真实立场"
+        },
+        "characters": [
+          "沈砚",
+          "陆青"
+        ],
+        "clues": [
+          "一件与本章任务相关的关键物件"
+        ],
+        "scenes": [
+          "主场景",
+          "对照场景"
+        ],
+        "conflict_level": 2,
+        "ending": {
+          "mode": "emotion",
+          "note": "用具体动作或决定收住本章，不强行抛疑问"
+        },
+        "hook": null
+      },
+      "expected": {
+        "rubricVersion": "v1",
+        "minScore": 60,
+        "weights": {
+          "genre_match": 20,
+          "style_consistency": 20,
+          "narrative_quality": 20,
+          "character_voice": 15,
+          "pacing_fit": 15,
+          "reader_engagement": 10
+        },
+        "required": [
+          "复杂人物与设定约束"
+        ]
+      }
+    }
+  ]
+}

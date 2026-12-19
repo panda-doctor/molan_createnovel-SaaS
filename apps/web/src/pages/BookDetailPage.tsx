@@ -13,6 +13,7 @@ import { CanonPreview } from '../components/book/CanonPreview';
 import { CastEditor } from '../components/book/CastEditor';
 import { PoliciesPanel } from '../components/book/PoliciesPanel';
 import { WritingProfilePanel } from '../components/book/WritingProfilePanel';
+import { CommercialReviewPanel } from '../components/book/CommercialReviewPanel';
 import { UpgradeDialog } from '../components/billing/UpgradeDialog';
 import { QuotaExhaustedDialog } from '../components/billing/QuotaExhaustedDialog';
 import { ProgressRing } from '../components/ui/ProgressRing';
@@ -640,6 +641,10 @@ export default function BookDetailPage() {
       ) : null}
 
       {error ? <p className="mt-4 rounded-xl border border-brick/20 bg-brick/5 px-4 py-2.5 text-[12.5px] text-brick">{error}</p> : null}
+
+      <div className="mt-6">
+        <CommercialReviewPanel bookId={id} />
+      </div>
 
       <div className="mt-8 grid gap-6 lg:grid-cols-[1fr_300px]">
         <div className="space-y-5">

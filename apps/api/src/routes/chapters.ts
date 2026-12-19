@@ -24,11 +24,12 @@ interface ChapterRow {
   review_note: string | null;
   /** 生成追溯（见 generation.ts 的 promptSnapshot / memoryTrace） */
   prompt_hash: string | null; prompt_versions_json: string | null; memory_json: string | null;
+  writing_profile_json?: string | null;
 }
 
 function ownChapter(userId: string, chapterId: string): ChapterRow | undefined {
   return one<ChapterRow>(
-    `SELECT c.* FROM chapters c JOIN books b ON b.id = c.book_id
+    `SELECT c.*, b.writing_profile_json FROM chapters c JOIN books b ON b.id = c.book_id
      WHERE c.id = ? AND b.user_id = ?`, chapterId, userId,
   );
 }
@@ -77,6 +78,7 @@ chaptersRouter.get('/:id', (req, res) => {
     aiModel: chapter.ai_model ?? null,
     qc: parseJson(chapter.qc_json, null),
     review: parseJson(chapter.review_json, null),
+    writingProfile: profileFromRow(chapter),
     metrics: parseJson(chapter.metrics_json, null),
     reviewNote: chapter.review_note ?? '',
     // 生成追溯：这一章用的是哪一版提示词、以及实际注入了哪些记忆（不含正文，无隐私面）

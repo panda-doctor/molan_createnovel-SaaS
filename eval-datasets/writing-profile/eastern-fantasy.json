@@ -1,0 +1,646 @@
+{
+  "datasetId": "eastern-fantasy-v1",
+  "version": "1.0.0",
+  "genre": {
+    "primary": "fantasy",
+    "subgenre": "xianxia",
+    "label": "东方玄幻·仙侠"
+  },
+  "base": {
+    "bookInput": {
+      "title": "青冥问道",
+      "genre": "东方玄幻·仙侠",
+      "platform": "fanqie",
+      "topic": "边城少年意外得到残缺剑诀，在宗门与散修之间寻找自己的道，并承担每一次破境的代价",
+      "coreSetting": "架空东方修真世界；力量体系有明确边界与代价，无游戏系统面板。",
+      "totalChapters": 120,
+      "volumeSize": 20,
+      "wordsPerChapter": 2300
+    },
+    "writingProfile": {
+      "primary": "fantasy",
+      "subgenre": "xianxia",
+      "platform": "fanqie",
+      "pov": "third_person_limited",
+      "voice": "lyrical",
+      "pacing": "growth_driven",
+      "storyDrive": "growth"
+    },
+    "canon": {
+      "worldview": {
+        "era_and_region": {
+          "era": "架空",
+          "region": "东洲青冥山",
+          "society": "宗门与边城",
+          "atmosphere": "苍茫、克制"
+        },
+        "core_rules": [
+          {
+            "rule": "每次破境必须消耗寿元或灵物，力量有明确边界",
+            "applicable_to": "全书",
+            "irreversible": true
+          }
+        ],
+        "power_system": {
+          "acquire": "吸收天地灵气",
+          "redeem": "以剑诀转化",
+          "cost": "消耗寿元或灵物",
+          "bottom_line": "不可掠夺他人寿元"
+        }
+      },
+      "protagonist_team": [
+        {
+          "id": "C01",
+          "role": "主角",
+          "name": "顾长宁",
+          "personality": "寡言、倔强、认定的事不回头",
+          "speech_style": "句子短，少用敬称",
+          "deep_motivation": "守住边城与家人",
+          "appearance_signature": "旧剑鞘缠着褪色布条",
+          "growth_arc": [
+            "自保",
+            "求道",
+            "守界"
+          ]
+        },
+        {
+          "id": "C02",
+          "role": "配角",
+          "name": "白芷",
+          "personality": "冷静、守规矩，重诺",
+          "speech_style": "语速慢，措辞克制",
+          "deep_motivation": "查清师门旧案",
+          "appearance_signature": "发间总别一枚素银簪",
+          "growth_arc": [
+            "旁观",
+            "同行",
+            "选择立场"
+          ]
+        }
+      ],
+      "antagonist_profiles": [
+        {
+          "id": "C90",
+          "role": "反派",
+          "name": "秦烈",
+          "motivation_table": {
+            "想要": "夺回宗门权柄",
+            "害怕": "被逐出师门",
+            "软肋": "旧日誓言"
+          }
+        }
+      ],
+      "main_line": {
+        "overall_goal": "在宗门与边城之间走出一条不靠掠夺的修行之路",
+        "stages": [
+          {
+            "volume_range": [
+              1,
+              6
+            ],
+            "stage_goal": "从边城试炼进入青冥宗，学会承担力量代价"
+          }
+        ]
+      },
+      "invariant_rules": [
+        "每次力量提升必须有过程与代价",
+        "不得出现游戏系统面板",
+        "重要战斗必须改变人物或势力关系"
+      ],
+      "behavior_principles": [
+        "不拿无辜者做代价",
+        "答应的事必须做到"
+      ]
+    },
+    "sampleChapter": "剑锋停在石阶前半寸，顾长宁收腕，把涌上喉间的腥甜咽了回去。石缝里的青苔被剑气削去一层，露出下面旧得发黑的刻痕。",
+    "memory": {
+      "prevSummaries": "ch2：主角接下了一个看似普通、实际牵动主线的任务。",
+      "volumeSummaries": "",
+      "characterStates": "",
+      "recentEndings": [
+        "主角把关键物件放回桌上，没有立刻给出答案。"
+      ]
+    }
+  },
+  "cases": [
+    {
+      "id": "eastern-fantasy-01",
+      "focus": "普通题材生成",
+      "chapterTask": "在日常互动中推进一次关系或认知变化",
+      "profileOverrides": {},
+      "memoryOverrides": {},
+      "beat": {
+        "task": "在日常互动中推进一次关系或认知变化",
+        "relationship_change": {
+          "characters": [
+            "顾长宁",
+            "白芷"
+          ],
+          "from": "彼此保留判断",
+          "to": "愿意在关键问题上交换真实立场"
+        },
+        "characters": [
+          "顾长宁",
+          "白芷"
+        ],
+        "clues": [
+          "一件与本章任务相关的关键物件"
+        ],
+        "scenes": [
+          "主场景",
+          "对照场景"
+        ],
+        "conflict_level": 2,
+        "ending": {
+          "mode": "action",
+          "note": "用具体动作或决定收住本章，不强行抛疑问"
+        },
+        "hook": null
+      },
+      "expected": {
+        "rubricVersion": "v1",
+        "minScore": 60,
+        "weights": {
+          "genre_match": 20,
+          "style_consistency": 20,
+          "narrative_quality": 20,
+          "character_voice": 15,
+          "pacing_fit": 15,
+          "reader_engagement": 10
+        },
+        "required": [
+          "普通题材生成"
+        ]
+      }
+    },
+    {
+      "id": "eastern-fantasy-02",
+      "focus": "不同语言风格组合",
+      "chapterTask": "用更鲜明的语言风格重写一次关键互动",
+      "profileOverrides": {
+        "voice": "restrained"
+      },
+      "memoryOverrides": {},
+      "beat": {
+        "task": "用更鲜明的语言风格重写一次关键互动",
+        "relationship_change": {
+          "characters": [
+            "顾长宁",
+            "白芷"
+          ],
+          "from": "彼此保留判断",
+          "to": "愿意在关键问题上交换真实立场"
+        },
+        "characters": [
+          "顾长宁",
+          "白芷"
+        ],
+        "clues": [
+          "一件与本章任务相关的关键物件"
+        ],
+        "scenes": [
+          "主场景",
+          "对照场景"
+        ],
+        "conflict_level": 2,
+        "ending": {
+          "mode": "object",
+          "note": "用具体动作或决定收住本章，不强行抛疑问"
+        },
+        "hook": null
+      },
+      "expected": {
+        "rubricVersion": "v1",
+        "minScore": 60,
+        "weights": {
+          "genre_match": 20,
+          "style_consistency": 20,
+          "narrative_quality": 20,
+          "character_voice": 15,
+          "pacing_fit": 15,
+          "reader_engagement": 10
+        },
+        "required": [
+          "不同语言风格组合"
+        ]
+      }
+    },
+    {
+      "id": "eastern-fantasy-03",
+      "focus": "不同叙事视角",
+      "chapterTask": "从第一人称视角进入同一场景",
+      "profileOverrides": {
+        "pov": "first_person"
+      },
+      "memoryOverrides": {},
+      "beat": {
+        "task": "从第一人称视角进入同一场景",
+        "relationship_change": {
+          "characters": [
+            "顾长宁",
+            "白芷"
+          ],
+          "from": "彼此保留判断",
+          "to": "愿意在关键问题上交换真实立场"
+        },
+        "characters": [
+          "顾长宁",
+          "白芷"
+        ],
+        "clues": [
+          "一件与本章任务相关的关键物件"
+        ],
+        "scenes": [
+          "主场景",
+          "对照场景"
+        ],
+        "conflict_level": 2,
+        "ending": {
+          "mode": "decision",
+          "note": "用具体动作或决定收住本章，不强行抛疑问"
+        },
+        "hook": null
+      },
+      "expected": {
+        "rubricVersion": "v1",
+        "minScore": 60,
+        "weights": {
+          "genre_match": 20,
+          "style_consistency": 20,
+          "narrative_quality": 20,
+          "character_voice": 15,
+          "pacing_fit": 15,
+          "reader_engagement": 10
+        },
+        "required": [
+          "不同叙事视角"
+        ]
+      }
+    },
+    {
+      "id": "eastern-fantasy-04",
+      "focus": "不同人物关系",
+      "chapterTask": "让两位核心人物的关系发生一次明确位移",
+      "profileOverrides": {},
+      "memoryOverrides": {},
+      "beat": {
+        "task": "让两位核心人物的关系发生一次明确位移",
+        "relationship_change": {
+          "characters": [
+            "顾长宁",
+            "白芷"
+          ],
+          "from": "彼此保留判断",
+          "to": "愿意在关键问题上交换真实立场"
+        },
+        "characters": [
+          "顾长宁",
+          "白芷"
+        ],
+        "clues": [
+          "一件与本章任务相关的关键物件"
+        ],
+        "scenes": [
+          "主场景",
+          "对照场景"
+        ],
+        "conflict_level": 2,
+        "ending": {
+          "mode": "emotion",
+          "note": "用具体动作或决定收住本章，不强行抛疑问"
+        },
+        "hook": null
+      },
+      "expected": {
+        "rubricVersion": "v1",
+        "minScore": 60,
+        "weights": {
+          "genre_match": 20,
+          "style_consistency": 20,
+          "narrative_quality": 20,
+          "character_voice": 15,
+          "pacing_fit": 15,
+          "reader_engagement": 10
+        },
+        "required": [
+          "不同人物关系"
+        ]
+      }
+    },
+    {
+      "id": "eastern-fantasy-05",
+      "focus": "复杂情节冲突",
+      "chapterTask": "让外部压力与人物内部选择同时升级",
+      "profileOverrides": {},
+      "memoryOverrides": {},
+      "beat": {
+        "task": "让外部压力与人物内部选择同时升级",
+        "relationship_change": {
+          "characters": [
+            "顾长宁",
+            "白芷"
+          ],
+          "from": "彼此保留判断",
+          "to": "愿意在关键问题上交换真实立场"
+        },
+        "characters": [
+          "顾长宁",
+          "白芷"
+        ],
+        "clues": [
+          "一件与本章任务相关的关键物件"
+        ],
+        "scenes": [
+          "主场景",
+          "对照场景"
+        ],
+        "conflict_level": 4,
+        "ending": {
+          "mode": "reveal",
+          "note": "用具体动作或决定收住本章，不强行抛疑问"
+        },
+        "hook": {
+          "intensity": 1,
+          "kind": "threat",
+          "note": "外部压力被迫浮上台面",
+          "tied_to": "顾长宁"
+        }
+      },
+      "expected": {
+        "rubricVersion": "v1",
+        "minScore": 60,
+        "weights": {
+          "genre_match": 20,
+          "style_consistency": 20,
+          "narrative_quality": 20,
+          "character_voice": 15,
+          "pacing_fit": 15,
+          "reader_engagement": 10
+        },
+        "required": [
+          "复杂情节冲突"
+        ]
+      }
+    },
+    {
+      "id": "eastern-fantasy-06",
+      "focus": "多人物出场",
+      "chapterTask": "让至少三位人物带着各自目标进入场景",
+      "profileOverrides": {
+        "pacing": "ensemble"
+      },
+      "memoryOverrides": {},
+      "beat": {
+        "task": "让至少三位人物带着各自目标进入场景",
+        "relationship_change": {
+          "characters": [
+            "顾长宁",
+            "白芷"
+          ],
+          "from": "彼此保留判断",
+          "to": "愿意在关键问题上交换真实立场"
+        },
+        "characters": [
+          "顾长宁",
+          "白芷",
+          "秦烈"
+        ],
+        "clues": [
+          "一件与本章任务相关的关键物件"
+        ],
+        "scenes": [
+          "主场景",
+          "对照场景"
+        ],
+        "conflict_level": 2,
+        "ending": {
+          "mode": "quiet",
+          "note": "用具体动作或决定收住本章，不强行抛疑问"
+        },
+        "hook": null
+      },
+      "expected": {
+        "rubricVersion": "v1",
+        "minScore": 60,
+        "weights": {
+          "genre_match": 20,
+          "style_consistency": 20,
+          "narrative_quality": 20,
+          "character_voice": 15,
+          "pacing_fit": 15,
+          "reader_engagement": 10
+        },
+        "required": [
+          "多人物出场"
+        ]
+      }
+    },
+    {
+      "id": "eastern-fantasy-07",
+      "focus": "连续章节记忆",
+      "chapterTask": "承接前文线索并修正一次误判",
+      "profileOverrides": {},
+      "memoryOverrides": {
+        "prevSummaries": "ch3：主角发现关键线索被人提前改动，开始怀疑最信任的人。"
+      },
+      "beat": {
+        "task": "承接前文线索并修正一次误判",
+        "relationship_change": {
+          "characters": [
+            "顾长宁",
+            "白芷"
+          ],
+          "from": "彼此保留判断",
+          "to": "愿意在关键问题上交换真实立场"
+        },
+        "characters": [
+          "顾长宁",
+          "白芷"
+        ],
+        "clues": [
+          "被提前改动的时间记录"
+        ],
+        "scenes": [
+          "主场景",
+          "对照场景"
+        ],
+        "conflict_level": 2,
+        "ending": {
+          "mode": "action",
+          "note": "用具体动作或决定收住本章，不强行抛疑问"
+        },
+        "hook": null
+      },
+      "expected": {
+        "rubricVersion": "v1",
+        "minScore": 60,
+        "weights": {
+          "genre_match": 20,
+          "style_consistency": 20,
+          "narrative_quality": 20,
+          "character_voice": 15,
+          "pacing_fit": 15,
+          "reader_engagement": 10
+        },
+        "required": [
+          "连续章节记忆"
+        ]
+      }
+    },
+    {
+      "id": "eastern-fantasy-08",
+      "focus": "卷末衔接",
+      "chapterTask": "在卷末完成本卷小闭环并留下可承接的下一步",
+      "profileOverrides": {},
+      "memoryOverrides": {},
+      "beat": {
+        "task": "在卷末完成本卷小闭环并留下可承接的下一步",
+        "relationship_change": {
+          "characters": [
+            "顾长宁",
+            "白芷"
+          ],
+          "from": "彼此保留判断",
+          "to": "愿意在关键问题上交换真实立场"
+        },
+        "characters": [
+          "顾长宁",
+          "白芷"
+        ],
+        "clues": [
+          "一件与本章任务相关的关键物件"
+        ],
+        "scenes": [
+          "主场景",
+          "对照场景"
+        ],
+        "conflict_level": 3,
+        "ending": {
+          "mode": "object",
+          "note": "用具体动作或决定收住本章，不强行抛疑问"
+        },
+        "hook": {
+          "intensity": 2,
+          "kind": "reversal",
+          "note": "卷末出现与既有判断相反的线索",
+          "tied_to": "白芷"
+        }
+      },
+      "expected": {
+        "rubricVersion": "v1",
+        "minScore": 60,
+        "weights": {
+          "genre_match": 20,
+          "style_consistency": 20,
+          "narrative_quality": 20,
+          "character_voice": 15,
+          "pacing_fit": 15,
+          "reader_engagement": 10
+        },
+        "required": [
+          "卷末衔接"
+        ]
+      }
+    },
+    {
+      "id": "eastern-fantasy-09",
+      "focus": "特殊结尾处理",
+      "chapterTask": "用自然动作或情绪停顿收束，不强行制造悬念",
+      "profileOverrides": {},
+      "memoryOverrides": {},
+      "beat": {
+        "task": "用自然动作或情绪停顿收束，不强行制造悬念",
+        "relationship_change": {
+          "characters": [
+            "顾长宁",
+            "白芷"
+          ],
+          "from": "彼此保留判断",
+          "to": "愿意在关键问题上交换真实立场"
+        },
+        "characters": [
+          "顾长宁",
+          "白芷"
+        ],
+        "clues": [
+          "一件与本章任务相关的关键物件"
+        ],
+        "scenes": [
+          "主场景",
+          "对照场景"
+        ],
+        "conflict_level": 2,
+        "ending": {
+          "mode": "quiet",
+          "note": "人物把关键物件放回原处，做出一个不再解释的决定"
+        },
+        "hook": null
+      },
+      "expected": {
+        "rubricVersion": "v1",
+        "minScore": 60,
+        "weights": {
+          "genre_match": 20,
+          "style_consistency": 20,
+          "narrative_quality": 20,
+          "character_voice": 15,
+          "pacing_fit": 15,
+          "reader_engagement": 10
+        },
+        "required": [
+          "特殊结尾处理"
+        ]
+      }
+    },
+    {
+      "id": "eastern-fantasy-10",
+      "focus": "复杂人物与设定约束",
+      "chapterTask": "在不违反铁律与人物动机的前提下解决一次两难",
+      "profileOverrides": {},
+      "memoryOverrides": {},
+      "beat": {
+        "task": "在不违反铁律与人物动机的前提下解决一次两难",
+        "relationship_change": {
+          "characters": [
+            "顾长宁",
+            "白芷"
+          ],
+          "from": "彼此保留判断",
+          "to": "愿意在关键问题上交换真实立场"
+        },
+        "characters": [
+          "顾长宁",
+          "白芷"
+        ],
+        "clues": [
+          "一件与本章任务相关的关键物件"
+        ],
+        "scenes": [
+          "主场景",
+          "对照场景"
+        ],
+        "conflict_level": 2,
+        "ending": {
+          "mode": "emotion",
+          "note": "用具体动作或决定收住本章，不强行抛疑问"
+        },
+        "hook": null
+      },
+      "expected": {
+        "rubricVersion": "v1",
+        "minScore": 60,
+        "weights": {
+          "genre_match": 20,
+          "style_consistency": 20,
+          "narrative_quality": 20,
+          "character_voice": 15,
+          "pacing_fit": 15,
+          "reader_engagement": 10
+        },
+        "required": [
+          "复杂人物与设定约束"
+        ]
+      }
+    }
+  ]
+}

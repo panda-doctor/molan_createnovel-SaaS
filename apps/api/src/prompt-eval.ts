@@ -14,7 +14,9 @@
  *   那时评测只能验证流水线本身，不能反映真实模型差异（脚本会提示这一点）。
  */
 import {
-  CHARACTER_ROLES, buildCanonPrompt, randomOrientation, type Orientation,
+  CHARACTER_ROLES, assembleWritingProfileBlock, buildBlueprintPrompt, buildCanonPrompt,
+  buildChapterPrompt, buildReviewPrompt, buildRewritePrompt, runQc, randomOrientation,
+  type ChapterBeat, type Orientation, type WritingProfile,
 } from '@novel/engine';
 import { createHash } from 'node:crypto';
 import { apiKeyFor, llmTargetFor } from './api-key';
@@ -22,8 +24,9 @@ import { validateCanon } from './canon';
 import { exec, logEvent, many, now, one, uid } from './db';
 import { callLlm, extractJson } from './llm';
 import { logger } from './logger';
-import { mockCanon } from './mock';
-import { segmentBody, segmentDefault, segmentKeys } from './prompt-store';
+import { mockBlueprint, mockCanon, mockReview } from './mock';
+import { platformBlockFor, promptOverrides, reviewRoleText, reviewStructText, segmentBody, segmentDefault, segmentKeys, styleBlockFor } from './prompt-store';
+import { getGoldenCase, type GoldenCase } from './prompt-eval-dataset';
 
 /** 低于这个样本数，两侧差异无法与采样噪声区分——脚本会明确警告。 */
 export const MIN_TRUSTWORTHY_SAMPLES = 3;
@@ -343,4 +346,551 @@ export function estimateEvalCost(book: EvalTargetBook, samples: number): { calls
     totalChapters: book.total_chapters, volumeSize: book.volume_size, wordsPerChapter: book.words_per_chapter,
   });
   return { calls: samples * 2, promptChars: prompt.length * samples * 2 };
+}
+
+// ---------------------------------------------------------------------------
+// V1.1 通用评测框架：七类目标 + 黄金测试集
+// ---------------------------------------------------------------------------
+
+export type PromptEvalTargetId = 'canon' | 'blueprint' | 'chapter' | 'review' | 'rewrite' | 'style' | 'pacing';
+
+export interface PromptEvalVariant {
+  id: string;
+  label?: string;
+  /** undefined = 使用测试集默认画像；null = legacy 无画像 */
+  profile?: WritingProfile | null;
+  /** 可选：直接替换目标段/额外约束，用于提示词版本 A/B */
+  promptOverride?: string;
+}
+
+export interface PromptEvalTargetMetrics {
+  samples: number;
+  successRate: number;
+  avgChars: number;
+  avgLatencyMs: number;
+  metrics: Record<string, number>;
+  failures: string[];
+}
+
+export interface PromptEvalTargetResult {
+  target: PromptEvalTargetId;
+  caseId: string;
+  baseline: PromptEvalVariant;
+  candidate: PromptEvalVariant;
+  baselineMetrics: PromptEvalTargetMetrics;
+  candidateMetrics: PromptEvalTargetMetrics;
+  variables: Record<string, unknown>;
+  warning?: string;
+}
+
+export interface PromptEvalTargetDefinition {
+  target: PromptEvalTargetId;
+  label: string;
+  description: string;
+  json: boolean;
+  temperature: number;
+  maxTokens: number;
+  buildPrompt: (testCase: GoldenCase, variant: PromptEvalVariant) => string;
+  mockOutput: (testCase: GoldenCase, variant: PromptEvalVariant) => string;
+  metrics: (testCase: GoldenCase, variant: PromptEvalVariant, samples: string[], latencies: number[], failures: string[]) => PromptEvalTargetMetrics;
+}
+
+function variantProfile(testCase: GoldenCase, variant: PromptEvalVariant): WritingProfile | null {
+  return variant.profile === undefined ? testCase.writingProfile : variant.profile;
+}
+
+function variantProfileBlock(testCase: GoldenCase, variant: PromptEvalVariant): string | undefined {
+  const profile = variantProfile(testCase, variant);
+  return profile ? assembleWritingProfileBlock(profile) : undefined;
+}
+
+function chapterTargetWords(wordsPerChapter: number): { min: number; max: number } {
+  const base = Math.min(Math.max(wordsPerChapter, 1800), 2600);
+  return { min: Math.max(1800, Math.round(base * 0.9)), max: Math.min(2800, Math.round(base * 1.1)) };
+}
+
+function canonTextOf(testCase: GoldenCase): string {
+  return JSON.stringify(testCase.canon);
+}
+
+function castTextOf(testCase: GoldenCase): string {
+  return JSON.stringify((testCase.canon.protagonist_team as unknown[] | undefined) ?? []);
+}
+
+function redlineOf(testCase: GoldenCase): string {
+  const rules = (testCase.canon.invariant_rules as string[] | undefined) ?? [];
+  const principles = (testCase.canon.behavior_principles as string[] | undefined) ?? [];
+  return [...rules, ...principles].map((line) => `- ${line}`).join('\n');
+}
+
+function mainLineOf(testCase: GoldenCase): { goal: string; stages: unknown[] } {
+  const main = (testCase.canon.main_line ?? {}) as { overall_goal?: string; stages?: unknown[] };
+  return { goal: String(main.overall_goal ?? testCase.bookInput.topic), stages: Array.isArray(main.stages) ? main.stages : [] };
+}
+
+function ledgerOf(testCase: GoldenCase): string {
+  const worldview = (testCase.canon.worldview ?? {}) as Record<string, unknown>;
+  const power = (worldview.power_system ?? {}) as Record<string, string>;
+  return [power.acquire, power.redeem, power.cost, power.bottom_line].filter(Boolean).join('；');
+}
+
+function mockChapterFor(testCase: GoldenCase, variant: PromptEvalVariant): string {
+  const voice = variantProfile(testCase, variant)?.narrative.voice ?? 'default';
+  const flavor: Record<string, string> = {
+    minimal: '门开了。他停住。雨声压在窗外。她没有回头，只把杯子往前推了推。',
+    delicate: '她没有立刻回答，指尖在杯沿停了很久，像是在等一句不会轻易说出口的话。',
+    conversational: '“你先别急。”他把文件往桌上一放，“这事不是谁嗓门大谁有理。”',
+    restrained: '记录显示时间对不上。他把照片放大，门锁边缘有一道新鲜划痕。',
+    lyrical: '檐下雨线未歇，她把旧玉扣在掌心，指腹沿着缺了一角的纹路缓缓摩挲。',
+    intense: '他把文件推到桌心：“签字，或者我现在把备份发出去。”',
+    cinematic: '风沙掠过城墙，远处第一面黑旗从山脊后升起，旗角指向北门。',
+    humorous: '他盯着罚款单看了三秒，认真地把“原因”一栏又读了一遍：“在银行门口演大鹅。”',
+    default: testCase.sampleChapter,
+  };
+  const line = flavor[voice] ?? testCase.sampleChapter;
+  return [line, testCase.sampleChapter, line, testCase.sampleChapter].join('\n\n');
+}
+
+function textMetrics(testCase: GoldenCase, variant: PromptEvalVariant, samples: string[], latencies: number[], failures: string[]): PromptEvalTargetMetrics {
+  const nonEmpty = samples.filter((text) => text.trim().length > 0);
+  const profile = variantProfile(testCase, variant);
+  const qcPass = nonEmpty.filter((text) => !runQc(text, profile?.narrative.pov === 'first_person' ? { allowFirstPerson: true } : {}).hard).length;
+  const words = nonEmpty.map((text) => text.replace(/\s/g, '').length);
+  const sentences = nonEmpty.map((text) => text.split(/[。！？!?]/).filter((part) => part.trim()).length);
+  const paragraphs = nonEmpty.map((text) => text.split(/\n{2,}/).filter((part) => part.trim()).length);
+  const dialogueChars = nonEmpty.map((text) => [...text.matchAll(/“([^”]*)”/g)].reduce((sum, match) => sum + match[1].length, 0));
+  const totalChars = Math.max(1, words.reduce((sum, value) => sum + value, 0));
+  const totalSentences = Math.max(1, sentences.reduce((sum, value) => sum + value, 0));
+  const totalParagraphs = Math.max(1, paragraphs.reduce((sum, value) => sum + value, 0));
+  const repeated = nonEmpty.reduce((sum, text) => {
+    const normalized = text.replace(/\s/g, '');
+    const grams = new Map<string, number>();
+    for (let i = 0; i + 20 <= normalized.length; i += 20) {
+      const gram = normalized.slice(i, i + 20);
+      grams.set(gram, (grams.get(gram) ?? 0) + 1);
+    }
+    const dup = [...grams.values()].filter((count) => count > 1).reduce((acc, count) => acc + count - 1, 0);
+    return sum + dup;
+  }, 0);
+  const conflictMarkers = nonEmpty.reduce((sum, text) => (
+    sum + (text.match(/冲突|对峙|争执|拒绝|威胁|决定|代价|转身|沉默|质疑/g)?.length ?? 0)
+  ), 0);
+  return {
+    samples: samples.length,
+    successRate: samples.length ? nonEmpty.length / samples.length : 0,
+    avgChars: words.length ? words.reduce((sum, value) => sum + value, 0) / words.length : 0,
+    avgLatencyMs: latencies.length ? latencies.reduce((sum, value) => sum + value, 0) / latencies.length : 0,
+    metrics: {
+      qcPassRate: samples.length ? qcPass / samples.length : 0,
+      avgSentenceLength: totalSentences ? totalChars / totalSentences : 0,
+      avgParagraphLength: totalParagraphs ? totalChars / totalParagraphs : 0,
+      dialogueRatio: totalChars ? dialogueChars.reduce((sum, value) => sum + value, 0) / totalChars : 0,
+      repetitionRate: totalChars ? repeated / Math.max(1, Math.ceil(totalChars / 20)) : 0,
+      conflictMarkerRate: totalChars ? (conflictMarkers / totalChars) * 1000 : 0,
+      questionEndingRate: nonEmpty.length ? nonEmpty.filter((text) => /[?？][”"'』」）)】]*\s*$/.test(text.trim())).length / nonEmpty.length : 0,
+    },
+    failures,
+  };
+}
+
+function jsonMetrics(testCase: GoldenCase, variant: PromptEvalVariant, samples: string[], latencies: number[], failures: string[]): PromptEvalTargetMetrics {
+  let valid = 0;
+  let validStructure = 0;
+  for (const text of samples) {
+    const parsed = extractJson<Record<string, unknown>>(text);
+    if (!parsed || typeof parsed !== 'object') continue;
+    valid += 1;
+    if (Array.isArray(parsed.chapters) || parsed.worldview || parsed.verdict !== undefined) validStructure += 1;
+  }
+  const avgChars = samples.length ? samples.reduce((sum, text) => sum + text.length, 0) / samples.length : 0;
+  return {
+    samples: samples.length,
+    successRate: samples.length ? valid / samples.length : 0,
+    avgChars,
+    avgLatencyMs: latencies.length ? latencies.reduce((sum, value) => sum + value, 0) / latencies.length : 0,
+    metrics: {
+      validJsonRate: samples.length ? valid / samples.length : 0,
+      validStructureRate: samples.length ? validStructure / samples.length : 0,
+    },
+    failures,
+  };
+}
+
+function canonMetrics(testCase: GoldenCase, variant: PromptEvalVariant, samples: string[], latencies: number[], failures: string[]): PromptEvalTargetMetrics {
+  const parsed = samples.map((text) => extractJson<Record<string, unknown>>(text)).filter((item): item is Record<string, unknown> => Boolean(item));
+  const base = metricOf(parsed, latencies);
+  return {
+    samples: samples.length,
+    successRate: samples.length ? parsed.length / samples.length : 0,
+    avgChars: base.avgChars,
+    avgLatencyMs: base.avgLatencyMs,
+    metrics: {
+      validRate: base.validRate,
+      avgCastSize: base.avgCastSize,
+      fieldFillRate: base.fieldFillRate,
+      roleVocabRate: base.roleVocabRate,
+      nameRepeatRate: base.nameRepeatRate,
+      distinctNames: base.distinctNames,
+    },
+    failures: failures.length ? failures : base.failures,
+  };
+}
+
+function blueprintMetrics(testCase: GoldenCase, variant: PromptEvalVariant, samples: string[], latencies: number[], failures: string[]): PromptEvalTargetMetrics {
+  let covered = 0;
+  let totalChapters = 0;
+  let conflicts = 0;
+  let hooks = 0;
+  let parsedCount = 0;
+  const expectedChapters = Math.min(testCase.bookInput.volumeSize, 5);
+  for (const text of samples) {
+    const parsed = extractJson<Record<string, unknown>>(text);
+    if (!parsed || typeof parsed !== 'object') continue;
+    parsedCount += 1;
+    const chapters = (parsed.chapters && typeof parsed.chapters === 'object' ? parsed.chapters : {}) as Record<string, Record<string, unknown>>;
+    const entries = Object.keys(chapters)
+      .map((key) => chapters[key])
+      .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object');
+    covered += entries.filter((item) => typeof item.task === 'string' && Boolean(item.relationship_change)).length;
+    totalChapters += expectedChapters;
+    conflicts += entries.reduce((sum, item) => sum + Number(item.conflict_level ?? 0), 0);
+    hooks += entries.filter((item) => item.hook != null).length;
+  }
+  return {
+    samples: samples.length,
+    successRate: samples.length ? parsedCount / samples.length : 0,
+    avgChars: samples.length ? samples.reduce((sum, text) => sum + text.length, 0) / samples.length : 0,
+    avgLatencyMs: latencies.length ? latencies.reduce((sum, value) => sum + value, 0) / latencies.length : 0,
+    metrics: {
+      validJsonRate: samples.length ? parsedCount / samples.length : 0,
+      chapterCoverageRate: totalChapters ? covered / totalChapters : 0,
+      avgConflictLevel: covered ? conflicts / covered : 0,
+      hookRate: covered ? hooks / covered : 0,
+    },
+    failures,
+  };
+}
+
+function reviewMetrics(testCase: GoldenCase, variant: PromptEvalVariant, samples: string[], latencies: number[], failures: string[]): PromptEvalTargetMetrics {
+  let parsedCount = 0;
+  let pass = 0;
+  let issuesTotal = 0;
+  let p0Total = 0;
+  for (const text of samples) {
+    const parsed = extractJson<Record<string, unknown>>(text);
+    if (!parsed || typeof parsed !== 'object') continue;
+    parsedCount += 1;
+    if (parsed.verdict === 'pass') pass += 1;
+    const issues = Array.isArray(parsed.issues) ? parsed.issues as Array<Record<string, unknown>> : [];
+    issuesTotal += issues.length;
+    p0Total += issues.filter((issue) => issue.severity === 'P0').length;
+  }
+  const count = Math.max(1, samples.length);
+  return {
+    samples: samples.length,
+    successRate: samples.length ? parsedCount / count : 0,
+    avgChars: samples.length ? samples.reduce((sum, text) => sum + text.length, 0) / samples.length : 0,
+    avgLatencyMs: latencies.length ? latencies.reduce((sum, value) => sum + value, 0) / latencies.length : 0,
+    metrics: {
+      validJsonRate: parsedCount / count,
+      passRate: pass / count,
+      avgIssues: issuesTotal / count,
+      avgP0: p0Total / count,
+    },
+    failures,
+  };
+}
+
+function mockOutputFor(target: PromptEvalTargetId, testCase: GoldenCase, variant: PromptEvalVariant): string {
+  switch (target) {
+    case 'canon': return JSON.stringify(mockCanon(testCase.bookInput.topic, testCase.bookInput.genre));
+    case 'blueprint': return JSON.stringify(mockBlueprint(1, 1, Math.min(testCase.bookInput.volumeSize, 5)));
+    case 'review': return JSON.stringify(mockReview());
+    case 'chapter':
+    case 'rewrite':
+    case 'style':
+    case 'pacing':
+    default:
+      return mockChapterFor(testCase, variant);
+  }
+}
+
+function buildTargetPrompt(target: PromptEvalTargetId, testCase: GoldenCase, variant: PromptEvalVariant): string {
+  const book = testCase.bookInput;
+  const profile = variantProfile(testCase, variant);
+  const block = variantProfileBlock(testCase, variant);
+  const words = chapterTargetWords(book.wordsPerChapter);
+  const main = mainLineOf(testCase);
+  const canonText = canonTextOf(testCase);
+  const castText = castTextOf(testCase);
+  const redline = redlineOf(testCase);
+  const beat = testCase.beat;
+
+  switch (target) {
+    case 'canon':
+      return buildCanonPrompt({
+        topic: book.topic,
+        genre: book.genre,
+        platform: book.platform,
+        coreSetting: book.coreSetting,
+        totalChapters: book.totalChapters,
+        volumeSize: book.volumeSize,
+        wordsPerChapter: book.wordsPerChapter,
+        writingProfileBlock: block,
+        overrides: variant.promptOverride ? { canonRequirements: variant.promptOverride } : promptOverrides(),
+      });
+    case 'blueprint':
+      return buildBlueprintPrompt({
+        bookTitle: book.title,
+        volumeIndex: 1,
+        startChapter: 1,
+        endChapter: Math.min(book.volumeSize, 5),
+        chapterCount: Math.min(book.volumeSize, 5),
+        mainLineGoal: main.goal,
+        stageText: JSON.stringify(main.stages),
+        previousVolumeText: testCase.memory.volumeSummaries || undefined,
+        ledgerText: ledgerOf(testCase),
+        writingProfileBlock: block,
+        overrides: {
+          ...promptOverrides(),
+          ...(variant.promptOverride ? { blueprintRequirements: variant.promptOverride } : {}),
+        },
+      });
+    case 'review':
+      return buildReviewPrompt({
+        chapterIndex: 1,
+        chapterTitle: `第1章 ${testCase.focus}`,
+        content: testCase.sampleChapter,
+        wordCount: testCase.sampleChapter.replace(/\s/g, '').length,
+        chapterTask: testCase.chapterTask,
+        volumeTheme: String((testCase.canon.main_line as { overall_goal?: string } | undefined)?.overall_goal ?? book.topic),
+        volDoneEvents: testCase.memory.prevSummaries,
+        outlineText: `本卷主题：${book.title}\n本章任务：${testCase.chapterTask}`,
+        canonText,
+        castText,
+        prevSummaries: testCase.memory.prevSummaries,
+        redlineText: redline,
+        roleText: reviewRoleText('standard'),
+        structText: reviewStructText('standard'),
+        beat,
+        recentEndings: testCase.memory.recentEndings,
+        characterStatesText: testCase.memory.characterStates,
+        writingProfileBlock: block,
+      });
+    case 'rewrite':
+      return buildRewritePrompt({
+        chapterIndex: 1,
+        previousText: testCase.sampleChapter,
+        qcBlock: '【QC】请修复字数与用词硬门。',
+        p0Block: '【P0】请修复叙事 P0。',
+        reviewIssues: '- 第 1 段：冲突推进不足，需加强人物选择。',
+        outlineText: `本卷主题：${book.title}\n本章任务：${testCase.chapterTask}`,
+        redlineText: redline,
+        targetWords: words,
+        beat,
+        recentEndings: testCase.memory.recentEndings,
+        writingProfileBlock: block,
+      });
+    case 'chapter':
+    case 'style':
+    case 'pacing':
+    default:
+      return buildChapterPrompt({
+        bookTitle: book.title,
+        chapterIndex: 1,
+        chapterTask: testCase.chapterTask,
+        volumeTheme: String((testCase.canon.main_line as { overall_goal?: string } | undefined)?.overall_goal ?? book.topic),
+        genre: book.genre,
+        topic: book.topic,
+        canonText,
+        castText,
+        prevSummaries: testCase.memory.prevSummaries,
+        outlineText: `本卷主题：${book.title}\n本章任务：${testCase.chapterTask}`,
+        redlineText: redline,
+        beat,
+        recentEndings: testCase.memory.recentEndings,
+        ledgerText: ledgerOf(testCase),
+        platformBlock: platformBlockFor(book.platform),
+        styleBlock: styleBlockFor('default'),
+        volumeSummaries: testCase.memory.volumeSummaries,
+        characterStates: testCase.memory.characterStates,
+        writingProfileBlock: block,
+        targetWords: words,
+      });
+  }
+}
+
+export const EVAL_TARGET_DEFINITIONS: Record<PromptEvalTargetId, PromptEvalTargetDefinition> = {
+  canon: {
+    target: 'canon', label: '设定卡', description: '世界观/人物/主线的设定质量',
+    json: true, temperature: 0.5, maxTokens: 8192,
+    buildPrompt: (testCase, variant) => buildTargetPrompt('canon', testCase, variant),
+    mockOutput: (testCase, variant) => mockOutputFor('canon', testCase, variant),
+    metrics: canonMetrics,
+  },
+  blueprint: {
+    target: 'blueprint', label: '卷蓝图', description: '卷结构与章节节拍质量',
+    json: true, temperature: 0.4, maxTokens: 8192,
+    buildPrompt: (testCase, variant) => buildTargetPrompt('blueprint', testCase, variant),
+    mockOutput: (testCase, variant) => mockOutputFor('blueprint', testCase, variant),
+    metrics: blueprintMetrics,
+  },
+  chapter: {
+    target: 'chapter', label: '正文', description: '正文质量与文风表现',
+    json: false, temperature: 0.7, maxTokens: 8192,
+    buildPrompt: (testCase, variant) => buildTargetPrompt('chapter', testCase, variant),
+    mockOutput: (testCase, variant) => mockOutputFor('chapter', testCase, variant),
+    metrics: textMetrics,
+  },
+  review: {
+    target: 'review', label: '审稿', description: '审稿准确性与问题发现',
+    json: true, temperature: 0.3, maxTokens: 6000,
+    buildPrompt: (testCase, variant) => buildTargetPrompt('review', testCase, variant),
+    mockOutput: (testCase, variant) => mockOutputFor('review', testCase, variant),
+    metrics: reviewMetrics,
+  },
+  rewrite: {
+    target: 'rewrite', label: '重写', description: '重写效果与质量变化',
+    json: false, temperature: 0.7, maxTokens: 8192,
+    buildPrompt: (testCase, variant) => buildTargetPrompt('rewrite', testCase, variant),
+    mockOutput: (testCase, variant) => mockOutputFor('rewrite', testCase, variant),
+    metrics: textMetrics,
+  },
+  style: {
+    target: 'style', label: '语言风格', description: '语言风格表现与差异',
+    json: false, temperature: 0.7, maxTokens: 8192,
+    buildPrompt: (testCase, variant) => buildTargetPrompt('style', testCase, variant),
+    mockOutput: (testCase, variant) => mockOutputFor('style', testCase, variant),
+    metrics: textMetrics,
+  },
+  pacing: {
+    target: 'pacing', label: '叙事节奏', description: '节奏适配与信息释放',
+    json: false, temperature: 0.7, maxTokens: 8192,
+    buildPrompt: (testCase, variant) => buildTargetPrompt('pacing', testCase, variant),
+    mockOutput: (testCase, variant) => mockOutputFor('pacing', testCase, variant),
+    metrics: textMetrics,
+  },
+};
+
+/** 估算单次目标评测成本：两侧各 N 次模型调用。 */
+export function estimateTargetEvalCost(caseId: string, target: PromptEvalTargetId, samples: number): {
+  calls: number; promptChars: number; target: PromptEvalTargetId; caseId: string;
+} {
+  const testCase = getGoldenCase(caseId);
+  if (!testCase) throw new Error(`找不到黄金案例：${caseId}`);
+  const def = EVAL_TARGET_DEFINITIONS[target];
+  if (!def) throw new Error(`不支持的评测目标：${target}`);
+  const prompt = def.buildPrompt(testCase, { id: 'profile', profile: testCase.writingProfile });
+  return { calls: samples * 2, promptChars: prompt.length * samples * 2, target, caseId };
+}
+
+/**
+ * 通用 A/B 评测：按目标构建 Prompt，在同一黄金案例上跑 N 次并写入 prompt_eval_runs。
+ * 默认 baseline = legacy（无画像），candidate = 测试集默认 WritingProfile。
+ */
+export async function runTargetEval(args: {
+  userId: string;
+  caseId: string;
+  target: PromptEvalTargetId;
+  baseline?: PromptEvalVariant;
+  candidate?: PromptEvalVariant;
+  samples: number;
+  keepSamples?: boolean;
+  actor?: string;
+}): Promise<PromptEvalTargetResult> {
+  const definition = EVAL_TARGET_DEFINITIONS[args.target];
+  if (!definition) throw new Error(`不支持的评测目标：${args.target}`);
+  const testCase = getGoldenCase(args.caseId);
+  if (!testCase) throw new Error(`找不到黄金案例：${args.caseId}`);
+
+  const baseline: PromptEvalVariant = args.baseline ?? { id: 'legacy', label: 'legacy', profile: null };
+  const candidate: PromptEvalVariant = args.candidate ?? { id: 'profile', label: 'WritingProfile', profile: testCase.writingProfile };
+  const samples = Math.min(MAX_EVAL_SAMPLES, Math.max(1, Math.trunc(args.samples)));
+
+  const runSide = async (variant: PromptEvalVariant): Promise<{ outputs: string[]; latencies: number[]; failures: string[]; promptHash: string }> => {
+    const prompt = definition.buildPrompt(testCase, variant);
+    const promptHash = sha256(prompt);
+    const outputs: string[] = [];
+    const latencies: number[] = [];
+    const failures: string[] = [];
+    for (let index = 0; index < samples; index += 1) {
+      const started = Date.now();
+      try {
+        const result = await callLlm({
+          userId: args.userId,
+          apiKey: apiKeyFor(args.userId),
+          prompt,
+          json: definition.json,
+          temperature: definition.temperature,
+          maxTokens: definition.maxTokens,
+          mock: () => definition.mockOutput(testCase, variant),
+        });
+        outputs.push(result.content);
+      } catch (error) {
+        outputs.push('');
+        failures.push(((error as Error)?.message || '样本生成失败').slice(0, 200));
+      } finally {
+        latencies.push(Date.now() - started);
+      }
+    }
+    return { outputs, latencies, failures, promptHash };
+  };
+
+  const baselineSide = await runSide(baseline);
+  const candidateSide = await runSide(candidate);
+  const baselineMetrics = definition.metrics(testCase, baseline, baselineSide.outputs, baselineSide.latencies, baselineSide.failures);
+  const candidateMetrics = definition.metrics(testCase, candidate, candidateSide.outputs, candidateSide.latencies, candidateSide.failures);
+
+  const variables = {
+    target: args.target,
+    caseId: testCase.id,
+    datasetId: testCase.datasetId,
+    datasetVersion: testCase.datasetVersion,
+    genre: testCase.genre,
+    subgenre: testCase.subgenre,
+    profileVersion: testCase.writingProfile.profileVersion,
+    profileHash: sha256(JSON.stringify(testCase.writingProfile)),
+    model: apiKeyFor(args.userId) ? llmTargetFor(args.userId).model : 'demo',
+    temperature: definition.temperature,
+    maxTokens: definition.maxTokens,
+    samples,
+    baselineVariant: baseline.id,
+    candidateVariant: candidate.id,
+    baselinePromptHash: baselineSide.promptHash,
+    candidatePromptHash: candidateSide.promptHash,
+    rubricVersion: testCase.expected.rubricVersion,
+  };
+  const warning = samples < MIN_TRUSTWORTHY_SAMPLES
+    ? `样本数 ${samples} < ${MIN_TRUSTWORTHY_SAMPLES}：只能判断"是否崩"，不能作为"哪个更好"的结论`
+    : undefined;
+
+  exec(
+    `INSERT INTO prompt_eval_runs (id, user_id, book_id, segment_key, target, baseline_json, candidate_json,
+      variables_json, metrics_json, samples_json, samples_kept, actor, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    uid(), args.userId, testCase.datasetId, testCase.id, args.target,
+    JSON.stringify({ variant: baseline.id, promptHash: baselineSide.promptHash, profileHash: sha256(JSON.stringify(variantProfile(testCase, baseline))) }),
+    JSON.stringify({ variant: candidate.id, promptHash: candidateSide.promptHash, profileHash: sha256(JSON.stringify(variantProfile(testCase, candidate))) }),
+    JSON.stringify(variables),
+    JSON.stringify({ baseline: baselineMetrics, candidate: candidateMetrics }),
+    args.keepSamples ? JSON.stringify({ baseline: baselineSide.outputs, candidate: candidateSide.outputs }) : null,
+    args.keepSamples ? 1 : 0,
+    args.actor ?? '',
+    now(),
+  );
+  logEvent(args.userId, 'prompt_target_eval_done', {
+    target: args.target, caseId: testCase.id, samples, keptSamples: Boolean(args.keepSamples),
+  });
+  logger.info('prompt_target_eval_done', { target: args.target, caseId: testCase.id, samples });
+
+  return {
+    target: args.target,
+    caseId: testCase.id,
+    baseline,
+    candidate,
+    baselineMetrics,
+    candidateMetrics,
+    variables,
+    warning,
+  };
 }

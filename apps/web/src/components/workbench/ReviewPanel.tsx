@@ -83,14 +83,16 @@ export function ReviewPanel({
     }
   };
 
+  const firstPerson = chapter.writingProfile?.narrative?.pov === 'first_person';
   const checks = useMemo(() => [
     { label: '字数', value: `${qc?.wordCount ?? chapter.wordCount}`, pass: (qc?.wordCount ?? 0) >= 1800 && (qc?.wordCount ?? 0) <= 2800, rule: '1800–2800' },
     { label: 'AI 套话', value: String(qc?.aiCount ?? 0), pass: (qc?.aiCount ?? 0) <= 3, rule: '≤ 3' },
     { label: '禁意象', value: String(qc?.imageCount ?? 0), pass: (qc?.imageCount ?? 0) === 0, rule: '= 0' },
-    { label: '引号外我', value: String(qc?.outsideQuoteCount ?? 0), pass: (qc?.outsideQuoteCount ?? 0) === 0, rule: '= 0' },
-  ], [qc, chapter.wordCount]);
+    { label: '引号外我', value: String(qc?.outsideQuoteCount ?? 0), pass: firstPerson || (qc?.outsideQuoteCount ?? 0) === 0, rule: firstPerson ? '第一人称允许' : '= 0' },
+  ], [qc, chapter.wordCount, firstPerson]);
 
   const dimensions = Object.entries(review?.dimensions ?? {});
+  const genreReview = review?.genreReview ?? null;
 
   const sendFeedback = async (value: 'useful' | 'useless') => {
     setFeedbackError('');
@@ -208,6 +210,41 @@ export function ReviewPanel({
                     </div>
                   ))}
                 </div>
+              </div>
+            ) : null}
+
+            {genreReview ? (
+              <div className="mt-5">
+                <p className="label">题材专项评分</p>
+                <div className="mt-2 grid grid-cols-2 gap-1.5 text-[11px] text-ink-soft">
+                  <span>题材匹配 <b className="text-ink">{Math.round(genreReview.genreMatchScore)}</b></span>
+                  <span>风格一致 <b className="text-ink">{Math.round(genreReview.styleConsistencyScore)}</b></span>
+                  <span>叙事质量 <b className="text-ink">{Math.round(genreReview.narrativeScore)}</b></span>
+                  <span>追读意愿 <b className="text-ink">{Math.round(genreReview.readerEngagementScore)}</b></span>
+                </div>
+                {genreReview.dimensions.length ? (
+                  <div className="mt-2.5 space-y-1.5">
+                    {genreReview.dimensions.filter((item) => item.weight > 0).map((item) => (
+                      <div key={item.key} className="flex items-center gap-2">
+                        <span className="w-20 truncate text-[11px] text-ink-soft" title={item.reason}>{item.key}</span>
+                        <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-ink/6">
+                          <div className="h-full rounded-full bg-teal-500" style={{ width: `${Math.min(100, (item.score / 5) * 100)}%` }} />
+                        </div>
+                        <span className="w-8 text-right text-[10.5px] tabular-nums text-ink-faint">{item.score}/5</span>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+                {genreReview.genreIssues.length ? (
+                  <div className="mt-2 space-y-1.5">
+                    {genreReview.genreIssues.slice(0, 4).map((issue, index) => (
+                      <p key={`${issue.category}-${index}`} className="rounded-lg border border-clay/20 bg-clay/[0.05] px-2.5 py-1.5 text-[11px] leading-relaxed text-ink-soft">
+                        <span className="font-medium text-clay">{issue.category}</span>：{issue.description}
+                      </p>
+                    ))}
+                  </div>
+                ) : null}
+                <p className="mt-1.5 text-[10.5px] text-ink-faint">题材专项评分仅作参考，不直接触发自动重写。</p>
               </div>
             ) : null}
 

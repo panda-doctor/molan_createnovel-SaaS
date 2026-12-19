@@ -1,0 +1,640 @@
+{
+  "datasetId": "modern-romance-v1",
+  "version": "1.0.0",
+  "genre": {
+    "primary": "romance",
+    "subgenre": "sweet_romance",
+    "label": "现代言情·甜宠"
+  },
+  "base": {
+    "bookInput": {
+      "title": "晚风也识你",
+      "genre": "现代言情·甜宠",
+      "platform": "qimao",
+      "topic": "职场新人女主与冷面上司在一次次合作中逐渐看见彼此的软肋与边界",
+      "coreSetting": "现代都市广告公司，无超自然力量；关系推进来自真实互动与选择。",
+      "totalChapters": 60,
+      "volumeSize": 10,
+      "wordsPerChapter": 2200
+    },
+    "writingProfile": {
+      "primary": "romance",
+      "subgenre": "sweet_romance",
+      "platform": "qimao",
+      "pov": "third_person_limited",
+      "voice": "delicate",
+      "pacing": "emotional_progression",
+      "storyDrive": "romance"
+    },
+    "canon": {
+      "worldview": {
+        "era_and_region": {
+          "era": "当代",
+          "region": "杭州",
+          "society": "广告行业",
+          "atmosphere": "克制、细腻"
+        },
+        "core_rules": [
+          {
+            "rule": "没有系统与超能力，所有解决都来自人物选择",
+            "applicable_to": "全书",
+            "irreversible": true
+          }
+        ]
+      },
+      "protagonist_team": [
+        {
+          "id": "C01",
+          "role": "主角",
+          "name": "林知夏",
+          "personality": "敏感但嘴硬，习惯先观察再开口",
+          "speech_style": "短句，紧张时会反问",
+          "deep_motivation": "证明自己不靠关系也能站稳",
+          "appearance_signature": "总把工牌反过来别在口袋边",
+          "growth_arc": [
+            "退缩",
+            "试探",
+            "主动选择"
+          ]
+        },
+        {
+          "id": "C02",
+          "role": "配角",
+          "name": "周予安",
+          "personality": "克制、控制欲强，害怕失控",
+          "speech_style": "句子短，很少解释自己",
+          "deep_motivation": "守住团队，也守住不伤人的边界",
+          "appearance_signature": "腕表总是慢五分钟",
+          "growth_arc": [
+            "防御",
+            "松动",
+            "承认需要"
+          ]
+        }
+      ],
+      "antagonist_profiles": [
+        {
+          "id": "C90",
+          "role": "反派",
+          "name": "苏曼",
+          "motivation_table": {
+            "想要": "拿到项目主导权",
+            "害怕": "被新人取代",
+            "软肋": "过度在意评价"
+          }
+        }
+      ],
+      "main_line": {
+        "overall_goal": "在职场合作中建立平等而真实的关系",
+        "stages": [
+          {
+            "volume_range": [
+              1,
+              6
+            ],
+            "stage_goal": "从互相防备到愿意共同承担一次失败"
+          }
+        ]
+      },
+      "invariant_rules": [
+        "情绪必须通过行为与对话呈现，不连续心理独白",
+        "不用无因误会制造冲突",
+        "每章关系或认知必须发生一次变化"
+      ],
+      "behavior_principles": [
+        "不替对方做决定",
+        "先面对问题再谈情绪"
+      ]
+    },
+    "sampleChapter": "林知夏把修改稿放到桌上，没有立刻开口。周予安翻到最后一页，停了两秒，把那张被退回的便签推回给她：“这一版，你留着自己的判断。”",
+    "memory": {
+      "prevSummaries": "ch2：主角接下了一个看似普通、实际牵动主线的任务。",
+      "volumeSummaries": "",
+      "characterStates": "",
+      "recentEndings": [
+        "主角把关键物件放回桌上，没有立刻给出答案。"
+      ]
+    }
+  },
+  "cases": [
+    {
+      "id": "modern-romance-01",
+      "focus": "普通题材生成",
+      "chapterTask": "在日常互动中推进一次关系或认知变化",
+      "profileOverrides": {},
+      "memoryOverrides": {},
+      "beat": {
+        "task": "在日常互动中推进一次关系或认知变化",
+        "relationship_change": {
+          "characters": [
+            "林知夏",
+            "周予安"
+          ],
+          "from": "彼此保留判断",
+          "to": "愿意在关键问题上交换真实立场"
+        },
+        "characters": [
+          "林知夏",
+          "周予安"
+        ],
+        "clues": [
+          "一件与本章任务相关的关键物件"
+        ],
+        "scenes": [
+          "主场景",
+          "对照场景"
+        ],
+        "conflict_level": 2,
+        "ending": {
+          "mode": "action",
+          "note": "用具体动作或决定收住本章，不强行抛疑问"
+        },
+        "hook": null
+      },
+      "expected": {
+        "rubricVersion": "v1",
+        "minScore": 60,
+        "weights": {
+          "genre_match": 20,
+          "style_consistency": 20,
+          "narrative_quality": 20,
+          "character_voice": 15,
+          "pacing_fit": 15,
+          "reader_engagement": 10
+        },
+        "required": [
+          "普通题材生成"
+        ]
+      }
+    },
+    {
+      "id": "modern-romance-02",
+      "focus": "不同语言风格组合",
+      "chapterTask": "用更鲜明的语言风格重写一次关键互动",
+      "profileOverrides": {
+        "voice": "restrained"
+      },
+      "memoryOverrides": {},
+      "beat": {
+        "task": "用更鲜明的语言风格重写一次关键互动",
+        "relationship_change": {
+          "characters": [
+            "林知夏",
+            "周予安"
+          ],
+          "from": "彼此保留判断",
+          "to": "愿意在关键问题上交换真实立场"
+        },
+        "characters": [
+          "林知夏",
+          "周予安"
+        ],
+        "clues": [
+          "一件与本章任务相关的关键物件"
+        ],
+        "scenes": [
+          "主场景",
+          "对照场景"
+        ],
+        "conflict_level": 2,
+        "ending": {
+          "mode": "object",
+          "note": "用具体动作或决定收住本章，不强行抛疑问"
+        },
+        "hook": null
+      },
+      "expected": {
+        "rubricVersion": "v1",
+        "minScore": 60,
+        "weights": {
+          "genre_match": 20,
+          "style_consistency": 20,
+          "narrative_quality": 20,
+          "character_voice": 15,
+          "pacing_fit": 15,
+          "reader_engagement": 10
+        },
+        "required": [
+          "不同语言风格组合"
+        ]
+      }
+    },
+    {
+      "id": "modern-romance-03",
+      "focus": "不同叙事视角",
+      "chapterTask": "从第一人称视角进入同一场景",
+      "profileOverrides": {
+        "pov": "first_person"
+      },
+      "memoryOverrides": {},
+      "beat": {
+        "task": "从第一人称视角进入同一场景",
+        "relationship_change": {
+          "characters": [
+            "林知夏",
+            "周予安"
+          ],
+          "from": "彼此保留判断",
+          "to": "愿意在关键问题上交换真实立场"
+        },
+        "characters": [
+          "林知夏",
+          "周予安"
+        ],
+        "clues": [
+          "一件与本章任务相关的关键物件"
+        ],
+        "scenes": [
+          "主场景",
+          "对照场景"
+        ],
+        "conflict_level": 2,
+        "ending": {
+          "mode": "decision",
+          "note": "用具体动作或决定收住本章，不强行抛疑问"
+        },
+        "hook": null
+      },
+      "expected": {
+        "rubricVersion": "v1",
+        "minScore": 60,
+        "weights": {
+          "genre_match": 20,
+          "style_consistency": 20,
+          "narrative_quality": 20,
+          "character_voice": 15,
+          "pacing_fit": 15,
+          "reader_engagement": 10
+        },
+        "required": [
+          "不同叙事视角"
+        ]
+      }
+    },
+    {
+      "id": "modern-romance-04",
+      "focus": "不同人物关系",
+      "chapterTask": "让两位核心人物的关系发生一次明确位移",
+      "profileOverrides": {},
+      "memoryOverrides": {},
+      "beat": {
+        "task": "让两位核心人物的关系发生一次明确位移",
+        "relationship_change": {
+          "characters": [
+            "林知夏",
+            "周予安"
+          ],
+          "from": "彼此保留判断",
+          "to": "愿意在关键问题上交换真实立场"
+        },
+        "characters": [
+          "林知夏",
+          "周予安"
+        ],
+        "clues": [
+          "一件与本章任务相关的关键物件"
+        ],
+        "scenes": [
+          "主场景",
+          "对照场景"
+        ],
+        "conflict_level": 2,
+        "ending": {
+          "mode": "emotion",
+          "note": "用具体动作或决定收住本章，不强行抛疑问"
+        },
+        "hook": null
+      },
+      "expected": {
+        "rubricVersion": "v1",
+        "minScore": 60,
+        "weights": {
+          "genre_match": 20,
+          "style_consistency": 20,
+          "narrative_quality": 20,
+          "character_voice": 15,
+          "pacing_fit": 15,
+          "reader_engagement": 10
+        },
+        "required": [
+          "不同人物关系"
+        ]
+      }
+    },
+    {
+      "id": "modern-romance-05",
+      "focus": "复杂情节冲突",
+      "chapterTask": "让外部压力与人物内部选择同时升级",
+      "profileOverrides": {},
+      "memoryOverrides": {},
+      "beat": {
+        "task": "让外部压力与人物内部选择同时升级",
+        "relationship_change": {
+          "characters": [
+            "林知夏",
+            "周予安"
+          ],
+          "from": "彼此保留判断",
+          "to": "愿意在关键问题上交换真实立场"
+        },
+        "characters": [
+          "林知夏",
+          "周予安"
+        ],
+        "clues": [
+          "一件与本章任务相关的关键物件"
+        ],
+        "scenes": [
+          "主场景",
+          "对照场景"
+        ],
+        "conflict_level": 4,
+        "ending": {
+          "mode": "reveal",
+          "note": "用具体动作或决定收住本章，不强行抛疑问"
+        },
+        "hook": {
+          "intensity": 1,
+          "kind": "threat",
+          "note": "外部压力被迫浮上台面",
+          "tied_to": "林知夏"
+        }
+      },
+      "expected": {
+        "rubricVersion": "v1",
+        "minScore": 60,
+        "weights": {
+          "genre_match": 20,
+          "style_consistency": 20,
+          "narrative_quality": 20,
+          "character_voice": 15,
+          "pacing_fit": 15,
+          "reader_engagement": 10
+        },
+        "required": [
+          "复杂情节冲突"
+        ]
+      }
+    },
+    {
+      "id": "modern-romance-06",
+      "focus": "多人物出场",
+      "chapterTask": "让至少三位人物带着各自目标进入场景",
+      "profileOverrides": {
+        "pacing": "ensemble"
+      },
+      "memoryOverrides": {},
+      "beat": {
+        "task": "让至少三位人物带着各自目标进入场景",
+        "relationship_change": {
+          "characters": [
+            "林知夏",
+            "周予安"
+          ],
+          "from": "彼此保留判断",
+          "to": "愿意在关键问题上交换真实立场"
+        },
+        "characters": [
+          "林知夏",
+          "周予安",
+          "苏曼"
+        ],
+        "clues": [
+          "一件与本章任务相关的关键物件"
+        ],
+        "scenes": [
+          "主场景",
+          "对照场景"
+        ],
+        "conflict_level": 2,
+        "ending": {
+          "mode": "quiet",
+          "note": "用具体动作或决定收住本章，不强行抛疑问"
+        },
+        "hook": null
+      },
+      "expected": {
+        "rubricVersion": "v1",
+        "minScore": 60,
+        "weights": {
+          "genre_match": 20,
+          "style_consistency": 20,
+          "narrative_quality": 20,
+          "character_voice": 15,
+          "pacing_fit": 15,
+          "reader_engagement": 10
+        },
+        "required": [
+          "多人物出场"
+        ]
+      }
+    },
+    {
+      "id": "modern-romance-07",
+      "focus": "连续章节记忆",
+      "chapterTask": "承接前文线索并修正一次误判",
+      "profileOverrides": {},
+      "memoryOverrides": {
+        "prevSummaries": "ch3：主角发现关键线索被人提前改动，开始怀疑最信任的人。"
+      },
+      "beat": {
+        "task": "承接前文线索并修正一次误判",
+        "relationship_change": {
+          "characters": [
+            "林知夏",
+            "周予安"
+          ],
+          "from": "彼此保留判断",
+          "to": "愿意在关键问题上交换真实立场"
+        },
+        "characters": [
+          "林知夏",
+          "周予安"
+        ],
+        "clues": [
+          "被提前改动的时间记录"
+        ],
+        "scenes": [
+          "主场景",
+          "对照场景"
+        ],
+        "conflict_level": 2,
+        "ending": {
+          "mode": "action",
+          "note": "用具体动作或决定收住本章，不强行抛疑问"
+        },
+        "hook": null
+      },
+      "expected": {
+        "rubricVersion": "v1",
+        "minScore": 60,
+        "weights": {
+          "genre_match": 20,
+          "style_consistency": 20,
+          "narrative_quality": 20,
+          "character_voice": 15,
+          "pacing_fit": 15,
+          "reader_engagement": 10
+        },
+        "required": [
+          "连续章节记忆"
+        ]
+      }
+    },
+    {
+      "id": "modern-romance-08",
+      "focus": "卷末衔接",
+      "chapterTask": "在卷末完成本卷小闭环并留下可承接的下一步",
+      "profileOverrides": {},
+      "memoryOverrides": {},
+      "beat": {
+        "task": "在卷末完成本卷小闭环并留下可承接的下一步",
+        "relationship_change": {
+          "characters": [
+            "林知夏",
+            "周予安"
+          ],
+          "from": "彼此保留判断",
+          "to": "愿意在关键问题上交换真实立场"
+        },
+        "characters": [
+          "林知夏",
+          "周予安"
+        ],
+        "clues": [
+          "一件与本章任务相关的关键物件"
+        ],
+        "scenes": [
+          "主场景",
+          "对照场景"
+        ],
+        "conflict_level": 3,
+        "ending": {
+          "mode": "object",
+          "note": "用具体动作或决定收住本章，不强行抛疑问"
+        },
+        "hook": {
+          "intensity": 2,
+          "kind": "reversal",
+          "note": "卷末出现与既有判断相反的线索",
+          "tied_to": "周予安"
+        }
+      },
+      "expected": {
+        "rubricVersion": "v1",
+        "minScore": 60,
+        "weights": {
+          "genre_match": 20,
+          "style_consistency": 20,
+          "narrative_quality": 20,
+          "character_voice": 15,
+          "pacing_fit": 15,
+          "reader_engagement": 10
+        },
+        "required": [
+          "卷末衔接"
+        ]
+      }
+    },
+    {
+      "id": "modern-romance-09",
+      "focus": "特殊结尾处理",
+      "chapterTask": "用自然动作或情绪停顿收束，不强行制造悬念",
+      "profileOverrides": {},
+      "memoryOverrides": {},
+      "beat": {
+        "task": "用自然动作或情绪停顿收束，不强行制造悬念",
+        "relationship_change": {
+          "characters": [
+            "林知夏",
+            "周予安"
+          ],
+          "from": "彼此保留判断",
+          "to": "愿意在关键问题上交换真实立场"
+        },
+        "characters": [
+          "林知夏",
+          "周予安"
+        ],
+        "clues": [
+          "一件与本章任务相关的关键物件"
+        ],
+        "scenes": [
+          "主场景",
+          "对照场景"
+        ],
+        "conflict_level": 2,
+        "ending": {
+          "mode": "quiet",
+          "note": "人物把关键物件放回原处，做出一个不再解释的决定"
+        },
+        "hook": null
+      },
+      "expected": {
+        "rubricVersion": "v1",
+        "minScore": 60,
+        "weights": {
+          "genre_match": 20,
+          "style_consistency": 20,
+          "narrative_quality": 20,
+          "character_voice": 15,
+          "pacing_fit": 15,
+          "reader_engagement": 10
+        },
+        "required": [
+          "特殊结尾处理"
+        ]
+      }
+    },
+    {
+      "id": "modern-romance-10",
+      "focus": "复杂人物与设定约束",
+      "chapterTask": "在不违反铁律与人物动机的前提下解决一次两难",
+      "profileOverrides": {},
+      "memoryOverrides": {},
+      "beat": {
+        "task": "在不违反铁律与人物动机的前提下解决一次两难",
+        "relationship_change": {
+          "characters": [
+            "林知夏",
+            "周予安"
+          ],
+          "from": "彼此保留判断",
+          "to": "愿意在关键问题上交换真实立场"
+        },
+        "characters": [
+          "林知夏",
+          "周予安"
+        ],
+        "clues": [
+          "一件与本章任务相关的关键物件"
+        ],
+        "scenes": [
+          "主场景",
+          "对照场景"
+        ],
+        "conflict_level": 2,
+        "ending": {
+          "mode": "emotion",
+          "note": "用具体动作或决定收住本章，不强行抛疑问"
+        },
+        "hook": null
+      },
+      "expected": {
+        "rubricVersion": "v1",
+        "minScore": 60,
+        "weights": {
+          "genre_match": 20,
+          "style_consistency": 20,
+          "narrative_quality": 20,
+          "character_voice": 15,
+          "pacing_fit": 15,
+          "reader_engagement": 10
+        },
+        "required": [
+          "复杂人物与设定约束"
+        ]
+      }
+    }
+  ]
+}

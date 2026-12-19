@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { SlidersHorizontal } from 'lucide-react';
 import { api, ApiError } from '../../lib/api';
-import type { BookDetail, WritingProfile, WritingProfileOptions, WritingProfileSelection } from '../../lib/types';
+import type { BookDetail, ProfileHistoryItem, WritingProfile, WritingProfileOptions, WritingProfileSelection } from '../../lib/types';
 import { Modal } from '../ui/Modal';
 
 const selectClass = 'h-9 w-full rounded-xl border border-ink/12 bg-white px-2.5 text-[13px] text-ink disabled:opacity-60';
@@ -61,6 +61,7 @@ export function WritingProfilePanel({
 }) {
   const [open, setOpen] = useState(false);
   const [options, setOptions] = useState<WritingProfileOptions | null>(null);
+  const [history, setHistory] = useState<ProfileHistoryItem[]>([]);
   const [selection, setSelection] = useState<WritingProfileSelection>(() => selectionFromBook(book));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -70,15 +71,19 @@ export function WritingProfilePanel({
   }, [book]);
 
   useEffect(() => {
-    if (!open || options) return;
+    if (!open) return;
     let active = true;
+    void api.profileHistory(book.id)
+      .then((result) => { if (active) setHistory(result.items); })
+      .catch(() => { /* 历史加载失败不阻断画像编辑 */ });
+    if (options) return () => { active = false; };
     void api.profileOptions()
       .then((result) => { if (active) setOptions(result); })
       .catch((caught) => {
         if (active) setError(caught instanceof ApiError ? caught.message : '画像选项加载失败');
       });
     return () => { active = false; };
-  }, [open, options]);
+  }, [open, options, book.id]);
 
   const genreOption = useMemo(
     () => options?.genres.find((item) => item.id === selection.primary),
@@ -108,6 +113,34 @@ export function WritingProfilePanel({
       setOpen(false);
     } catch (caught) {
       setError(caught instanceof ApiError ? caught.message : '画像保存失败，请稍后重试');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const restore = async (item: ProfileHistoryItem): Promise<void> => {
+    if (!item.after) return;
+    setSaving(true);
+    setError('');
+    try {
+      const result = await api.updateBookProfile(book.id, {
+        primary: item.after.genre.primary,
+        subgenre: item.after.genre.subgenre,
+        platform: book.platform,
+        pov: item.after.narrative.pov,
+        voice: item.after.narrative.voice,
+        pacing: item.after.narrative.pacing,
+        storyDrive: item.after.storyEngine.primaryDrive,
+        hookIntensity: item.after.ending.hookIntensity,
+        source: 'user',
+      });
+      onSaved(result.writingProfile, result.writingProfileSource);
+      const refreshed = await api.profileHistory(book.id);
+      setHistory(refreshed.items);
+      setSelection(selectionFromBook({ ...book, writingProfile: result.writingProfile }));
+      setOpen(false);
+    } catch (caught) {
+      setError(caught instanceof ApiError ? caught.message : '恢复画像失败，请稍后重试');
     } finally {
       setSaving(false);
     }
@@ -207,6 +240,38 @@ export function WritingProfilePanel({
           ) : (
             <p className="text-[12px] text-ink-faint">{error || '正在加载画像选项…'}</p>
           )}
+
+          {history.length ? (
+            <div className="rounded-xl border border-ink/8 bg-paper/40 p-3">
+              <p className="text-[12px] font-medium text-ink">画像历史（{history.length}）</p>
+              <ul className="mt-2 space-y-2">
+                {history.slice(0, 5).map((item) => (
+                  <li key={item.id} className="text-[11.5px] leading-relaxed text-ink-soft">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-medium text-ink">{item.action === 'create' ? '初始创建' : item.action === 'adopt' ? '启用画像' : '调整画像'}</span>
+                      <span className="text-ink-faint">{new Date(item.createdAt).toLocaleString('zh-CN')}</span>
+                      {item.after ? (
+                        <button
+                          onClick={() => void restore(item)}
+                          disabled={saving}
+                          className="ml-auto rounded-md border border-ink/10 bg-white px-2 py-0.5 text-[11px] text-teal-700 hover:border-teal-500/40 disabled:opacity-50"
+                        >
+                          恢复此画像
+                        </button>
+                      ) : null}
+                    </div>
+                    <p className="mt-0.5 text-[11px] text-ink-faint">
+                      {item.after
+                        ? `${item.after.genre.primary}/${item.after.genre.subgenre} · ${item.after.narrative.voice} · ${item.after.narrative.pacing} · ${item.after.narrative.pov}`
+                        : '旧画像已移除'}
+                      {item.note ? ` · ${item.note}` : ''}
+                    </p>
+                  </li>
+                ))}
+              </ul>
+              <p className="mt-1.5 text-[10.5px] text-ink-faint">恢复历史画像会生成一条新的变更记录，不删除中间历史；只影响新入队任务。</p>
+            </div>
+          ) : null}
 
           {error ? (
             <p className="rounded-xl border border-brick/20 bg-brick/5 px-3 py-2 text-[12.5px] text-brick">{error}</p>

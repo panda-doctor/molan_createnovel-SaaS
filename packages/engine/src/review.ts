@@ -7,6 +7,7 @@ import type {
   ReviewPromptInput,
   ReviewReport,
 } from './types';
+import { parseGenreReview } from './genre-review';
 
 /** 从模型输出中截取第一个 JSON 对象；解析失败返回 null，由调用方保守判重写。 */
 export function parseReview(raw: string): ReviewReport | null {
@@ -15,9 +16,10 @@ export function parseReview(raw: string): ReviewReport | null {
   const end = raw.lastIndexOf('}');
   if (start === -1 || end <= start) return null;
   try {
-    const obj = JSON.parse(raw.slice(start, end + 1)) as ReviewReport;
-    if (!obj || !obj.verdict) return null;
-    return obj;
+    const obj = JSON.parse(raw.slice(start, end + 1)) as ReviewReport & { genre_review?: unknown; genreReview?: unknown };
+    if (!obj || typeof obj !== 'object' || !obj.verdict) return null;
+    const genreReview = parseGenreReview(obj.genreReview ?? obj.genre_review);
+    return genreReview ? { ...obj, genreReview } : obj;
   } catch {
     return null;
   }
@@ -110,6 +112,7 @@ export function buildReviewPrompt(input: ReviewPromptInput): string {
       ? '【结尾验收】核对本章关系变化是否真的发生、结尾是否符合节拍中的方式与落点、无钩子章是否用疑问/短信/新人物硬造悬念、有钩子章是否只有一个钩子且绑定本章变化。'
       : '',
     input.writingProfileBlock ?? '',
+    input.genreReviewBlock ?? '',
     input.structText,
   ].filter(Boolean).join('\n\n');
 }

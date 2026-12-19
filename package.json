@@ -33,6 +33,8 @@
     "compliance:purge": "node scripts/compliance-purge.mjs",
     "prompt": "tsx scripts/prompt.ts",
     "prompt:eval": "tsx scripts/prompt-eval.ts",
+    "eval:target": "tsx scripts/eval-target.ts",
+    "eval:blind": "tsx scripts/blind-eval.ts",
     "seed": "npm run seed -w @novel/api",
     "seed:admin": "npm run seed:admin -w @novel/api",
     "memory:backfill": "tsx scripts/backfill-volume-memory.ts",

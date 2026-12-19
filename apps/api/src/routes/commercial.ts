@@ -91,16 +91,24 @@ commercialRouter.get('/:id/commercial-reviews', (req, res) => {
     book.id,
   );
   res.json({
-    items: rows.map((row) => ({
-      id: row.id,
-      reviewType: row.review_type,
-      reviewScope: row.review_scope,
-      rubricVersion: row.rubric_version,
-      scores: parseJsonValue(row.score_json),
-      issues: parseJsonValue(row.issues_json),
-      model: row.model,
-      createdAt: row.created_at,
-    })),
+    items: rows.map((row) => {
+      const raw = parseJsonValue(row.score_json) as { score?: number; summary?: string; scores?: Record<string, number> } | Record<string, number> | null;
+      const nested = raw && typeof raw === 'object' && 'scores' in (raw as Record<string, unknown>)
+        ? raw as { score?: number; summary?: string; scores?: Record<string, number> }
+        : { score: (raw as { score?: number } | null)?.score ?? 0, summary: (raw as { summary?: string } | null)?.summary ?? '', scores: (raw ?? {}) as Record<string, number> };
+      return {
+        id: row.id,
+        reviewType: row.review_type,
+        reviewScope: row.review_scope,
+        rubricVersion: row.rubric_version,
+        score: nested.score ?? 0,
+        summary: nested.summary ?? '',
+        scores: nested.scores ?? {},
+        issues: parseJsonValue(row.issues_json),
+        model: row.model,
+        createdAt: row.created_at,
+      };
+    }),
   });
 });
 

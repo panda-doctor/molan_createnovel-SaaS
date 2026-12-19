@@ -10,11 +10,37 @@ export interface ReviewIssue {
   suggestion?: string;
 }
 
+export interface GenreReviewDimensionResult {
+  key: string;
+  /** 0–5 分 */
+  score: number;
+  weight: number;
+  reason: string;
+}
+
+export interface GenreReviewIssueResult {
+  category: string;
+  severity: Severity;
+  description: string;
+  suggestion: string;
+}
+
+export interface GenreReviewResult {
+  genreMatchScore: number;
+  styleConsistencyScore: number;
+  narrativeScore: number;
+  readerEngagementScore: number;
+  dimensions: GenreReviewDimensionResult[];
+  genreIssues: GenreReviewIssueResult[];
+}
+
 export interface ReviewReport {
   verdict?: string;
   dimensions?: Record<string, number | string>;
   issues?: ReviewIssue[];
   overall?: string;
+  /** 题材专项审稿（V1.1）；旧报告/旧路径为空，仅记录不参与自动判定 */
+  genreReview?: GenreReviewResult | null;
 }
 
 export type QcDetailType = 'AI词' | '禁意象' | '引号外我';
@@ -102,6 +128,8 @@ export interface ReviewPromptInput {
   characterStatesText?: string;
   /** Writing Profile Engine 组装出的创作画像块；旧路径不传时提示词逐字不变 */
   writingProfileBlock?: string;
+  /** 题材专项审稿 Rubric 块（V1.1）；旧路径不传时提示词逐字不变 */
+  genreReviewBlock?: string;
 }
 
 export interface GenerationVerdict {

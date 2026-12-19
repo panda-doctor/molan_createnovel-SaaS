@@ -4,6 +4,7 @@ import {
   buildBlueprintPrompt,
   buildChapterPrompt,
   buildEndingRepairPrompt,
+  buildGenreReviewBlock,
   buildP0Block,
   buildQcBlock,
   buildReviewPrompt,
@@ -954,6 +955,7 @@ async function produceChapter(
 ): Promise<ChapterDraft> {
   const canon = parseJson<Record<string, unknown>>(book.canon_json, {});
   const writingProfileBlock = profileBlockFor(profile);
+  const genreReviewBlock = profile ? buildGenreReviewBlock(profile) : undefined;
   const qcOptions = qcOptionsFor(profile);
   const endingOptions = endingOptionsFor(profile);
   // 书级策略：未配置时全部取默认值，与改造前行为一致
@@ -1094,6 +1096,7 @@ async function produceChapter(
         volumeHandoff: volumeHandoff || undefined,
         endingGuidance,
         writingProfileBlock,
+        genreReviewBlock,
       }),
       mock: () => JSON.stringify(mockReview()),
     });

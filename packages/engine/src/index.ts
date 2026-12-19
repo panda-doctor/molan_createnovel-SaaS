@@ -17,6 +17,7 @@ export * from './prompt-assembler';
 export * from './review-tone';
 export * from './qc';
 export * from './review';
+export * from './genre-review';
 export * from './prompts';
 export * from './commercial-rubric';
 export * from './metrics';
