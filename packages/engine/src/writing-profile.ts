@@ -6,7 +6,7 @@
  *   - 旧书没有画像时保持 legacy，不强行套用新默认；
  *   - 画像哈希用于任务快照、章节回溯与评测归因。
  */
-import { createHash } from 'node:crypto';
+import { sha256Hex } from './sha256';
 import type {
   HookIntensity, PacingId, PovId, StoryDriveId, VoiceId, WorldMechanism, WritingProfile,
   WritingProfileSelection, WritingProfileVersionSnapshot,
@@ -49,7 +49,8 @@ export function stableStringify(value: unknown): string {
 
 export function hashWritingProfile(profile: WritingProfile): string {
   // hash 带上字典/解析器/组装器的版本：只改字典不改 profile 内容时，hash 也必须变。
-  return createHash('sha256').update(stableStringify({
+  // 用纯 JS sha256：engine 会被浏览器 import，不能依赖 node:crypto（Vite dev 会 externalize 崩溃）。
+  return sha256Hex(stableStringify({
     profile,
     versions: {
       schema: WRITING_PROFILE_SCHEMA_VERSION,
@@ -61,7 +62,7 @@ export function hashWritingProfile(profile: WritingProfile): string {
       resolver: PROFILE_RESOLVER_VERSION,
       assembler: PROMPT_ASSEMBLER_VERSION,
     },
-  }), 'utf8').digest('hex');
+  }));
 }
 
 export function profileVersionSnapshot(profile: WritingProfile): WritingProfileVersionSnapshot {
